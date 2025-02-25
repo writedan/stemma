@@ -72,18 +72,6 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 
 	return (
 		<>
-			{annotation && (
-				<FormHelperText
-					sx={{
-						marginTop: '4px',
-						fontStyle: 'italic',
-						color: 'text.secondary'
-					}}
-				>
-					{annotation}
-				</FormHelperText>
-			)}
-
 			<ToggleButtonGroup
 				aria-label="Platform"
 				value={value}
@@ -121,6 +109,18 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 				</>
 			)}
 			</ToggleButtonGroup>
+
+			{annotation && (
+				<FormHelperText
+					sx={{
+						marginTop: '4px',
+						fontStyle: 'italic',
+						color: 'text.secondary'
+					}}
+				>
+					{annotation}
+				</FormHelperText>
+			)}
 		</>
 	);
 });

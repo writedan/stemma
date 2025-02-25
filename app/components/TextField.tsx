@@ -7,7 +7,6 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [value, setValue] = useState('');
-  const [isFocused, setIsFocused] = useState(false);
 
   const calculateValue = () => {
     return {
@@ -35,14 +34,6 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...
     setIsPrivate(false);
   };
 
-  const handleFocus = () => {
-    setIsFocused(true);
-  };
-
-  const handleBlur = () => {
-    setIsFocused(false);
-  };
-
   const orangeMain = '#ED6C02';
   const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
   const orangeDark = '#C77700';
@@ -55,8 +46,6 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...
         type="text"
         id="outlined-suffix-shrink"
         placeholder={isUnknown ? "I don't have this information" : props.placeholder}
-        onFocus={handleFocus}
-        onBlur={handleBlur}
         InputProps={{
           startAdornment: isPrivate ? (
             <InputAdornment position="start">
@@ -121,7 +110,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...
           ...props.sx
         }}
       />
-      {annotation && isFocused && (
+      {annotation && (
         <FormHelperText 
           sx={{ 
             marginTop: '4px',
