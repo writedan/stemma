@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, forwardRef, useImperativeHandle } from 'react';
 import { ToggleButtonGroup, ToggleButton, Tooltip, FormHelperText } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
@@ -7,8 +7,16 @@ const orangeMain = '#ED6C02';
 const orangeLight = 'rgba(237, 108, 2, 0.04)';
 const orangeDark = '#C77700';
 
-const ButtonGroup = ({ annotation, exclusive = false, children, ...props }) => {
+const ButtonGroup = forwardRef(({ annotation, exclusive = false, children, ...props }, ref) => {
 	const [value, setValue] = useState([]);
+
+	useImperativeHandle(ref, () => ({
+		getValue: () => ({
+			private: value.includes('_locked'),
+			unknown: value.includes('_unknown'),
+			value
+		})
+	}));
 
 	const handleChange = (event, newValue) => {
 		if (!Array.isArray(newValue)) {
@@ -103,7 +111,7 @@ const ButtonGroup = ({ annotation, exclusive = false, children, ...props }) => {
 			</ToggleButtonGroup>
 		</>
 	);
-};
+});
 
 ButtonGroup.Button = ({ tooltip, children, ...props }) => {
 	return (
