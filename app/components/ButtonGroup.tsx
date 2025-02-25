@@ -1,4 +1,4 @@
-import { useState, forwardRef, useImperativeHandle } from 'react';
+import { useState, forwardRef, useImperativeHandle, useEffect } from 'react';
 import { ToggleButtonGroup, ToggleButton, Tooltip, FormHelperText } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
@@ -7,16 +7,24 @@ const orangeMain = '#ED6C02';
 const orangeLight = 'rgba(237, 108, 2, 0.04)';
 const orangeDark = '#C77700';
 
-const ButtonGroup = forwardRef(({ annotation, exclusive = false, children, ...props }, ref) => {
+const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, exclusive = false, children, ...props }, ref) => {
 	const [value, setValue] = useState([]);
 
-	useImperativeHandle(ref, () => ({
-		getValue: () => ({
+	const calculateValue = () => {
+		return {
 			private: value.includes('_locked'),
 			unknown: value.includes('_unknown'),
-			value
-		})
+			value: value.filter(v => v !== '_locked' && v!== '_unknown')
+		};
+	};
+
+	useImperativeHandle(ref, () => ({
+		getValue: () => (calculateValue())
 	}));
+
+	useEffect(() => {
+		if (updateValue) updateValue(calculateValue());
+	}, [value]);
 
 	const handleChange = (event, newValue) => {
 		if (!Array.isArray(newValue)) {
@@ -101,13 +109,17 @@ const ButtonGroup = forwardRef(({ annotation, exclusive = false, children, ...pr
 			>
 				{children}
 
-				<ButtonGroup.Button tooltip={"I don't have this information"} value={"_unknown"}>
-					<QuestionMarkIcon />
-				</ButtonGroup.Button>
+				{!noControls && (
+					<>
+						<ButtonGroup.Button tooltip={"I don't have this information"} value={"_unknown"}>
+							<QuestionMarkIcon />
+						</ButtonGroup.Button>
 
-				<ButtonGroup.Button tooltip={"I request this information remain private"} value={"_locked"}>
-					<LockIcon />
-				</ButtonGroup.Button>
+						<ButtonGroup.Button tooltip={"I request this information remain private"} value={"_locked"}>
+							<LockIcon />
+						</ButtonGroup.Button>
+				</>
+			)}
 			</ToggleButtonGroup>
 		</>
 	);

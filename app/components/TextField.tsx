@@ -1,21 +1,29 @@
-import React, { useState, forwardRef, useImperativeHandle } from 'react';
+import React, { useState, forwardRef, useImperativeHandle, useEffect } from 'react';
 import { TextField as MUTextField, Tooltip, IconButton, InputAdornment, FormHelperText } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 
-const TextField = forwardRef(({ noControls = false, annotation, ...props }, ref) => {
+const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [value, setValue] = useState('');
   const [isFocused, setIsFocused] = useState(false);
 
-  useImperativeHandle(ref, () => ({
-    getValue: () => ({
+  const calculateValue = () => {
+    return {
       private: isPrivate,
       unknown: isUnknown,
       value
-    })
+    };
+  };
+
+  useImperativeHandle(ref, () => ({
+    getValue: () => (calculateValue())
   }));
+
+  useEffect(() => {
+    if (updateValue) updateValue(calculateValue());
+  }, [value, isPrivate, isUnknown]);
   
   const handlePrivateClick = () => {
     setIsPrivate(!isPrivate);
