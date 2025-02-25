@@ -3,10 +3,10 @@ import { TextField as MUTextField, Tooltip, IconButton, InputAdornment, FormHelp
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 
-const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...props }, ref) => {
+const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(defaultValue);
 
   const calculateValue = () => {
     return {
@@ -17,7 +17,8 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, ...
   };
 
   useImperativeHandle(ref, () => ({
-    getValue: () => (calculateValue())
+    getValue: () => (calculateValue()),
+    setValue
   }));
 
   useEffect(() => {
