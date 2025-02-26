@@ -26,7 +26,6 @@ const DatePicker = ({updateValue, annotation, ...props}) => {
     });
   }, [selectedDate, dateLevel, isPrivate, isUnknown]);
 
-  // Define orange color palette
   const orangeMain = '#ED6C02';
   const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
   const orangeDark = '#C77700';

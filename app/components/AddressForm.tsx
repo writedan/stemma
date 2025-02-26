@@ -1,10 +1,10 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Grid, DialogContent, TextField as MuiTextField, IconButton, List, ListItem, ListItemText, Button, InputAdornment, Tabs, Tab } from "@mui/material";
+import { Grid, DialogContent, TextField as MuiTextField, IconButton, List, ListItem, ListItemText, Button, InputAdornment, Tabs, Tab, Box } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import TextField from "./TextField";
 import axios from 'axios';
 
-const AddressForm = ({ updateValue, showInstitution = false }) => {
+const AddressForm = ({ showInstitution = false, updateValue }) => {
   const formRefs = {
     institutionName: useRef(null),
     addressLine1: useRef(null),
@@ -20,13 +20,13 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
   const [searchTerm, setSearchTerm] = useState("");
   const [addressResults, setAddressResults] = useState([]);
 
-  useEffect(() => {
-    if(updateValue) updateValue(formData);
-  }, [formData]);
-
   const onChange = (values) => {
     setFormData(values);
   };
+
+  useEffect(() => {
+    if(updateValue) updateValue(formData);
+  }, [formData]);
 
   const handleChange = (event) => {
     const { name, value } = event.target;
@@ -46,6 +46,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
     });
     
     const addresses = response.data.map(a => a.address);
+    console.log(addresses);
 
     setAddressResults(addresses.map(a => {
       const hasPropertyIdentifier = a.house_number || a.house_name;
@@ -57,7 +58,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
         a.amenity, a.areoway, a.club, a.craft, a.leisure, 
         a.office, a.mountain_pass, a.shop, a.tourism, a.bridge, 
         a.tunnel, a.waterway, a.building, a.religious
-      ].filter(Boolean)[0]; 
+      ].filter(Boolean)[0];
 
       let addressLine1 = null;
       let addressLine2 = null;
@@ -75,7 +76,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
       return {
         addressLine1,
         addressLine2,
-        city: a.municipality || a.city || a.town || a.village || a.postcode,
+        city: a.municipality || a.city || a.town || a.village,
         state: a.region || a.state || a.state_district || a.county || a['ISO3166-2-lvl'] || a.hamlet || a.croft || a.isolated_dwelling,
         zipCode: a.postcode,
         country: a.country
@@ -92,6 +93,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
     setTabIndex(newTabIndex);
   };
 
+  // Render the primary address line in the search results
   const renderAddressLine = (address) => {
     if (address.addressLine1) {
       if (address.addressLine2) {
@@ -101,11 +103,11 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
     } else if (address.addressLine2) {
       return address.addressLine2;
     }
-    return "[ No address ]";
+    return "Address";
   };
 
   return (
-    <>
+    <Box sx={{ width: '100%' }}>
       <Grid container spacing={3}>
         {showInstitution && (
           <Grid item xs={12}>
@@ -122,10 +124,26 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
           </Grid>
         )}
 
-        <Tabs value={tabIndex} onChange={handleTabChange} aria-label="Address Form Tabs">
-          <Tab label="Search Address" />
-          <Tab label="Manual Entry" />
-        </Tabs>
+        <Grid item xs={12}>
+          <Box sx={{ borderBottom: 1, borderColor: 'divider', width: '100%' }}>
+            <Tabs 
+              value={tabIndex} 
+              onChange={handleTabChange} 
+              aria-label="Address Form Tabs"
+              variant="fullWidth"
+              sx={{ 
+                '& .MuiTab-root': { 
+                  minWidth: 'unset', 
+                  padding: '12px 16px',
+                  flexGrow: 1 
+                } 
+              }}
+            >
+              <Tab label="Search Address" sx={{ textTransform: 'none' }} />
+              <Tab label="Manual Entry" sx={{ textTransform: 'none' }} />
+            </Tabs>
+          </Box>
+        </Grid>
 
         {/* Address Search Tab */}
         {tabIndex === 0 && (
@@ -153,7 +171,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
                 <ListItem button key={index} onClick={() => handleSelectAddress(address)}>
                   <ListItemText
                     primary={renderAddressLine(address)}
-                    secondary={`${address.city || ''}, ${address.state || ''}, ${address.country || ''}`}
+                    secondary={`${address.city || address.zipCode || ''}, ${address.state || ''}, ${address.country || ''}`}
                   />
                 </ListItem>
               ))}
@@ -244,7 +262,7 @@ const AddressForm = ({ updateValue, showInstitution = false }) => {
           </>
         )}
       </Grid>
-    </>
+    </Box>
   );
 };
 
