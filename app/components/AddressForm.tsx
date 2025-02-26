@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from "react";
 import { Grid, DialogContent, TextField as MuiTextField, IconButton, List, ListItem, ListItemText, Button, InputAdornment, Tabs, Tab, Box } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import TextField from "./TextField";
+import Async from './Async';
 import axios from 'axios';
 
 const AddressForm = ({ showInstitution = false, updateValue }) => {
@@ -14,6 +15,8 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
     zipCode: useRef(null),
     country: useRef(null),
   };
+
+  const searchReloader = useRef(null);
 
   const [formData, setFormData] = useState({});
   const [tabIndex, setTabIndex] = useState(0); 
@@ -34,6 +37,12 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
       formRefs[name].current.setValue(value);
     }
     onChange({ ...formData, [name]: value });
+  };
+
+  const doSearch = () => {
+    if (searchReloader.current) {
+      searchReloader.current.reload();
+    }
   };
 
   const handleSearch = async () => {
@@ -93,7 +102,6 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
     setTabIndex(newTabIndex);
   };
 
-  // Render the primary address line in the search results
   const renderAddressLine = (address) => {
     if (address.addressLine1) {
       if (address.addressLine2) {
@@ -145,7 +153,6 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
           </Box>
         </Grid>
 
-        {/* Address Search Tab */}
         {tabIndex === 0 && (
           <Grid item xs={12}>
             <MuiTextField
@@ -154,11 +161,11 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
               variant="outlined"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              onKeyPress={(e) => e.key === "Enter" && handleSearch()}
+              onKeyPress={(e) => e.key === "Enter" && doSearch()}
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton onClick={handleSearch}>
+                    <IconButton onClick={doSearch}>
                       <SearchIcon />
                     </IconButton>
                   </InputAdornment>
@@ -166,16 +173,20 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
               }}
             />
 
-            <List>
-              {addressResults.map((address, index) => (
-                <ListItem button key={index} onClick={() => handleSelectAddress(address)}>
-                  <ListItemText
-                    primary={renderAddressLine(address)}
-                    secondary={`${address.city || address.zipCode || ''}, ${address.state || ''}, ${address.country || ''}`}
-                  />
-                </ListItem>
-              ))}
-            </List>
+            <Box mt={2}>
+              <Async noInit label={"Fetching address"} call={handleSearch} ref={searchReloader}>
+                <List>
+                  {addressResults.map((address, index) => (
+                    <ListItem button key={index} onClick={() => handleSelectAddress(address)}>
+                      <ListItemText
+                        primary={renderAddressLine(address)}
+                        secondary={`${address.city || address.zipCode || ''}, ${address.state || ''}, ${address.country || ''}`}
+                      />
+                    </ListItem>
+                  ))}
+                </List>
+              </Async>
+            </Box>
           </Grid>
         )}
 
