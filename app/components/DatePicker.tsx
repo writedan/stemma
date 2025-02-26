@@ -1,17 +1,35 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Typography, Box, InputAdornment, Alert } from '@mui/material';
 import TextField from './TextField';
 import { parse, isValid, format } from 'date-fns';
 
-const DateParserField = () => {
+const DatePicker = ({updateValue, label, ...props}) => {
   const [inputText, setInputText] = useState('');
   const [parsedDate, setParsedDate] = useState(null);
   const [error, setError] = useState('');
   const [showAlert, setShowAlert] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [isUnknown, setIsUnknown] = useState(false);
 
-  const handleInputChange = ({value}) => {
-    const text = value;
+  useEffect(() => {
+    updateValue({
+      private: isPrivate,
+      unknown: isUnknown,
+      value: parsedDate
+    })
+  }, [parsedDate, isPrivate, isUnknown]);
+
+  const handleInputChange = (value) => {
+    setIsPrivate(value['private']);
+    setIsUnknown(value['unknown']);
+
+    const { value: text, unknown } = value;
     setInputText(text);
+
+    if (unknown) {
+      setShowAlert(false);
+      return;
+    }
     
     if (!text) {
       setParsedDate(null);
@@ -154,8 +172,9 @@ const DateParserField = () => {
   return (
     <Box sx={{ width: '100%' }}>
       <TextField
+        {...props}
         fullWidth
-        label="Enter a date (American format)"
+        label={label ?? "Enter a date (American format)"}
         updateValue={handleInputChange}
         margin="normal"
         sx={{
@@ -172,4 +191,4 @@ const DateParserField = () => {
   );
 };
 
-export default DateParserField;
+export default DatePicker;

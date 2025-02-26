@@ -3,7 +3,7 @@ import { TextField as MUTextField, Tooltip, IconButton, InputAdornment, FormHelp
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 
-const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', ...props }, ref) => {
+const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', label, ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [value, setValue] = useState(defaultValue);
@@ -47,6 +47,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
         type="text"
         id="outlined-suffix-shrink"
         placeholder={isUnknown ? "I don't have this information" : props.placeholder}
+        label={label}
         InputProps={{
           startAdornment: isPrivate ? (
             <InputAdornment position="start">
@@ -92,7 +93,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
         }}
         variant="outlined"
         fullWidth
-        value={isUnknown ? "" : value}
+        value={isUnknown ? "I don't have this information" : value}
         onChange={(e) => setValue(e.target.value)}
         sx={{
           '& .MuiOutlinedInput-root': {
