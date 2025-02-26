@@ -1,171 +1,175 @@
-import React, { useState, useEffect } from 'react';
-import Select from './Select';
-import { DatePicker as MUDatePicker } from '@mui/x-date-pickers/DatePicker';
-import { TextField, InputLabel, FormControl, FormHelperText, Tooltip, IconButton } from '@mui/material';
-import { LocalizationProvider } from '@mui/x-date-pickers';
-import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFnsV3';
-import LockIcon from '@mui/icons-material/Lock';
-import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
+import React, { useState } from 'react';
+import { Typography, Box, InputAdornment, Alert } from '@mui/material';
+import TextField from './TextField';
+import { parse, isValid, format } from 'date-fns';
 
-const DatePicker = ({updateValue, annotation, ...props}) => {
-  const [selectedDate, setSelectedDate] = useState(new Date());
-  const [dateLevel, setDateLevel] = useState('day');
-  const [isPrivate, setIsPrivate] = useState(false);
-  const [isUnknown, setIsUnknown] = useState(false);
+const DateParserField = () => {
+  const [inputText, setInputText] = useState('');
+  const [parsedDate, setParsedDate] = useState(null);
+  const [error, setError] = useState('');
+  const [showAlert, setShowAlert] = useState(false);
 
-  const handleLevelChange = ({value}) => {
-    setDateLevel(value);
-  };
+  const handleInputChange = ({value}) => {
+    const text = value;
+    setInputText(text);
+    
+    if (!text) {
+      setParsedDate(null);
+      setError('');
+      setShowAlert(false);
+      return;
+    }
 
-  useEffect(() => {
-    updateValue({
-      selectedDate,
-      dateLevel,
-      private: isPrivate,
-      unknown: isUnknown
-    });
-  }, [selectedDate, dateLevel, isPrivate, isUnknown]);
-
-  const orangeMain = '#ED6C02';
-  const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
-  const orangeDark = '#C77700';
-
-  const getViews = () => {
-    switch (dateLevel) {
-      case 'month':
-        return ['year', 'month'];
-      case 'year':
-        return ['year'];
-      default:
-        return ['year', 'month', 'day'];
+    setShowAlert(true);
+    
+    try {
+      const result = parseAmericanDate(text);
+      if (result) {
+        setParsedDate(result);
+        setError('');
+      } else {
+        setParsedDate(null);
+        setError('Unable to parse date. Please use American format.');
+      }
+    } catch (err) {
+      setParsedDate(null);
+      setError(err.message);
     }
   };
 
-  const handlePrivateClick = () => {
-    setIsPrivate(!isPrivate);
-    setIsUnknown(false);
+  const parseAmericanDate = (text) => {
+    // Clean the text and remove periods after month abbreviations
+    let cleanText = text.trim().replace(/,/g, ' ').replace(/\s+/g, ' ');
+    
+    // Handle month abbreviations with periods (e.g., "Nov." -> "Nov")
+    cleanText = cleanText.replace(/(\b[A-Za-z]{3,9})\.(\s|$|\d)/g, '$1$2');
+    
+    const formats = [
+      'M/d/yyyy', 'MM/dd/yyyy', 
+      'MMM d yyyy', 'MMMM d yyyy',
+      'M-d-yyyy', 'MM-dd-yyyy',
+      
+      'd MMM yyyy', 'd MMMM yyyy',
+      
+      'MMM yyyy', 'MMMM yyyy',
+      
+      'yyyy'
+    ];
+
+    for (const format of formats) {
+      const date = parse(cleanText, format, new Date());
+      
+      if (isValid(date)) {
+        const result = {
+          year: date.getFullYear()
+        };
+        
+        if (format.includes('M')) {
+          result.month = date.getMonth() + 1;
+        }
+        
+        if (format.includes('d')) {
+          result.day = date.getDate();
+        }
+        
+        return result;
+      }
+    }
+    
+    if (/^\d{4}$/.test(cleanText)) {
+      return { year: parseInt(cleanText, 10) };
+    }
+    
+    const monthYearMatch = cleanText.match(/^(\d{1,2})[\/\-](\d{4})$/);
+    if (monthYearMatch) {
+      return {
+        month: parseInt(monthYearMatch[1], 10),
+        year: parseInt(monthYearMatch[2], 10)
+      };
+    }
+    
+    return null;
   };
-  
-  const handleUnknownClick = () => {
-    setIsUnknown(!isUnknown);
-    setIsPrivate(false);
+
+  const formatParsedDate = (dateObj) => {
+    if (!dateObj) return '';
+
+    const { day, month, year } = dateObj;
+    
+    if (day && month) {
+      const date = new Date(year, month - 1, day);
+      return format(date, 'dd MMMM yyyy');
+    } else if (month) {
+      return format(new Date(year, month - 1, 1), 'MMMM yyyy');
+    } else {
+      return `Year ${year}`;
+    }
+  };
+
+  const getStartAdornment = () => {
+    if (!showAlert) return null;
+    
+    const alertStyle = {
+      py: 0.25,
+      height: '32px',
+      minWidth: '120px',
+      display: 'flex',
+      alignItems: 'center',
+      mb: 0,
+      '& .MuiAlert-message': {
+        p: 0,
+        fontSize: '0.875rem',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        textOverflow: 'ellipsis'
+      },
+      '& .MuiAlert-icon': {
+        fontSize: '1.25rem',
+        p: 0,
+        mr: 0.5
+      }
+    };
+    
+    if (error) {
+      return (
+        <InputAdornment position="start">
+          <Alert severity="error" sx={alertStyle}>
+            {error.length > 50 ? error.substring(0, 50) + '...' : error}
+          </Alert>
+        </InputAdornment>
+      );
+    } else if (parsedDate) {
+      return (
+        <InputAdornment position="start">
+          <Alert severity="success" sx={alertStyle}>
+            {formatParsedDate(parsedDate)}
+          </Alert>
+        </InputAdornment>
+      );
+    }
+    
+    return null;
   };
 
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
-        <FormControl 
-          style={{ width: '200px', marginRight: '16px' }}
-          disabled={isUnknown}
-          sx={{
-            // Apply orange styling when isPrivate is true
-            '& .MuiInputLabel-root': {
-              color: isPrivate ? orangeMain : 'inherit'
-            },
-            '& .MuiOutlinedInput-root': {
-              '& fieldset': {
-                borderColor: isPrivate ? orangeMain : 'inherit'
-              },
-              '&:hover fieldset': {
-                borderColor: isPrivate ? orangeDark : 'inherit'
-              },
-              '&.Mui-focused fieldset': {
-                borderColor: isPrivate ? orangeMain : 'inherit'
-              },
-              backgroundColor: isPrivate ? orangeLight : 'inherit'
-            }
-          }}
-        >
-          <InputLabel 
-            sx={{ 
-              color: isPrivate ? orangeMain : 'inherit'
-            }}
-          >
-            Level of Specificity
-          </InputLabel>
-          <Select 
-            defaultValue={dateLevel} 
-            updateValue={handleLevelChange} 
-            label={"Level of Specificity"}
-            disabled={isUnknown}
-          >
-            <Select.MenuItem value="day">Day</Select.MenuItem>
-            <Select.MenuItem value="month">Month/Year</Select.MenuItem>
-            <Select.MenuItem value="year">Year</Select.MenuItem>
-          </Select>
-        </FormControl>
-        
-        <MUDatePicker
-          label="Select Date"
-          value={selectedDate}
-          onChange={(newValue) => setSelectedDate(newValue)}
-          views={getViews()}
-          disabled={isUnknown}
-          sx={{
-            '& .MuiInputLabel-root': {
-              color: isPrivate ? orangeMain : 'inherit'
-            },
-            '& .MuiOutlinedInput-root': {
-              '& fieldset': {
-                borderColor: isPrivate ? orangeMain : 'inherit'
-              },
-              '&:hover fieldset': {
-                borderColor: isPrivate ? orangeDark : 'inherit'
-              },
-              '&.Mui-focused fieldset': {
-                borderColor: isPrivate ? orangeMain : 'inherit'
-              },
-              backgroundColor: isPrivate ? orangeLight : 'inherit'
-            }
-          }}
-          renderInput={(params) => <TextField {...params} />}
-        />
-        
-        <FormControl 
-          style={{ marginLeft: '16px' }}>
-          <Tooltip title="I don't have this information">
-            <span>
-              <IconButton 
-                onClick={handleUnknownClick}
-                sx={{
-                  backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.08)' : 'transparent',
-                  '&:hover': { backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.12)' : '' }
-                }}
-              >
-                <QuestionMarkIcon color={isUnknown ? 'action' : 'disabled'} />
-              </IconButton>
-            </span>
-          </Tooltip>
-          
-          <Tooltip title="I request this information remain private">
-            <span>
-              <IconButton 
-                onClick={handlePrivateClick}
-                sx={{
-                  backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
-                  '&:hover': { backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.12)' : '' }
-                }}
-              >
-                <LockIcon sx={{ color: isPrivate ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
-              </IconButton>
-            </span>
-          </Tooltip>
-        </FormControl>
-      </div>
-      
-      {annotation && (
-        <FormHelperText 
-          sx={{ 
-            marginTop: '-7px',
-            fontStyle: 'italic',
-            color: 'text.secondary'
-          }}
-        >
-          {annotation}
-        </FormHelperText>
-      )}
-    </div>
+    <Box sx={{ width: '100%' }}>
+      <TextField
+        fullWidth
+        label="Enter a date (American format)"
+        updateValue={handleInputChange}
+        margin="normal"
+        sx={{
+          '& .MuiInputBase-input': {
+            pl: showAlert ? 2 : 0
+          }
+        }}
+        InputProps={{
+          startAdornment: getStartAdornment()
+        }}
+        annotation={"This field accepts year, year and month, and year, month, and day. Use the level of specificy you have the greatest certainty about."}
+      />
+    </Box>
   );
 };
 
-export default DatePicker;
+export default DateParserField;

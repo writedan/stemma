@@ -114,7 +114,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
       {annotation && (
         <FormHelperText 
           sx={{ 
-            marginTop: '4px',
+            marginTop: '-4px',
             fontStyle: 'italic',
             color: 'text.secondary'
           }}
