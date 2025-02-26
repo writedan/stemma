@@ -9,7 +9,7 @@ const orangeDark = '#C77700';
 
 const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, exclusive = false, children, ...props }, ref) => {
 	const [value, setValue] = useState([]);
-
+	
 	const calculateValue = () => {
 		return {
 			private: value.includes('_locked'),
@@ -17,43 +17,36 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 			value: value.filter(v => v !== '_locked' && v!== '_unknown')
 		};
 	};
-
+	
 	useImperativeHandle(ref, () => ({
 		getValue: () => (calculateValue())
 	}));
-
+	
 	useEffect(() => {
 		if (updateValue) updateValue(calculateValue());
 	}, [value]);
-
+	
 	const handleChange = (event, newValue) => {
 		if (!Array.isArray(newValue)) {
 			newValue = newValue ? [newValue] : [];
 		}
-
 		if (JSON.stringify(newValue) === JSON.stringify(value)) {
 			setValue([]);
 			return;
 		}
-
 		const clicked = newValue.find(v => !value.includes(v));
-
 		if (clicked === '_unknown') {
 			setValue([clicked]);
 			return;
 		}
-
 		if (value.includes('_unknown') && clicked) {
 			setValue([clicked]);
 			return;
 		}
-
 		let filteredValues = newValue.filter(v => v !== '_unknown');
-
 		if (exclusive) {
 			const hasLocked = filteredValues.includes('_locked');
 			const nonLockedValues = filteredValues.filter(v => v !== '_locked');
-
 			if (hasLocked) {
 				if (nonLockedValues.length > 1) {
 					setValue(['_locked', clicked]);
@@ -67,9 +60,26 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 			setValue(filteredValues);
 		}
 	};
-
+	
 	const isLocked = value.includes('_locked');
-
+	
+	// Create a combined array of children
+	const allButtons = [
+		...(Array.isArray(children) ? children : [children])
+	];
+	
+	// Add control buttons if noControls is false
+	if (!noControls) {
+		allButtons.push(
+			<ButtonGroup.Button key="_unknown" tooltip={"I don't have this information"} value={"_unknown"}>
+				<QuestionMarkIcon />
+			</ButtonGroup.Button>,
+			<ButtonGroup.Button key="_locked" tooltip={"I request this information remain private"} value={"_locked"}>
+				<LockIcon />
+			</ButtonGroup.Button>
+		);
+	}
+	
 	return (
 		<>
 			<ToggleButtonGroup
@@ -95,21 +105,8 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 				}}
 				{...props}
 			>
-				{children}
-
-				{!noControls && (
-					<>
-						<ButtonGroup.Button tooltip={"I don't have this information"} value={"_unknown"}>
-							<QuestionMarkIcon />
-						</ButtonGroup.Button>
-
-						<ButtonGroup.Button tooltip={"I request this information remain private"} value={"_locked"}>
-							<LockIcon />
-						</ButtonGroup.Button>
-				</>
-			)}
+				{allButtons}
 			</ToggleButtonGroup>
-
 			{annotation && (
 				<FormHelperText
 					sx={{
@@ -125,11 +122,15 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 	);
 });
 
-ButtonGroup.Button = ({ tooltip, children, ...props }) => {
+ButtonGroup.Button = ({ tooltip, children, value, ...props }) => {
+	if(!value) {
+		throw new Error("ButtonGroup.Button value must be defined");
+	}
+
 	return (
 		<Tooltip title={tooltip}>
 			<span>
-				<ToggleButton {...props}>{children}</ToggleButton>
+				<ToggleButton value={value} {...props}>{children}</ToggleButton>
 			</span>
 		</Tooltip>
 	);
