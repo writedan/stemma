@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Grid, DialogContent, TextField as MuiTextField, IconButton, List, ListItem, ListItemText, Button, InputAdornment, Tabs, Tab, Box } from "@mui/material";
+import { Alert, Grid, DialogContent, TextField as MuiTextField, IconButton, List, ListItem, ListItemText, Button, InputAdornment, Tabs, Tab, Box } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import TextField from "./TextField";
 import Async from './Async';
@@ -185,6 +185,12 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                     </ListItem>
                   ))}
                 </List>
+
+                {addressResults.length == 0 &&(
+                  <Alert variant={"outlined"} severity={"info"}>
+                    There are no results for this query
+                  </Alert>
+                )}
               </Async>
             </Box>
           </Grid>
