@@ -3,7 +3,7 @@ import { Typography, Box, InputAdornment, Alert } from '@mui/material';
 import TextField from './TextField';
 import { parse, isValid, format } from 'date-fns';
 
-const DatePicker = ({updateValue, label, ...props}) => {
+const DatePicker = ({updateValue, label, annotation, ...props}) => {
   const [inputText, setInputText] = useState('');
   const [parsedDate, setParsedDate] = useState(null);
   const [error, setError] = useState('');
@@ -12,7 +12,7 @@ const DatePicker = ({updateValue, label, ...props}) => {
   const [isUnknown, setIsUnknown] = useState(false);
 
   useEffect(() => {
-    updateValue({
+    if (updateValue) updateValue({
       private: isPrivate,
       unknown: isUnknown,
       value: parsedDate || inputText
@@ -47,7 +47,7 @@ const DatePicker = ({updateValue, label, ...props}) => {
         setError('');
       } else {
         setParsedDate(null);
-        setError('Unable to parse date. Please use American format.');
+        setError('Unable to parse date');
       }
     } catch (err) {
       setParsedDate(null);
@@ -185,7 +185,7 @@ const DatePicker = ({updateValue, label, ...props}) => {
         InputProps={{
           startAdornment: getStartAdornment()
         }}
-        annotation={"This field accepts year, year and month, and year, month, and day. Use the level of specificy you have the greatest certainty about."}
+        annotation={annotation ?? "This field accepts year, year and month, and year, month, and day. Use the level of specificy you have the greatest certainty about."}
       />
     </Box>
   );
