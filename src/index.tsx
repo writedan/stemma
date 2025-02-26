@@ -9,8 +9,6 @@ import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFnsV3'
 
 export default function Index() {
   return (
-      <LocalizationProvider dateAdapter={AdapterDateFns}>
-        <AddressForm />
-      </LocalizationProvider>
+      <AddressForm updateValue={console.log} />
   );
 }
