@@ -7,8 +7,6 @@ import AddressForm from './components/AddressForm';
 import { LocalizationProvider } from '@mui/x-date-pickers';
 import { AdapterDateFns } from '@mui/x-date-pickers/AdapterDateFnsV3'
 
-import { View, ScrollView } from 'react-native';
-
 export default function Index() {
   return (
       <LocalizationProvider dateAdapter={AdapterDateFns}>
