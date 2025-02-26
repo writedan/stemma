@@ -15,9 +15,9 @@ const DatePicker = ({updateValue, label, ...props}) => {
     updateValue({
       private: isPrivate,
       unknown: isUnknown,
-      value: parsedDate
+      value: parsedDate || inputText
     })
-  }, [parsedDate, isPrivate, isUnknown]);
+  }, [inputText, parsedDate, isPrivate, isUnknown]);
 
   const handleInputChange = (value) => {
     setIsPrivate(value['private']);
