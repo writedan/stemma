@@ -7,7 +7,6 @@ import axios from 'axios';
 
 const AddressForm = ({ showInstitution = false, updateValue }) => {
   const formRefs = {
-    institutionName: useRef(null),
     addressLine1: useRef(null),
     addressLine2: useRef(null),
     city: useRef(null),
@@ -27,16 +26,13 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
     setFormData(values);
   };
 
-  useEffect(() => {
-    if(updateValue) updateValue(formData);
-  }, [formData]);
-
   const handleChange = (event) => {
-    const { name, value } = event.target;
-    if (formRefs[name]?.current) {
-      formRefs[name].current.setValue(value);
-    }
-    onChange({ ...formData, [name]: value });
+    // const { name, value } = event.target;
+    // if (formRefs[name]?.current) {
+    //   formRefs[name].current.setValue(value);
+    // }
+    // onChange({ ...formData, [name]: value });
+    if (updateValue) updateValue(Object.fromEntries(Object.entries(formRefs).map(([k,v]) => [k, v.current?.getValue()])));
   };
 
   const doSearch = () => {
@@ -117,21 +113,6 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
   return (
     <Box sx={{ width: '100%' }}>
       <Grid container spacing={3}>
-        {showInstitution && (
-          <Grid item xs={12}>
-            <TextField
-              ref={formRefs.institutionName}
-              id="institutionName"
-              name="institutionName"
-              label="Institution Name"
-              fullWidth
-              variant="outlined"
-              defaultValue={formData.institutionName}
-              onChange={handleChange}
-            />
-          </Grid>
-        )}
-
         <Grid item xs={12}>
           <Box sx={{ borderBottom: 1, borderColor: 'divider', width: '100%' }}>
             <Tabs 
@@ -208,7 +189,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.addressLine1}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
 
@@ -221,7 +202,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.addressLine2}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
 
@@ -234,7 +215,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.city}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
 
@@ -247,7 +228,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.state}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
 
@@ -260,7 +241,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.zipCode}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
 
@@ -273,7 +254,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 fullWidth
                 variant="outlined"
                 defaultValue={formData.country}
-                onChange={handleChange}
+                updateValue={handleChange}
               />
             </Grid>
           </>

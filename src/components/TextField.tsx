@@ -6,7 +6,7 @@ import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', label, ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
-  const [value, setValue] = useState(defaultValue);
+  const [value, setValue] = useState(defaultValue || '');
 
   const calculateValue = () => {
     return {
