@@ -1,44 +1,52 @@
 import React, { useState, useEffect } from 'react';
-import { Typography, Box, InputAdornment, Alert } from '@mui/material';
+import { Box, Chip } from '@mui/material';
 import TextField from './TextField';
 import { parse, isValid, format } from 'date-fns';
 
-const DatePicker = ({updateValue, label, annotation, ...props}) => {
+const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const [inputText, setInputText] = useState('');
   const [parsedDate, setParsedDate] = useState(null);
   const [error, setError] = useState('');
-  const [showAlert, setShowAlert] = useState(false);
+  const [showChip, setShowChip] = useState(false);
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
+  const [isRefused, setIsRefused] = useState(false);
 
   useEffect(() => {
     if (updateValue) updateValue({
       private: isPrivate,
       unknown: isUnknown,
+      refused: isRefused,
       value: parsedDate || inputText
-    })
-  }, [inputText, parsedDate, isPrivate, isUnknown]);
+    });
+  }, [inputText, parsedDate, isPrivate, isUnknown, isRefused]);
 
   const handleInputChange = (value) => {
     setIsPrivate(value['private']);
     setIsUnknown(value['unknown']);
+    setIsRefused(value['refused']);
 
-    const { value: text, unknown } = value;
+    const { value: text, unknown, refused } = value;
     setInputText(text);
 
     if (unknown) {
-      setShowAlert(false);
+      setShowChip(false);
+      return;
+    }
+
+    if (refused) {
+      setShowChip(false);
       return;
     }
     
     if (!text) {
       setParsedDate(null);
       setError('');
-      setShowAlert(false);
+      setShowChip(false);
       return;
     }
 
-    setShowAlert(true);
+    setShowChip(true);
     
     try {
       const result = parseAmericanDate(text);
@@ -56,21 +64,15 @@ const DatePicker = ({updateValue, label, annotation, ...props}) => {
   };
 
   const parseAmericanDate = (text) => {
-    // Clean the text and remove periods after month abbreviations
     let cleanText = text.trim().replace(/,/g, ' ').replace(/\s+/g, ' ');
-    
-    // Handle month abbreviations with periods (e.g., "Nov." -> "Nov")
     cleanText = cleanText.replace(/(\b[A-Za-z]{3,9})\.(\s|$|\d)/g, '$1$2');
     
     const formats = [
       'M/d/yyyy', 'MM/dd/yyyy', 
       'MMM d yyyy', 'MMMM d yyyy',
       'M-d-yyyy', 'MM-dd-yyyy',
-      
       'd MMM yyyy', 'd MMMM yyyy',
-      
       'MMM yyyy', 'MMMM yyyy',
-      
       'yyyy'
     ];
 
@@ -78,9 +80,7 @@ const DatePicker = ({updateValue, label, annotation, ...props}) => {
       const date = parse(cleanText, format, new Date());
       
       if (isValid(date)) {
-        const result = {
-          year: date.getFullYear()
-        };
+        const result = { year: date.getFullYear() };
         
         if (format.includes('M')) {
           result.month = date.getMonth() + 1;
@@ -124,70 +124,23 @@ const DatePicker = ({updateValue, label, annotation, ...props}) => {
     }
   };
 
-  const getStartAdornment = () => {
-    if (!showAlert) return null;
-    
-    const alertStyle = {
-      py: 0.25,
-      height: '32px',
-      minWidth: '120px',
-      display: 'flex',
-      alignItems: 'center',
-      mb: 0,
-      '& .MuiAlert-message': {
-        p: 0,
-        fontSize: '0.875rem',
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis'
-      },
-      '& .MuiAlert-icon': {
-        fontSize: '1.25rem',
-        p: 0,
-        mr: 0.5
-      }
-    };
-    
-    if (error) {
-      return (
-        <InputAdornment position="start">
-          <Alert severity="error" sx={alertStyle}>
-            {error.length > 50 ? error.substring(0, 50) + '...' : error}
-          </Alert>
-        </InputAdornment>
-      );
-    } else if (parsedDate) {
-      return (
-        <InputAdornment position="start">
-          <Alert severity="success" sx={alertStyle}>
-            {formatParsedDate(parsedDate)}
-          </Alert>
-        </InputAdornment>
-      );
-    }
-    
-    return null;
-  };
-
   return (
-    <Box sx={{ width: '100%' }}>
-      <TextField
-        {...props}
-        fullWidth
-        label={label ?? "Enter a date (American format)"}
-        updateValue={handleInputChange}
-        margin="normal"
-        sx={{
-          '& .MuiInputBase-input': {
-            pl: showAlert ? 2 : 0
-          }
-        }}
-        InputProps={{
-          startAdornment: getStartAdornment()
-        }}
-        annotation={annotation ?? "This field accepts year, year and month, and year, month, and day. Use the level of specificy you have the greatest certainty about."}
-      />
-    </Box>
+    <TextField
+      {...props}
+      label={label ?? "Enter a date"}
+      updateValue={handleInputChange}
+      annotation={annotation ?? `This field accepts any level of specificity, for example "2022", "Jan 2022", "5 Jan 2022", "1/2022", "5/1/2022"`}
+      InputProps={showChip ? {
+        startAdornment: showChip && (
+          <Chip 
+            sx={{ whiteSpace: "nowrap", marginRight: 1 }} 
+            label={error ? error : formatParsedDate(parsedDate)}
+            color={error ? "error" : "success"}
+            size="small"
+          />
+        )
+      } : null}
+    />
   );
 };
 

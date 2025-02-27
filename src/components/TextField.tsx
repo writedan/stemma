@@ -2,16 +2,19 @@ import React, { useState, forwardRef, useImperativeHandle, useEffect } from 'rea
 import { TextField as MUTextField, Tooltip, IconButton, InputAdornment, FormHelperText } from '@mui/material';
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
+import BlockIcon from '@mui/icons-material/Block';
 
 const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', label, ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
+  const [isRefused, setIsRefused] = useState(false);
   const [value, setValue] = useState(defaultValue || '');
 
   const calculateValue = () => {
     return {
       private: isPrivate,
       unknown: isUnknown,
+      refused: isRefused,
       value
     };
   };
@@ -23,39 +26,53 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
 
   useEffect(() => {
     if (updateValue) updateValue(calculateValue());
-  }, [value, isPrivate, isUnknown]);
+  }, [value, isPrivate, isUnknown, isRefused]);
   
   const handlePrivateClick = () => {
     setIsPrivate(!isPrivate);
     setIsUnknown(false);
+    setIsRefused(false);
   };
   
   const handleUnknownClick = () => {
     setIsUnknown(!isUnknown);
     setIsPrivate(false);
+    setIsRefused(false);
+  };
+  
+  const handleRefusedClick = () => {
+    setIsRefused(!isRefused);
+    setIsPrivate(false);
+    setIsUnknown(false);
   };
 
   const orangeMain = '#ED6C02';
   const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
   const orangeDark = '#C77700';
+  const redMain = '#D32F2F';
+  const redLight = 'rgba(211, 47, 47, 0.04)';
+  const redDark = '#B71C1C';
 
   return (
     <div>
       <MUTextField
         {...props}
-        disabled={isUnknown}
+        disabled={isUnknown || isRefused}
         type="text"
-        id="outlined-suffix-shrink"
-        placeholder={isUnknown ? "I don't have this information" : props.placeholder}
+        placeholder={isUnknown ? "I don't have this information" : isRefused ? "I will not provide this information" : props.placeholder}
         label={label}
         InputProps={{
           startAdornment: isPrivate ? (
             <InputAdornment position="start">
-              <LockIcon sx={{ color: orangeMain }} fontSize="small" />
+              <LockIcon sx={{ color: orangeMain, fontSize: '20px' }} />
             </InputAdornment>
           ) : isUnknown ? (
             <InputAdornment position="start">
-              <QuestionMarkIcon color="action" fontSize="small" />
+              <QuestionMarkIcon color="action" sx={{ fontSize: '20px' }} />
+            </InputAdornment>
+          ) : isRefused ? (
+            <InputAdornment position="start">
+              <BlockIcon sx={{ color: redMain, fontSize: '20px' }} />
             </InputAdornment>
           ) : null,
           endAdornment: !noControls ? (
@@ -87,26 +104,40 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
                   </IconButton>
                 </span>
               </Tooltip>
+              
+              <Tooltip title="I will not provide this information">
+                <span>
+                  <IconButton 
+                    onClick={handleRefusedClick}
+                    sx={{
+                      backgroundColor: isRefused ? redLight : 'transparent',
+                      '&:hover': { backgroundColor: isRefused ? redDark : '' }
+                    }}
+                  >
+                    <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
+                  </IconButton>
+                </span>
+              </Tooltip>
             </>
           ) : null,
           ...props.InputProps
         }}
         variant="outlined"
         fullWidth
-        value={isUnknown ? "I don't have this information" : value}
+        value={isUnknown ? "I don't have this information" : isRefused ? "I will not provide this information" : value}
         onChange={(e) => setValue(e.target.value)}
         sx={{
           '& .MuiOutlinedInput-root': {
-            backgroundColor: isPrivate ? orangeLight : isUnknown ? 'rgba(0, 0, 0, 0.04)' : 'transparent',
+            backgroundColor: isPrivate ? orangeLight : isUnknown ? 'rgba(0, 0, 0, 0.04)' : isRefused ? redLight : 'transparent',
             '& fieldset': {
-              borderColor: isPrivate ? orangeMain : isUnknown ? 'action.disabled' : 'inherit',
-              borderWidth: (isPrivate || isUnknown) ? 2 : 1,
+              borderColor: isPrivate ? orangeMain : isUnknown ? 'action.disabled' : isRefused ? redMain : 'inherit',
+              borderWidth: (isPrivate || isUnknown || isRefused) ? 2 : 1,
             },
             '&:hover fieldset': {
-              borderColor: isPrivate ? orangeDark : isUnknown ? 'action.active' : '',
+              borderColor: isPrivate ? orangeDark : isUnknown ? 'action.active' : isRefused ? redDark : '',
             },
             '&.Mui-focused fieldset': {
-              borderColor: isPrivate ? orangeMain : isUnknown ? 'action.active' : '',
+              borderColor: isPrivate ? orangeMain : isUnknown ? 'action.active' : isRefused ? redMain : '',
             }
           },
           ...props.sx
@@ -115,7 +146,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
       {annotation && (
         <FormHelperText 
           sx={{ 
-            marginTop: '-4px',
+            marginTop: '0px',
             fontStyle: 'italic',
             color: 'text.secondary'
           }}
