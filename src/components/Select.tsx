@@ -82,6 +82,7 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
           value={value}
           onChange={handleChange}
           disabled={isUnknown || isRefused}
+
           input={
             <OutlinedInput
               startAdornment={
@@ -142,6 +143,10 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
               }
               label={label}
               sx={{
+                '& .MuiSelect-icon': {
+                  display: 'none',
+                },
+                paddingRight: '0px !important',
                 backgroundColor: isLocked ? orangeLight : isUnknown ? 'rgba(0, 0, 0, 0.04)' : isRefused ? redLight : 'transparent',
                 '& fieldset': {
                   borderColor: isLocked ? orangeMain : isUnknown ? 'action.disabled' : isRefused ? redMain : 'inherit',
