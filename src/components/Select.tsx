@@ -57,6 +57,7 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
     if (!isUnknown) {
       setIsLocked(false);
       setIsRefused(false);
+      setValue('');
     }
   };
 
@@ -113,18 +114,6 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
                       </IconButton>
                     </Tooltip>
 
-                    <Tooltip title="I request this information remain private">
-                      <IconButton
-                        onClick={handleLockClick}
-                        sx={{
-                          backgroundColor: isLocked ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
-                          '&:hover': { backgroundColor: isLocked ? 'rgba(237, 108, 2, 0.12)' : '' }
-                        }}
-                      >
-                        <LockIcon sx={{ color: isLocked ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
-                      </IconButton>
-                    </Tooltip>
-
                     <Tooltip title="I will not provide this information">
                       <IconButton
                         onClick={handleRefusedClick}
@@ -134,6 +123,18 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
                         }}
                       >
                         <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
+                      </IconButton>
+                    </Tooltip>
+
+                    <Tooltip title="I request this information remain private">
+                      <IconButton
+                        onClick={handleLockClick}
+                        sx={{
+                          backgroundColor: isLocked ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
+                          '&:hover': { backgroundColor: isLocked ? 'rgba(237, 108, 2, 0.12)' : '' }
+                        }}
+                      >
+                        <LockIcon sx={{ color: isLocked ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
                       </IconButton>
                     </Tooltip>
                   </Box>

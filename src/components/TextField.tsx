@@ -91,6 +91,20 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
                   </IconButton>
                 </span>
               </Tooltip>
+
+              <Tooltip title="I will not provide this information">
+                <span>
+                  <IconButton 
+                    onClick={handleRefusedClick}
+                    sx={{
+                      backgroundColor: isRefused ? redLight : 'transparent',
+                      '&:hover': { backgroundColor: isRefused ? redDark : '' }
+                    }}
+                  >
+                    <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
+                  </IconButton>
+                </span>
+              </Tooltip>
               
               <Tooltip title="I request this information remain private">
                 <span>
@@ -102,20 +116,6 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
                     }}
                   >
                     <LockIcon sx={{ color: isPrivate ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              
-              <Tooltip title="I will not provide this information">
-                <span>
-                  <IconButton 
-                    onClick={handleRefusedClick}
-                    sx={{
-                      backgroundColor: isRefused ? redLight : 'transparent',
-                      '&:hover': { backgroundColor: isRefused ? redDark : '' }
-                    }}
-                  >
-                    <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
                   </IconButton>
                 </span>
               </Tooltip>

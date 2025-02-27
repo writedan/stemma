@@ -85,12 +85,12 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
       <ButtonGroup.Button key="_unknown" tooltip={"I don't have this information"} value={"_unknown"}>
         <QuestionMarkIcon />
       </ButtonGroup.Button>,
+      <ButtonGroup.Button key="_refused" tooltip={"I will not provide this information"} value={"_refused"}>
+        <BlockIcon sx={{ color: isRefused ? 'white' : 'rgba(0, 0, 0, 0.38)' }} />
+      </ButtonGroup.Button>,
       <ButtonGroup.Button key="_locked" tooltip={"I request this information remain private"} value={"_locked"}>
         <LockIcon />
       </ButtonGroup.Button>,
-      <ButtonGroup.Button key="_refused" tooltip={"I will not provide this information"} value={"_refused"}>
-        <BlockIcon sx={{ color: isRefused ? 'white' : 'rgba(0, 0, 0, 0.38)' }} />
-      </ButtonGroup.Button>
     );
   }
 
