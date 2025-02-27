@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Box, Chip } from '@mui/material';
+import { Box, Chip, InputAdornment } from '@mui/material';
 import TextField from './TextField';
 import { parse, isValid, format } from 'date-fns';
+import LockIcon from '@mui/icons-material/Lock';
 
 const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const [inputText, setInputText] = useState('');
@@ -11,6 +12,10 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [isRefused, setIsRefused] = useState(false);
+
+  const orangeMain = '#ED6C02';
+  const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
+  const orangeDark = '#C77700';
 
   useEffect(() => {
     if (updateValue) updateValue({
@@ -129,15 +134,23 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
       {...props}
       label={label ?? "Enter a date"}
       updateValue={handleInputChange}
-      annotation={annotation ?? `This field accepts any level of specificity, for example "2022", "Jan 2022", "5 Jan 2022", "1/2022", "5/1/2022"`}
+      annotation={annotation ?? `This field accepts any level of specificity, for example "2022", "Jan 2022", "5 Jan 2022", "1/2022", "5/1/2022" etc`}
       InputProps={showChip ? {
-        startAdornment: showChip && (
-          <Chip 
-            sx={{ whiteSpace: "nowrap", marginRight: 1 }} 
-            label={error ? error : formatParsedDate(parsedDate)}
-            color={error ? "error" : "success"}
-            size="small"
-          />
+        startAdornment: true && (
+          <>
+            {isPrivate && (
+              <InputAdornment position="start">
+                <LockIcon sx={{ color: orangeMain, fontSize: '20px' }} />
+              </InputAdornment>
+            )}
+
+            <Chip 
+              sx={{ whiteSpace: "nowrap", marginRight: 1 }} 
+              label={error ? error : formatParsedDate(parsedDate)}
+              color={error ? "error" : "success"}
+              size="small"
+            />
+          </>
         )
       } : null}
     />
