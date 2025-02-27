@@ -16,6 +16,7 @@ const ButtonGroup = forwardRef(({ updateValue, noControls = false, annotation, e
 
   const calculateValue = () => {
     return {
+      datatype: 'multi',
       private: value.includes('_locked'),
       unknown: value.includes('_unknown'),
       refused: value.includes('_refused'),

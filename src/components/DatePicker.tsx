@@ -19,6 +19,7 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
 
   useEffect(() => {
     if (updateValue) updateValue({
+      datatype: parsedDate ? 'date' : 'string',
       private: isPrivate,
       unknown: isUnknown,
       refused: isRefused,

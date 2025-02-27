@@ -20,7 +20,8 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
   const [customValue, setCustomValue] = useState();
 
   const calculateValue = () => {
-    return {
+    return customValue ? customValue : {
+      datatype: 'string',
       private: isLocked,
       unknown: isUnknown,
       refused: isRefused,

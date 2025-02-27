@@ -12,6 +12,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
 
   const calculateValue = () => {
     return {
+      datatype: 'string',
       private: isPrivate,
       unknown: isUnknown,
       refused: isRefused,

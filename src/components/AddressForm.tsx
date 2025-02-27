@@ -32,7 +32,10 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
     //   formRefs[name].current.setValue(value);
     // }
     // onChange({ ...formData, [name]: value });
-    if (updateValue) updateValue(Object.fromEntries(Object.entries(formRefs).map(([k,v]) => [k, v.current?.getValue()])));
+    if (updateValue) updateValue({
+      datatype: 'address',
+      ...Object.fromEntries(Object.entries(formRefs).map(([k,v]) => [k, v.current?.getValue()]))
+    });
   };
 
   const doSearch = () => {
