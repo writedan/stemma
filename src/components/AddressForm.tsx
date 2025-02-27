@@ -27,16 +27,15 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
   };
 
   const handleChange = (event) => {
-    // const { name, value } = event.target;
-    // if (formRefs[name]?.current) {
-    //   formRefs[name].current.setValue(value);
-    // }
-    // onChange({ ...formData, [name]: value });
-    if (updateValue) updateValue({
-      datatype: 'address',
-      ...Object.fromEntries(Object.entries(formRefs).map(([k,v]) => [k, v.current?.getValue()]))
-    });
+    setFormData(Object.fromEntries(Object.entries(formRefs).map(([k,v]) => [k, v.current?.getValue()])));
   };
+
+  useEffect(() => {
+    updateValue({
+      datatype: 'address',
+      ...formData
+    });
+  }, [formData]);
 
   const doSearch = () => {
     if (searchReloader.current) {

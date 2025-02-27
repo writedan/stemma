@@ -22,7 +22,7 @@ const Async = forwardRef(({ noInit = false, call, label, children }, ref) => {
     if (!noInit) {
     	reload();
     } else {
-    	setState({stage: 'success'});
+    	setState({stage: 'reserved'});
     }
   }, []);
 
@@ -43,7 +43,9 @@ const Async = forwardRef(({ noInit = false, call, label, children }, ref) => {
     );
   }
 
-  return children;
+  if (state.stage == 'success') {
+    return children;
+  }
 });
 
 export default Async;
