@@ -1,5 +1,5 @@
-import React, { useState, useEffect, forwardRef, useImperativeHandle } from 'react';
-import { Select as MUSelect, InputLabel, MenuItem, FormControl, IconButton, Box, FormHelperText, Tooltip, OutlinedInput, InputAdornment } from '@mui/material';
+import React, { useState, useEffect, forwardRef, useImperativeHandle, Children, isValidElement, cloneElement } from 'react';
+import { Select as MUSelect, InputLabel, MenuItem, FormControl, IconButton, Box, FormHelperText, Tooltip, OutlinedInput, InputAdornment, Chip } from '@mui/material';
 import TextField from './TextField';
 import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
@@ -12,21 +12,53 @@ const redMain = '#D32F2F';
 const redLight = 'rgba(211, 47, 47, 0.04)';
 const redDark = '#B71C1C';
 
-const Select = forwardRef(({ noOther = false, noControls = false, updateValue, defaultValue = undefined, label = undefined, children, width = "100%", annotation, ...props }, ref) => {
-  const [value, setValue] = useState(defaultValue !== undefined ? defaultValue : '');
+const Select = forwardRef(({ noOther = false, noControls = false, updateValue, defaultValue = undefined, label = undefined, children, width = "100%", annotation, multiple = false, ...props }, ref) => {
+  const [value, setValue] = useState(() => {
+    if (multiple) {
+      return defaultValue !== undefined ? (Array.isArray(defaultValue) ? defaultValue : []) : [];
+    }
+    return defaultValue !== undefined ? defaultValue : '';
+  });
+  
   const [isLocked, setIsLocked] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [isRefused, setIsRefused] = useState(false);
-  const [customValue, setCustomValue] = useState();
+  const [customValue, setCustomValue] = useState('');
+  
+  const [valueToLabelMap, setValueToLabelMap] = useState({});
+  
+  useEffect(() => {
+    const newMap = { '_other': 'Other' };
+    
+    Children.forEach(children, child => {
+      if (isValidElement(child) && child.props.value !== undefined) {
+        newMap[child.props.value] = child.props.children;
+      }
+    });
+    
+    setValueToLabelMap(newMap);
+  }, [children]);
 
   const calculateValue = () => {
-    return customValue ? customValue : {
-      datatype: 'string',
-      private: isLocked,
-      unknown: isUnknown,
-      refused: isRefused,
-      value: isUnknown ? '' : value === '_other' ? customValue : value
-    };
+    if (multiple) {
+      const hasOther = value.includes('_other');
+      
+      return {
+        datatype: 'multi',
+        private: isLocked,
+        unknown: isUnknown,
+        refused: isRefused,
+        value: isUnknown ? [] : hasOther ? [...value.filter(v => v !== '_other'), customValue] : value
+      };
+    } else {
+      return {
+        datatype: 'string',
+        private: isLocked,
+        unknown: isUnknown,
+        refused: isRefused,
+        value: isUnknown ? '' : value === '_other' ? customValue : value
+      };
+    }
   };
 
   useImperativeHandle(ref, () => ({
@@ -34,10 +66,13 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
   }));
 
   const handleChange = (event) => {
+    const newValue = event.target.value;
+    
     if (isUnknown) {
       setIsUnknown(false);
     }
-    setValue(event.target.value);
+    
+    setValue(newValue);
   };
 
   const handleCustomValueChange = (event) => {
@@ -57,7 +92,7 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
     if (!isUnknown) {
       setIsLocked(false);
       setIsRefused(false);
-      setValue('');
+      setValue(multiple ? [] : '');
     }
   };
 
@@ -66,13 +101,38 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
     if (!isRefused) {
       setIsLocked(false);
       setIsUnknown(false);
-      setValue('')
+      setValue(multiple ? [] : '');
     }
+  };
+
+  const handleDelete = (valueToDelete) => () => {
+    setValue((current) => current.filter((item) => item !== valueToDelete));
   };
 
   useEffect(() => {
     if (updateValue) updateValue(calculateValue());
   }, [value, isLocked, isUnknown, isRefused, customValue, updateValue]);
+
+  const renderValue = (selected) => {
+    if (multiple) {
+      return (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+          {selected.map((val) => (
+            <Chip 
+              key={val} 
+              label={valueToLabelMap[val] || val} 
+              onDelete={handleDelete(val)}
+              onMouseDown={(event) => {
+                event.stopPropagation();
+              }}
+              size="small"
+            />
+          ))}
+        </Box>
+      );
+    }
+    return null;
+  };
 
   return (
     <>
@@ -82,7 +142,8 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
           value={value}
           onChange={handleChange}
           disabled={isUnknown || isRefused}
-
+          multiple={multiple}
+          renderValue={multiple ? renderValue : undefined}
           input={
             <OutlinedInput
               startAdornment={
@@ -168,7 +229,7 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
         </MUSelect>
       </FormControl>
 
-      {value === '_other' && (
+      {((!multiple && value === '_other') || (multiple && value.includes('_other'))) && (
         <TextField
           placeholder="Please specify"
           value={customValue}
