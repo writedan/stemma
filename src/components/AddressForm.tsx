@@ -190,7 +190,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="Address Line 1"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.addressLine1}
+                defaultValue={formData.addressLine1?.value ?? formData.addressLine1}
                 updateValue={handleChange}
               />
             </Grid>
@@ -203,7 +203,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="Address Line 2"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.addressLine2}
+                defaultValue={formData.addressLine2?.value ?? formData.addressLine2}
                 updateValue={handleChange}
               />
             </Grid>
@@ -216,7 +216,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="City"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.city}
+                defaultValue={formData.city?.value ?? formData.city}
                 updateValue={handleChange}
               />
             </Grid>
@@ -229,7 +229,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="State/Province/Region"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.state}
+                defaultValue={formData.state?.value ?? formData.state}
                 updateValue={handleChange}
               />
             </Grid>
@@ -242,7 +242,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="Zip / Postal code"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.zipCode}
+                defaultValue={formData.zipCode?.value ?? formData.zipCode}
                 updateValue={handleChange}
               />
             </Grid>
@@ -255,7 +255,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
                 label="Country"
                 fullWidth
                 variant="outlined"
-                defaultValue={formData.country}
+                defaultValue={formData.country?.value ?? formData.country}
                 updateValue={handleChange}
               />
             </Grid>
