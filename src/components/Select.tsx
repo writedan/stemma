@@ -48,7 +48,7 @@ const Select = forwardRef(({ noOther = false, noControls = false, updateValue, d
         private: isLocked,
         unknown: isUnknown,
         refused: isRefused,
-        value: isUnknown ? [] : hasOther ? [...value.filter(v => v !== '_other'), {other: customValue.value}] : value
+        value: isUnknown ? [] : hasOther ? [...value.filter(v => v !== '_other'), {other: customValue}] : value
       };
     } else {
       return value === '_other' 
