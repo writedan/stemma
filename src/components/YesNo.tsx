@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import ButtonGroup from './ButtonGroup';
+import Select from './Select';
+import { Box } from '@mui/material';
 
 const YesNo = ({ updateValue, children, ...props }) => {
 	const [yesno, setYesno] = useState();
@@ -17,19 +18,14 @@ const YesNo = ({ updateValue, children, ...props }) => {
 	}, [yesno]);
 
 	return (
-		<>
-			<ButtonGroup noControls exclusive updateValue={handleChange} {...props}>
-				<ButtonGroup.Button value={"yes"}>Yes</ButtonGroup.Button>
-				<ButtonGroup.Button value={"no"}>No</ButtonGroup.Button>
-			</ButtonGroup>
-
-			{yesno === 'yes' && children && children.filter(child => child.type === YesNo.Yes)}
-			{yesno === 'no' && children && children.filter(child => child.type === YesNo.No)}
-		</>
+		<Select updateValue={updateValue} noOther noControls {...props}>
+			<Select.Item value={true}>Yes</Select.Item>
+			<Select.Item value={false}>No</Select.Item>
+		</Select>
 	);
 };
 
-YesNo.Yes = ({children}) => children;
-YesNo.No = ({children}) => children;
+YesNo.Yes = ({ children }) => children;
+YesNo.No = ({ children }) => children;
 
 export default YesNo;
