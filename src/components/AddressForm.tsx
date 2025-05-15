@@ -140,7 +140,7 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
           <Grid item xs={12}>
             <MuiTextField
               fullWidth
-              label="Enter address"
+              label="Enter address (press enter or click icon to search)"
               variant="outlined"
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
