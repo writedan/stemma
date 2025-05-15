@@ -12,7 +12,7 @@ const redMain = '#D32F2F';
 const redLight = 'rgba(211, 47, 47, 0.04)';
 const redDark = '#B71C1C';
 
-const Select = forwardRef(({ noOther = false, noControls = false, updateValue, defaultValue = undefined, label = undefined, children, width = "100%", annotation, multiple = false, ...props }, ref) => {
+const Select = forwardRef(({ noOther = false, noControls = false, updateValue, defaultValue = undefined, label = "Please select", children, width = "100%", annotation, multiple = false, ...props }, ref) => {
   const [value, setValue] = useState(() => {
     if (multiple) {
       return defaultValue !== undefined ? (Array.isArray(defaultValue) ? defaultValue : []) : [];
