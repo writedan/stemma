@@ -1,6 +1,14 @@
 import { Grid, Typography, Box } from '@mui/material';
 
-export default function FormRow({ label, children }: { label: string, children: React.ReactNode }) {
+export default function FormRow({ 
+  label, 
+  children, 
+  explainer 
+}: { 
+  label: string;
+  children: React.ReactNode;
+  explainer?: string;
+}) {
   return (
     <Box sx={{ mb: 0 }}>
       <Grid container spacing={2} alignItems="flex-start">
@@ -10,6 +18,11 @@ export default function FormRow({ label, children }: { label: string, children: 
           </Typography>
         </Grid>
         <Grid item xs={12} sm={10}>
+          {explainer && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+              {explainer}
+            </Typography>
+          )}
           {children}
         </Grid>
       </Grid>

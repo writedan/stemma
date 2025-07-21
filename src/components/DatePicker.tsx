@@ -18,12 +18,17 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const orangeDark = '#C77700';
 
   useEffect(() => {
+    const dateValue = parsedDate;
+    if (dateValue?.year < 100 && dateValue?.month) {
+      dateValue.year += 1900;
+    }
+
     if (updateValue) updateValue({
-      datatype: parsedDate ? 'date' : 'string',
+      datatype: dateValue ? 'date' : 'string',
       private: isPrivate,
       unknown: isUnknown,
       refused: isRefused,
-      value: parsedDate || inputText
+      value: dateValue || inputText
     });
   }, [inputText, parsedDate, isPrivate, isUnknown, isRefused]);
 
@@ -84,7 +89,7 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
 
     for (const format of formats) {
       const date = parse(cleanText, format, new Date());
-      
+
       if (isValid(date)) {
         const result = { year: date.getFullYear() };
         
@@ -95,7 +100,7 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
         if (format.includes('d')) {
           result.day = date.getDate();
         }
-        
+
         return result;
       }
     }
@@ -126,7 +131,7 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
     } else if (month) {
       return format(new Date(year, month - 1, 1), 'MMMM yyyy');
     } else {
-      return `Year ${year}`;
+      return `${year}`;
     }
   };
 
