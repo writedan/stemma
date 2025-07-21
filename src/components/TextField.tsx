@@ -4,7 +4,7 @@ import LockIcon from '@mui/icons-material/Lock';
 import QuestionMarkIcon from '@mui/icons-material/QuestionMark';
 import BlockIcon from '@mui/icons-material/Block';
 
-const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', label, ...props }, ref) => {
+const TextField = forwardRef(({ updateValue, noControls = false, annotation, defaultValue = '', label, lines = 1, ...props }, ref) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [isRefused, setIsRefused] = useState(false);
@@ -62,6 +62,8 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
         type="text"
         placeholder={isUnknown ? "I don't have this information" : isRefused ? "I will not provide this information" : props.placeholder}
         label={label}
+        minRows={lines}
+        multiline={lines > 1}
         InputProps={{
           startAdornment: isPrivate ? (
             <InputAdornment position="start">
@@ -77,49 +79,103 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
             </InputAdornment>
           ) : null,
           endAdornment: !noControls ? (
-            <>
-              <Tooltip title="I don't have this information">
-                <span>
-                  <IconButton 
-                    onClick={handleUnknownClick}
-                    sx={{
-                      backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.08)' : 'transparent',
-                      '&:hover': { backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.12)' : '' }
-                    }}
-                  >
-                    <QuestionMarkIcon color={isUnknown ? 'action' : 'disabled'} />
-                  </IconButton>
-                </span>
-              </Tooltip>
+            lines > 1 ? (
+              <InputAdornment 
+                position="end"
+                sx={{
+                  alignSelf: 'flex-start',
+                  marginTop: '8px'
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'row' }}>
+                  <Tooltip title="I don't have this information">
+                    <span>
+                      <IconButton 
+                        onClick={handleUnknownClick}
+                        sx={{
+                          backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.08)' : 'transparent',
+                          '&:hover': { backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.12)' : '' }
+                        }}
+                      >
+                        <QuestionMarkIcon color={isUnknown ? 'action' : 'disabled'} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
 
-              <Tooltip title="I will not provide this information">
-                <span>
-                  <IconButton 
-                    onClick={handleRefusedClick}
-                    sx={{
-                      backgroundColor: isRefused ? redLight : 'transparent',
-                      '&:hover': { backgroundColor: isRefused ? redDark : '' }
-                    }}
-                  >
-                    <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
-                  </IconButton>
-                </span>
-              </Tooltip>
-              
-              <Tooltip title="I request this information remain private">
-                <span>
-                  <IconButton 
-                    onClick={handlePrivateClick}
-                    sx={{
-                      backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
-                      '&:hover': { backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.12)' : '' }
-                    }}
-                  >
-                    <LockIcon sx={{ color: isPrivate ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
-                  </IconButton>
-                </span>
-              </Tooltip>
-            </>
+                  <Tooltip title="I will not provide this information">
+                    <span>
+                      <IconButton 
+                        onClick={handleRefusedClick}
+                        sx={{
+                          backgroundColor: isRefused ? redLight : 'transparent',
+                          '&:hover': { backgroundColor: isRefused ? redDark : '' }
+                        }}
+                      >
+                        <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                  
+                  <Tooltip title="I request this information remain private">
+                    <span>
+                      <IconButton 
+                        onClick={handlePrivateClick}
+                        sx={{
+                          backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
+                          '&:hover': { backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.12)' : '' }
+                        }}
+                      >
+                        <LockIcon sx={{ color: isPrivate ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                </div>
+              </InputAdornment>
+            ) : (
+              <>
+                <Tooltip title="I don't have this information">
+                  <span>
+                    <IconButton 
+                      onClick={handleUnknownClick}
+                      sx={{
+                        backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.08)' : 'transparent',
+                        '&:hover': { backgroundColor: isUnknown ? 'rgba(0, 0, 0, 0.12)' : '' }
+                      }}
+                    >
+                      <QuestionMarkIcon color={isUnknown ? 'action' : 'disabled'} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+
+                <Tooltip title="I will not provide this information">
+                  <span>
+                    <IconButton 
+                      onClick={handleRefusedClick}
+                      sx={{
+                        backgroundColor: isRefused ? redLight : 'transparent',
+                        '&:hover': { backgroundColor: isRefused ? redDark : '' }
+                      }}
+                    >
+                      <BlockIcon sx={{ color: isRefused ? redMain : 'rgba(0, 0, 0, 0.38)' }} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+                
+                <Tooltip title="I request this information remain private">
+                  <span>
+                    <IconButton 
+                      onClick={handlePrivateClick}
+                      sx={{
+                        backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.08)' : 'transparent',
+                        '&:hover': { backgroundColor: isPrivate ? 'rgba(237, 108, 2, 0.12)' : '' }
+                      }}
+                    >
+                      <LockIcon sx={{ color: isPrivate ? orangeMain : 'rgba(0, 0, 0, 0.38)' }} />
+                    </IconButton>
+                  </span>
+                </Tooltip>
+              </>
+            )
           ) : null,
           ...props.InputProps
         }}
@@ -130,6 +186,7 @@ const TextField = forwardRef(({ updateValue, noControls = false, annotation, def
         sx={{
           '& .MuiOutlinedInput-root': {
             backgroundColor: isPrivate ? orangeLight : isUnknown ? 'rgba(0, 0, 0, 0.04)' : isRefused ? redLight : 'transparent',
+            ...(lines > 1 && { alignItems: 'flex-start' }),
             '& fieldset': {
               borderColor: isPrivate ? orangeMain : isUnknown ? 'action.disabled' : isRefused ? redMain : 'inherit',
               borderWidth: (isPrivate || isUnknown || isRefused) ? 2 : 1,
