@@ -77,7 +77,8 @@ const AddressForm = ({ showInstitution = false, updateValue }) => {
       }
 
       if (secondaryComponents) {
-        addressLine2 = secondaryComponents;
+        addressLine2 = addressLine1;
+        addressLine1 = secondaryComponents;
       }
 
       return {
