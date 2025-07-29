@@ -3,6 +3,7 @@ import { Box, Chip, InputAdornment } from '@mui/material';
 import TextField from './TextField';
 import { parse, isValid, format } from 'date-fns';
 import LockIcon from '@mui/icons-material/Lock';
+import ButtonGroup from './ButtonGroup';
 
 const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const [inputText, setInputText] = useState('');
@@ -12,6 +13,7 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   const [isPrivate, setIsPrivate] = useState(false);
   const [isUnknown, setIsUnknown] = useState(false);
   const [isRefused, setIsRefused] = useState(false);
+  const [isCirca, setIsCirca] = useState(false);
 
   const orangeMain = '#ED6C02';
   const orangeLight = 'rgba(237, 108, 2, 0.04)'; 
@@ -24,13 +26,17 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
     }
 
     if (updateValue) updateValue({
-      datatype: dateValue ? 'date' : 'string',
+      datatype: 'date',
       private: isPrivate,
       unknown: isUnknown,
       refused: isRefused,
-      value: dateValue || inputText
+      value: {
+        date: dateValue,
+        text: inputText,
+        approximate: isCirca
+      },
     });
-  }, [inputText, parsedDate, isPrivate, isUnknown, isRefused]);
+  }, [inputText, parsedDate, isPrivate, isUnknown, isRefused, isCirca]);
 
   const handleInputChange = (value) => {
     setIsPrivate(value['private']);
@@ -136,30 +142,52 @@ const DatePicker = ({ updateValue, label, annotation, ...props }) => {
   };
 
   return (
-    <TextField
-      {...props}
-      label={label ?? "Enter a date"}
-      updateValue={handleInputChange}
-      annotation={annotation ?? `This field accepts any level of specificity, for example "2022", "Jan 2022", "5 Jan 2022", "1/2022", "5/1/2022" etc`}
-      InputProps={showChip ? {
-        startAdornment: true && (
-          <>
-            {isPrivate && (
-              <InputAdornment position="start">
-                <LockIcon sx={{ color: orangeMain, fontSize: '20px' }} />
-              </InputAdornment>
-            )}
+    <Box sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
+      <ButtonGroup
+        noControls
+        exclusive
+        sx={{ 
+          alignSelf: 'flex-start', 
+          '& .MuiToggleButtonGroup-root': {
+            height: '56px'
+          },
+          '& .MuiToggleButton-root': {
+            height: '56px'
+          }
+        }}
+        updateValue={({value}) => {
+          setIsCirca(value.includes("circa"));
+        }}
+      >
+        <ButtonGroup.Button value={"circa"}>Circa</ButtonGroup.Button>
+      </ButtonGroup>
+      <Box sx={{ flexGrow: 1 }}>
+        <TextField
+          {...props}
+          label={label ?? "Enter a date"}
+          updateValue={handleInputChange}
+          annotation={annotation ?? `This field accepts any level of specificity, for example "2022", "Jan 2022", "5 Jan 2022", "1/2022", "5/1/2022" etc`}
+          InputProps={showChip ? {
+            startAdornment: true && (
+              <>
+                {isPrivate && (
+                  <InputAdornment position="start">
+                    <LockIcon sx={{ color: orangeMain, fontSize: '20px' }} />
+                  </InputAdornment>
+                )}
 
-            <Chip 
-              sx={{ whiteSpace: "nowrap", marginRight: 1 }} 
-              label={error ? error : formatParsedDate(parsedDate)}
-              color={error ? "error" : "success"}
-              size="small"
-            />
-          </>
-        )
-      } : null}
-    />
+                <Chip 
+                  sx={{ whiteSpace: "nowrap", marginRight: 1 }} 
+                  label={error ? error : formatParsedDate(parsedDate)}
+                  color={error ? "error" : "success"}
+                  size="small"
+                />
+              </>
+            )
+          } : null}
+        />
+      </Box>
+    </Box>
   );
 };
 
