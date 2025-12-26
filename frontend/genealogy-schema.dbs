@@ -1,0 +1,247 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<project name="genealogy" database="Sqlite" id="63ce6272-44ac-4cd0-a620-3dee80f80f0d" >
+	<schema name="Default" >
+		<table name="conclusion" prior="conclu" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="lang" type="TEXT" >
+				<comment><![CDATA[IETF BCP 47 locale tag]]></comment>
+			</column>
+			<column name="document_id" prior="analysis_document_id" type="INTEGER" >
+				<comment><![CDATA[Reference to a document containing analysis supporting this conclusion.]]></comment>
+			</column>
+			<column name="confidence" type="ENUM" >
+				<enumeration><![CDATA['High','Medium','Low']]></enumeration>
+			</column>
+			<column name="attribution_id" type="INTEGER" />
+			<index name="pk_conclusion" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+		</table>
+		<table name="conclusion_source_reference" prior="conclusion_source_refer" >
+			<column name="conclusion_id" type="INTEGER" />
+			<column name="source_reference_id" type="INTEGER" />
+			<fk name="conclusion" to_schema="Default" to_table="conclusion" >
+				<fk_column name="conclusion_id" pk="id" />
+			</fk>
+			<fk name="source_reference" to_schema="Default" to_table="source_reference" >
+				<fk_column name="source_reference_id" pk="id" />
+			</fk>
+		</table>
+		<table name="date" prior="da" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="original" type="TEXT" mandatory="y" >
+				<comment><![CDATA[REQUIRED. The original value of this field as passed in to the program or extracted from a source.]]></comment>
+			</column>
+			<column name="formal" type="DATE" >
+				<comment><![CDATA[REQUIRED. The date converted into a standard Gregorian representation.]]></comment>
+			</column>
+			<column name="approximate" type="BOOL" mandatory="y" >
+				<defo><![CDATA[false]]></defo>
+				<comment><![CDATA[REQUIRED. Whether the supplied date is approximate or certain.]]></comment>
+			</column>
+			<index name="pk_date" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+		</table>
+		<table name="date_range" prior="date_ran" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="begin_date_id" type="INTEGER" />
+			<column name="end_date_id" type="INTEGER" />
+			<index name="pk_date_range" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="begin" to_schema="Default" to_table="date" delete_action="cascade" >
+				<fk_column name="begin_date_id" pk="id" />
+			</fk>
+			<fk name="end" to_schema="Default" to_table="date" delete_action="cascade" >
+				<fk_column name="end_date_id" pk="id" />
+			</fk>
+		</table>
+		<table name="gender" prior="gend" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="value" type="TEXT" mandatory="y" >
+				<comment><![CDATA[REQUIRED. Should be one of MALE, FEMALE, INTERSEX, or unknown, or some other value.]]></comment>
+			</column>
+			<column name="date_range_id" type="INTEGER" />
+			<column name="conclusion_id" type="INTEGER" mandatory="y" />
+			<index name="pk_gender" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="date_range" to_schema="Default" to_table="date_range" delete_action="cascade" >
+				<fk_column name="date_range_id" pk="id" />
+			</fk>
+			<fk name="conclusion" to_schema="Default" to_table="conclusion" delete_action="cascade" >
+				<fk_column name="conclusion_id" pk="id" />
+			</fk>
+		</table>
+		<table name="name" prior="na" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="date_range_id" type="INTEGER" />
+			<column name="conclusion_id" type="INTEGER" mandatory="y" />
+			<index name="pk_name" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="date_range" to_schema="Default" to_table="date_range" >
+				<fk_column name="date_range_id" pk="id" />
+			</fk>
+			<fk name="conclusion" to_schema="Default" to_table="conclusion" delete_action="cascade" >
+				<fk_column name="conclusion_id" pk="id" />
+			</fk>
+		</table>
+		<table name="name_form" prior="name_for" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="full" prior="fullText" type="TEXT" mandatory="y" >
+				<comment><![CDATA[The full text of this form of the name.]]></comment>
+			</column>
+			<column name="lang" type="TEXT" >
+				<comment><![CDATA[IETF BCP 47 locale tag]]></comment>
+			</column>
+			<column name="name_id" prior="date_id" type="INTEGER" mandatory="y" />
+			<index name="pk_name_form" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="fk_name_form_name" to_schema="Default" to_table="name" delete_action="cascade" >
+				<fk_column name="name_id" pk="id" />
+			</fk>
+		</table>
+		<table name="name_part" prior="name_" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="type" type="TEXT" mandatory="y" />
+			<column name="value" type="TEXT" mandatory="y" />
+			<column name="name_form_id" type="INTEGER" mandatory="y" />
+			<index name="pk_name_part" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="fk_name_part_name_form" to_schema="Default" to_table="name_form" delete_action="cascade" >
+				<fk_column name="name_form_id" pk="id" />
+			</fk>
+		</table>
+		<table name="name_part_qualifier" prior="name_part_qualifi" >
+			<column name="name_part_id" type="INTEGER" mandatory="y" />
+			<column name="qualifier_id" type="INTEGER" mandatory="y" />
+			<fk name="name_part" to_schema="Default" to_table="name_part" >
+				<fk_column name="name_part_id" pk="id" />
+			</fk>
+			<fk name="qualifier" to_schema="Default" to_table="qualifier" >
+				<fk_column name="qualifier_id" pk="id" />
+			</fk>
+		</table>
+		<table name="person" prior="pers" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="private" type="BOOL" >
+				<comment><![CDATA[Whether this instance of Person has been designated for limited distribution or display.	]]></comment>
+			</column>
+			<column name="subject_id" type="INTEGER" mandatory="y" />
+			<index name="pk_person" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="subject" to_schema="Default" to_table="subject" >
+				<fk_column name="subject_id" pk="id" />
+			</fk>
+		</table>
+		<table name="person_gender" prior="person_gend" >
+			<column name="person_id" type="INTEGER" mandatory="y" />
+			<column name="gender_id" type="INTEGER" />
+			<fk name="person" to_schema="Default" to_table="person" delete_action="cascade" >
+				<fk_column name="person_id" pk="id" />
+			</fk>
+			<fk name="gender" to_schema="Default" to_table="gender" delete_action="cascade" >
+				<fk_column name="gender_id" pk="id" />
+			</fk>
+		</table>
+		<table name="person_name" prior="person_" >
+			<column name="person_id" type="INTEGER" mandatory="y" />
+			<column name="name_id" type="INTEGER" mandatory="y" />
+			<fk name="person" to_schema="Default" to_table="person" delete_action="cascade" >
+				<fk_column name="person_id" pk="id" />
+			</fk>
+			<fk name="name" to_schema="Default" to_table="name" delete_action="cascade" >
+				<fk_column name="name_id" pk="id" />
+			</fk>
+		</table>
+		<table name="qualifier" prior="name_part_qualifier" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="type" type="TEXT" mandatory="y" >
+				<comment><![CDATA[REQUIRED.]]></comment>
+			</column>
+			<column name="value" type="TEXT" mandatory="y" >
+				<comment><![CDATA[REQUIRED.]]></comment>
+			</column>
+			<index name="pk_name_part_qualifier" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+		</table>
+		<table name="source_reference" prior="source_referen" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="description_id" type="INTEGER" />
+			<column name="attribution_id" type="INTEGER" />
+			<index name="pk_source_reference" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+		</table>
+		<table name="source_reference_qualifier" prior="source_reference_qualifie" >
+			<column name="source_reference_id" type="INTEGER" />
+			<column name="qualifier_id" type="INTEGER" />
+			<fk name="source_reference" to_schema="Default" to_table="source_reference" >
+				<fk_column name="source_reference_id" pk="id" />
+			</fk>
+			<fk name="qualifier" to_schema="Default" to_table="qualifier" >
+				<fk_column name="qualifier_id" pk="id" />
+			</fk>
+		</table>
+		<table name="subject" prior="sub" >
+			<column name="id" type="INTEGER" mandatory="y" >
+				<identity><![CDATA[AUTOINCREMENT]]></identity>
+			</column>
+			<column name="extracted" type="BOOL" >
+				<defo><![CDATA[false]]></defo>
+				<comment><![CDATA[Whether this subject is to be constrained as an extracted conclusion.	]]></comment>
+			</column>
+			<column name="conclusion_id" type="INTEGER" mandatory="y" />
+			<index name="pk_subject" unique="PRIMARY_KEY" >
+				<column name="id" />
+			</index>
+			<fk name="fk_subject_conclusion" to_schema="Default" to_table="conclusion" >
+				<fk_column name="conclusion_id" pk="id" />
+			</fk>
+		</table>
+	</schema>
+	<layout name="Default Diagram" id="74c8ccff-9316-4dc2-a17a-25c1db9fc8d1" show_relation="columns" >
+		<entity schema="Default" name="name_form" color="C1D8EE" x="76" y="437" />
+		<entity schema="Default" name="name_part" color="C1D8EE" x="57" y="152" />
+		<entity schema="Default" name="name_part_qualifier" color="C1D8EE" x="304" y="152" />
+		<entity schema="Default" name="qualifier" color="C1D8EE" x="551" y="152" />
+		<entity schema="Default" name="person_gender" color="C1D8EE" x="855" y="608" />
+		<entity schema="Default" name="date_range" color="C1D8EE" x="817" y="266" />
+		<entity schema="Default" name="date" color="C1D8EE" x="817" y="57" />
+		<entity schema="Default" name="conclusion" color="C1D8EE" x="399" y="646" />
+		<entity schema="Default" name="subject" color="C1D8EE" x="76" y="646" />
+		<entity schema="Default" name="person" color="C1D8EE" x="608" y="608" />
+		<entity schema="Default" name="name" color="C1D8EE" x="361" y="323" />
+		<entity schema="Default" name="gender" color="C1D8EE" x="874" y="437" />
+		<entity schema="Default" name="person_name" color="C1D8EE" x="608" y="399" />
+		<entity schema="Default" name="source_reference" color="C1D8EE" x="741" y="779" />
+		<entity schema="Default" name="conclusion_source_reference" color="C1D8EE" x="95" y="893" />
+		<entity schema="Default" name="source_reference_qualifier" color="C1D8EE" x="969" y="893" />
+	</layout>
+</project>
