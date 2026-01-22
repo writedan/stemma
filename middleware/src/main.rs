@@ -1,11 +1,8 @@
 use axum::{
-    extract::State,
-    response::Json,
     routing::get,
     Router,
 };
 use neo4rs::{Graph, ConfigBuilder};
-use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod api;
