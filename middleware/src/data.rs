@@ -8,6 +8,7 @@ use language_tags::LanguageTag;
 use fluent_uri::Uri;
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Identifier {
 	pub r#type: Option<IdentifierType>,
 	pub value: Uri<String>
@@ -19,24 +20,28 @@ pub enum IdentifierType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct TextValue {
 	pub lang: Option<LanguageTag>,
 	pub value: String
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Qualifier {
 	pub name: String,
 	pub value: Option<String>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct OnlineAccount {
 	pub service_homepage: Uri<String>,
 	pub account_name: String
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Address {
     pub value: Option<String>,
     pub city: Option<String>,
@@ -61,6 +66,7 @@ pub enum GenderType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Gender {
 	pub r#type: GenderType,
 	pub conclusion: Box<Conclusion>
@@ -87,6 +93,7 @@ pub enum NamePartType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct NamePart {
 	pub r#type: Option<NamePartType>,
 	pub value: String,
@@ -94,6 +101,7 @@ pub struct NamePart {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct NameForm {
 	pub lang: Option<LanguageTag>,
 	pub full_text: Option<String>,
@@ -101,6 +109,7 @@ pub struct NameForm {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Name {
 	pub r#type: Option<NameType>,
 	pub name_forms: Vec<NameForm>,
@@ -109,6 +118,7 @@ pub struct Name {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PlaceDescription {
 	pub names: Vec<TextValue>,
 	pub r#type: Option<String>,
@@ -232,6 +242,7 @@ pub enum FactType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Fact {
 	pub r#type: FactType,
 	pub date: Option<Date>,
@@ -242,6 +253,7 @@ pub struct Fact {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Person {
 	pub private: Option<bool>,
 	pub sex: Option<Gender>,
@@ -251,6 +263,7 @@ pub struct Person {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Agent {
 	pub id: Option<String>,
 	pub identifiers: Vec<Identifier>,
@@ -265,9 +278,11 @@ pub struct Agent {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Date {}
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Conclusion {
 	pub id: Option<String>,
 	pub lang: Option<LanguageTag>,
@@ -279,6 +294,7 @@ pub struct Conclusion {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct SourceReference {
 	pub description: Box<SourceDescription>,
 	pub attribution: Option<Attribution>,
@@ -286,6 +302,7 @@ pub struct SourceReference {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct SourceDescription {
 	pub id: String,
 	pub resource_type: Option<ResourceType>,
@@ -320,12 +337,14 @@ pub enum ResourceType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct SourceCitation {
 	pub lang: Option<LanguageTag>,
 	pub value: String
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Document {
 	pub conclusion: Conclusion,
 	pub r#type: Option<DocumentType>,
@@ -341,6 +360,7 @@ pub enum DocumentType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Note {
 	pub lang: Option<LanguageTag>,
 	pub subject: Option<String>,
@@ -349,6 +369,7 @@ pub struct Note {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Attribution {
 	pub contribution: Option<Box<Agent>>,
 	pub modified: Option<Date>,
@@ -358,12 +379,14 @@ pub struct Attribution {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Coverage {
 	pub spatial: Option<PlaceReference>,
 	pub temporal: Option<Date>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct PlaceReference {
 	pub original: Option<String>,
 	pub description: Option<PlaceDescription>
@@ -375,6 +398,7 @@ pub enum Confidence {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Subject {
 	pub conclusion: Box<Conclusion>,
 	pub extracted: Option<bool>,
@@ -384,12 +408,14 @@ pub struct Subject {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct EvidenceReference {
 	pub resource: Subject,
 	pub attribution: Option<Attribution>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Relationship {
 	pub r#type: Option<RelationshipType>,
 	pub person1: Person,
@@ -404,6 +430,7 @@ pub enum RelationshipType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Event {
 	pub subject: Subject,
 	pub r#type: Option<EventType>,
@@ -452,6 +479,7 @@ pub enum EventType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct EventRole {
 	pub conclusion: Conclusion,
 	pub person: Person,
@@ -465,6 +493,7 @@ pub enum RoleType {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct Group {
 	pub subject: Subject,
 	pub names: Vec<TextValue>,
@@ -474,6 +503,7 @@ pub struct Group {
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct GroupRole {
 	pub conclusion: Conclusion,
 	pub person: Person,
