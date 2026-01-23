@@ -13,6 +13,7 @@ use serde::{Serialize, Deserialize};
 
 mod api;
 mod data;
+mod date;
 
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 
