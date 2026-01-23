@@ -1,0 +1,90 @@
+use axum::{
+    extract::State,
+    response::Json,
+    http::{HeaderMap, StatusCode},
+};
+use crate::{AppState, Claims, JWT_SECRET};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use neo4rs::query;
+use jsonwebtoken::{encode, EncodingKey, Header};
+use chrono::{Utc, Duration};
+
+pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let mut agents: Vec<Value> = Vec::new();
+
+    let mut result = match state.db.execute(
+        query(
+            r#"
+            MATCH (a:Agent)-[:HAS_IDENTIFIER]->(id:Identifier)
+            WITH a, collect(id.value)[0] AS identifier
+            RETURN a.names[0] AS name, identifier
+            ORDER BY name
+            "#
+        )
+    ).await {
+        Ok(stream) => stream,
+        Err(_) => todo!("Implement error handling")
+    };
+
+    while let Ok(Some(row)) = result.next().await {
+        let name = row.get::<String>("name").ok();
+        let uuid = row.get::<String>("identifier").ok();
+
+        if let (Some(name), Some(uuid)) = (name, uuid) {
+            agents.push(json!({
+                "name": name,
+                "identifier": uuid
+            }));
+        }
+    }
+
+    Json(json!({
+        "agents": agents
+    }))
+}
+
+pub async fn login(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    let uuid = headers
+        .get("x-identifier")
+        .and_then(|h| h.to_str().ok())
+        .map(|s| s.to_string())
+        .ok_or(StatusCode::BAD_REQUEST)?;
+
+    let mut result = state.db.execute(
+        query(
+            r#"
+            MATCH (a:Agent)-[:HAS_IDENTIFIER]->(id:Identifier { value: $uuid })
+            RETURN a
+            LIMIT 1
+            "#
+        )
+        .param("uuid", uuid.clone())
+    ).await.map_err(|_| StatusCode::BAD_REQUEST)?;
+
+    let exists = matches!(result.next().await, Ok(Some(_)));
+
+    if !exists {
+        return Err(StatusCode::UNAUTHORIZED);
+    }
+
+    let exp = (Utc::now() + Duration::hours(24)).timestamp() as usize;
+
+    let claims = Claims {
+        sub: uuid.clone(),
+        exp,
+    };
+
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(JWT_SECRET),
+    ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    Ok(Json(json!({
+        "token": token,
+    })))
+}
