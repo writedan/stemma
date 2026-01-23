@@ -114,6 +114,7 @@ pub struct Name {
 	pub r#type: Option<NameType>,
 	pub name_forms: Vec<NameForm>,
 	pub date: Option<Date>,
+	#[serde(flatten)]
 	pub conclusion: Conclusion
 }
 
@@ -128,6 +129,7 @@ pub struct PlaceDescription {
 	pub longitude: Option<f64>,
 	pub temporal_description: Option<Date>,
 	pub spatial_description: Option<Uri<String>>,
+	#[serde(flatten)]
 	pub subject: Subject
 }
 
@@ -249,6 +251,7 @@ pub struct Fact {
 	pub place: Option<PlaceReference>,
 	pub value: Option<String>,
 	pub qualifiers: Option<Vec<Qualifier>>,
+	#[serde(flatten)]
 	pub conclusion: Conclusion
 }
 
@@ -346,6 +349,7 @@ pub struct SourceCitation {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
+	#[serde(flatten)]
 	pub conclusion: Conclusion,
 	pub r#type: Option<DocumentType>,
 	pub extracted: Option<bool>,
@@ -410,6 +414,7 @@ pub struct Subject {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceReference {
+	#[serde(flatten)]
 	pub resource: Subject,
 	pub attribution: Option<Attribution>
 }
@@ -421,6 +426,7 @@ pub struct Relationship {
 	pub person1: Person,
 	pub person2: Person,
 	pub facts: Option<Vec<Fact>>,
+	#[serde(flatten)]
 	pub subject: Subject
 }
 
@@ -432,6 +438,7 @@ pub enum RelationshipType {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
+	#[serde(flatten)]
 	pub subject: Subject,
 	pub r#type: Option<EventType>,
 	pub date: Option<Date>,
@@ -481,6 +488,7 @@ pub enum EventType {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct EventRole {
+	#[serde(flatten)]
 	pub conclusion: Conclusion,
 	pub person: Person,
 	pub r#type: Option<RoleType>,
@@ -495,6 +503,7 @@ pub enum RoleType {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
+	#[serde(flatten)]
 	pub subject: Subject,
 	pub names: Vec<TextValue>,
 	pub date: Option<Date>,
@@ -505,6 +514,7 @@ pub struct Group {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupRole {
+	#[serde(flatten)]
 	pub conclusion: Conclusion,
 	pub person: Person,
 	pub r#type: GroupRoleType,
