@@ -1,4 +1,5 @@
 use serde::{Serialize, Deserialize};
+use chrono::{DateTime, TimeZone, NaiveDate, NaiveDateTime};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Duration {
@@ -12,7 +13,7 @@ pub struct Duration {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum DateOrDuration<TZ> {
-    Date(DateRepr<TZ>),
+    Date(Date<TZ>),
     Duration(Duration),
 }
 
@@ -20,7 +21,7 @@ pub enum DateOrDuration<TZ> {
 pub struct DateRepr<TZ> {
     pub timezone: TZ,
     pub year: Option<i32>,
-    pub month: Option<u8>,
+    pub month: Option<chrono::Month>,
     pub day: Option<u8>,
     pub hour: Option<u8>,
     pub minute: Option<u8>,
@@ -28,26 +29,30 @@ pub struct DateRepr<TZ> {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SimpleDate<TZ> {
+    pub date: DateRepr<TZ>,
+    pub approximate: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct RangeDate<TZ> {
+    pub start: Option<SimpleDate<TZ>>,
+    pub end: Option<SimpleDate<TZ>>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum Date<TZ> {
-    Simple {
-        date: DateRepr<TZ>,
-        approximate: bool,
-    },
+    Simple(SimpleDate<TZ>),
     /// Ranges are presumed to be inclusive on either end, i.e. `[start, end]`
-    Range {
-        start: Option<DateRepr<TZ>>,
-        end: Option<DateOrDuration<TZ>>,
-        approximate: bool,
-    },
+    Range(RangeDate<TZ>),
     Recurring {
-        start: DateRepr<TZ>,
-        end: Option<DateOrDuration<TZ>>,
+    	/// The date on which the recurrence began.
+    	anchor: SimpleDate<TZ>,
+    	/// The date on which begins and ends the recurrence (years cannot be represented here).
+        pattern: RangeDate<TZ>,
+        /// The interval over which the recurrence occurs.
+        duration: Duration,
+        /// How many times the recurrence occurs.
         count: Option<usize>,
-        approximate: bool
-    },
-    Seasonal {
-    	start: DateRepr<TZ>,
-    	end: DateRepr<TZ>,
-    	repeat: Duration
     }
 }
