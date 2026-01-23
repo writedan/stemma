@@ -2,36 +2,36 @@ use serde::{Serialize, Deserialize};
 use language_tags::LanguageTag;
 use fluent_uri::Uri;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Identifier {
 	pub r#type: Option<IdentifierType>,
 	pub value: Uri<String>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum IdentifierType {
 	Primary, Authority, Deprecated, Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct TextValue {
 	pub lang: Option<LanguageTag>,
 	pub value: String
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Qualifier {
 	pub name: String,
 	pub value: Option<String>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct OnlineAccount {
 	pub serviceHomepage: Uri<String>,
 	pub accountName: String
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Address {
     pub value: Option<String>,
     pub city: Option<String>,
@@ -46,7 +46,7 @@ pub struct Address {
     pub street6: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum GenderType {
 	Male,
 	Female,
@@ -55,13 +55,13 @@ pub enum GenderType {
 	Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Gender {
 	pub r#type: GenderType,
 	pub conclusion: Box<Conclusion>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum NameType {
 	BirthName,
 	MarriedName,
@@ -73,7 +73,7 @@ pub enum NameType {
 	Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum NamePartType {
 	Prefix,
 	Suffix,
@@ -81,21 +81,21 @@ pub enum NamePartType {
 	Surname
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct NamePart {
 	pub r#type: Option<NamePartType>,
 	pub value: String,
 	pub qualifiers: Option<Vec<Qualifier>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct NameForm {
 	pub lang: Option<LanguageTag>,
 	pub fullText: Option<String>,
 	pub parts: Option<Vec<NamePart>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Name {
 	pub r#type: Option<NameType>,
 	pub nameForms: Vec<NameForm>,
@@ -103,7 +103,7 @@ pub struct Name {
 	pub conclusion: Conclusion
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct PlaceDescription {
 	pub names: Vec<TextValue>,
 	pub r#type: Option<String>,
@@ -116,7 +116,7 @@ pub struct PlaceDescription {
 	pub subject: Subject
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum FactType {
 	// PERSON FACT TYPES
 	Adoption,
@@ -226,7 +226,7 @@ pub enum FactType {
 	Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Fact {
 	pub r#type: FactType,
 	pub date: Option<Date>,
@@ -236,7 +236,7 @@ pub struct Fact {
 	pub conclusion: Conclusion
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Person {
 	pub private: Option<bool>,
 	pub sex: Option<Gender>,
@@ -245,7 +245,7 @@ pub struct Person {
 	pub subject: Box<Subject>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Agent {
 	pub id: Option<String>,
 	pub identifiers: Vec<Identifier>,
@@ -259,10 +259,10 @@ pub struct Agent {
 	pub person: Option<Box<Person>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Date {}
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Conclusion {
 	pub id: Option<String>,
 	pub lang: Option<LanguageTag>,
@@ -273,14 +273,14 @@ pub struct Conclusion {
 	pub attribution: Option<Attribution>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct SourceReference {
 	pub description: Box<SourceDescription>,
 	pub attribution: Option<Attribution>,
 	pub qualifiers: Option<Vec<Qualifier>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct SourceDescription {
 	pub id: String,
 	pub resourceType: Option<ResourceType>,
@@ -306,7 +306,7 @@ pub struct SourceDescription {
 	pub repository: Option<Agent>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum ResourceType {
 	Collection,
 	PhysicalArtifact,
@@ -314,13 +314,13 @@ pub enum ResourceType {
 	Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct SourceCitation {
 	pub lang: Option<LanguageTag>,
 	pub value: String
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Document {
 	pub conclusion: Conclusion,
 	pub r#type: Option<DocumentType>,
@@ -330,12 +330,12 @@ pub struct Document {
 	pub attribution: Option<Attribution>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum DocumentType {
 	Abstract, Transcription, Translation, Analysis, Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Note {
 	pub lang: Option<LanguageTag>,
 	pub subject: Option<String>,
@@ -343,7 +343,7 @@ pub struct Note {
 	pub attribution: Option<Attribution>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Attribution {
 	pub contribution: Option<Box<Agent>>,
 	pub modified: Option<Date>,
@@ -352,24 +352,24 @@ pub struct Attribution {
 	pub created: Option<Date>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Coverage {
 	pub spatial: Option<PlaceReference>,
 	pub temporal: Option<Date>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct PlaceReference {
 	pub original: Option<String>,
 	pub description: Option<PlaceDescription>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum Confidence {
 	High, Medium, Low, Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Subject {
 	pub conclusion: Box<Conclusion>,
 	pub extracted: Option<bool>,
@@ -378,13 +378,13 @@ pub struct Subject {
 	pub identifiers: Vec<Identifier>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct EvidenceReference {
 	pub resource: Subject,
 	pub attribution: Option<Attribution>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Relationship {
 	pub r#type: Option<RelationshipType>,
 	pub person1: Person,
@@ -393,12 +393,12 @@ pub struct Relationship {
 	pub subject: Subject
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum RelationshipType {
 	AncestorDescendent, Couple, EnslavedBy, Godparent, ParentChild
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Event {
 	pub subject: Subject,
 	pub r#type: Option<EventType>,
@@ -407,7 +407,7 @@ pub struct Event {
 	pub roles: Option<Vec<EventRole>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum EventType {
 	Adoption,
 	AdultChristening,
@@ -446,7 +446,7 @@ pub enum EventType {
 	Other(String)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct EventRole {
 	pub conclusion: Conclusion,
 	pub person: Person,
@@ -454,12 +454,12 @@ pub struct EventRole {
 	pub details: Option<String>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum RoleType {
 	Principal, Participant, Official, Witness
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Group {
 	pub subject: Subject,
 	pub names: Vec<TextValue>,
@@ -468,7 +468,7 @@ pub struct Group {
 	pub roles: Vec<Option<GroupRole>>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub struct GroupRole {
 	pub conclusion: Conclusion,
 	pub person: Person,
@@ -477,7 +477,7 @@ pub struct GroupRole {
 	pub details: Option<String>
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug)]
 pub enum GroupRoleType {
 	Other(String)
 }
