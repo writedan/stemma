@@ -284,7 +284,7 @@ pub struct Agent {
 #[serde(rename_all = "camelCase")]
 pub struct Date {
 	pub original: Option<String>,
-	pub formal: Option<crate::date::Date<String>>
+	pub formal: Option<crate::date::Date>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
