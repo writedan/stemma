@@ -1,0 +1,485 @@
+use serde::{Serialize, Serializer, Deserialize, Deserializer};
+use serde::de::{self, Visitor, MapAccess};
+use std::fmt;
+use language_tags::LanguageTag;
+use fluent_uri::Uri;
+
+#[derive(Serialize, Deserialize)]
+pub struct Identifier {
+	pub r#type: Option<IdentifierType>,
+	pub value: Uri<String>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum IdentifierType {
+	Primary, Authority, Deprecated, Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct TextValue {
+	pub lang: Option<LanguageTag>,
+	pub value: String
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Qualifier {
+	pub name: String,
+	pub value: Option<String>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct OnlineAccount {
+	pub serviceHomepage: Uri<String>,
+	pub accountName: String
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Address {
+    pub value: Option<String>,
+    pub city: Option<String>,
+    pub country: Option<String>,
+    pub postal_code: Option<String>,
+    pub state_or_province: Option<String>,
+    pub street: Option<String>,
+    pub street2: Option<String>,
+    pub street3: Option<String>,
+    pub street4: Option<String>,
+    pub street5: Option<String>,
+    pub street6: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum GenderType {
+	Male,
+	Female,
+	Intersex,
+	Unknown,
+	Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Gender {
+	pub r#type: GenderType,
+	pub conclusion: Box<Conclusion>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum NameType {
+	BirthName,
+	MarriedName,
+	AlsoKnownAs,
+	Nickname,
+	AdoptiveName,
+	FormalName,
+	ReligiousName,
+	Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum NamePartType {
+	Prefix,
+	Suffix,
+	Given,
+	Surname
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NamePart {
+	pub r#type: Option<NamePartType>,
+	pub value: String,
+	pub qualifiers: Option<Vec<Qualifier>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct NameForm {
+	pub lang: Option<LanguageTag>,
+	pub fullText: Option<String>,
+	pub parts: Option<Vec<NamePart>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Name {
+	pub r#type: Option<NameType>,
+	pub nameForms: Vec<NameForm>,
+	pub date: Option<Date>,
+	pub conclusion: Conclusion
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PlaceDescription {
+	pub names: Vec<TextValue>,
+	pub r#type: Option<String>,
+	pub place: Option<Uri<String>>,
+	pub jurisdiction: Option<Box<PlaceDescription>>,
+	pub latitude: Option<f64>,
+	pub longitude: Option<f64>,
+	pub temporalDescription: Option<Date>,
+	pub spatialDescription: Option<Uri<String>>,
+	pub subject: Subject
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum FactType {
+	// PERSON FACT TYPES
+	Adoption,
+	AdultChristening,
+	Amnesty,
+	AncestralHall,
+	AncestralPoem,
+	Apprenticeship,
+	Arrest,
+	Award,
+	Baptism,
+	BarMitvzah,
+	BatMitzzah,
+	Birth,
+	BirthNotice,
+	Blessing,
+	Branch,
+	Burial,
+	Caste,
+	Census,
+	Christening,
+	Circumcision,
+	Clan,
+	Confirmation,
+	Court,
+	Cremation,
+	Death,
+	Education,
+	EducationEnrollment,
+	Emigration,
+	Enslavement,
+	Ethnicity,
+	Excommunication,
+	FirstCommunion,
+	Funeral,
+	GenderChange,
+	GenerationNumber,
+	Graduation,
+	Heimat,
+	Immigration,
+	Imprisonment,
+	Inquest,
+	LandTransaction,
+	Language,
+	Living,
+	MaritalStatus,
+	Medical,
+	MilitaryAward,
+	MilitaryDischarge,
+	MilitaryDraftRegistration,
+	MilitaryInduction,
+	MilitaryService,
+	Mission,
+	MoveFrom,
+	MoveTo,
+	MultipleBirth,
+	NationalId,
+	Nationality,
+	Naturalization,
+	/// Number of Children may also apply to a couple relationship.
+	NumberOfChildren,
+	NumberOfMarriages,
+	Obituary,
+	OfficialPosition,
+	Occupation,
+	Ordination,
+	Pardon,
+	PhysicalDescription,
+	Probate,
+	Property,
+	Race,
+	Religion,
+	Residence,
+	Retirement,
+	Stillbirth,
+	TaxAssessment,
+	Tribe,
+	Will,
+	Visit,
+	Yahrzeit,
+	// COUPLE RELATIONSHIP FACT TYPES
+	Annulment,
+	CommonLawMarriage,
+	CivilUnion,
+	Divorce,
+	DivorceFiling,
+	DomesticPartnership,
+	Engagement,
+	Marriage,
+	MarriageBanns,
+	MarriageContract,
+	MarriageLicense,
+	MarriageNotice,
+	Separation,
+	// PARENT-CHILD RELATIONSHIP FACT TYPES
+	AdoptiveParent,
+	BiologicalParent,
+	ChildOrder,
+	EnteringHeir,
+	ExitingHeir,
+	FosterParent,
+	GuardianParent,
+	StepParent,
+	SociologicalParent,
+	SurrogateParent,
+	// UNIVERSAL
+	Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Fact {
+	pub r#type: FactType,
+	pub date: Option<Date>,
+	pub place: Option<PlaceReference>,
+	pub value: Option<String>,
+	pub qualifiers: Option<Vec<Qualifier>>,
+	pub conclusion: Conclusion
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Person {
+	pub private: Option<bool>,
+	pub sex: Option<Gender>,
+	pub names: Option<Vec<Name>>,
+	pub facts: Option<Vec<Fact>>,
+	pub subject: Box<Subject>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Agent {
+	pub id: Option<String>,
+	pub identifiers: Vec<Identifier>,
+	pub names: Option<Vec<TextValue>>,
+	pub homepage: Option<Uri<String>>,
+	pub openid: Option<Uri<String>>,
+	pub accounts: Option<Vec<OnlineAccount>>,
+	pub emails: Option<Vec<Uri<String>>>,
+	pub phones: Option<Vec<Uri<String>>>,
+	pub addresses: Option<Vec<Address>>,
+	pub person: Option<Box<Person>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Date {}
+
+#[derive(Serialize, Deserialize)]
+pub struct Conclusion {
+	pub id: Option<String>,
+	pub lang: Option<LanguageTag>,
+	pub sources: Option<Vec<SourceReference>>,
+	pub analysis: Option<Box<Document>>,
+	pub notes: Option<Vec<Note>>,
+	pub confidence: Option<Confidence>,
+	pub attribution: Option<Attribution>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SourceReference {
+	pub description: Box<SourceDescription>,
+	pub attribution: Option<Attribution>,
+	pub qualifiers: Option<Vec<Qualifier>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SourceDescription {
+	pub id: String,
+	pub resourceType: Option<ResourceType>,
+	pub citations: Vec<SourceCitation>,
+	pub mediaType: Option<String>,
+	pub about: Option<Uri<String>>,
+	pub mediator: Option<Agent>,
+	pub publisher: Option<Agent>,
+	pub authors: Option<Vec<Agent>>,
+	pub sources: Option<Vec<SourceReference>>,
+	pub analysis: Option<Document>,
+	pub componentOf: Option<SourceReference>,
+	pub titles: Option<Vec<TextValue>>,
+	pub notes: Option<Vec<Note>>,
+	pub attribution: Option<Attribution>,
+	pub rights: Option<Vec<Uri<String>>>,
+	pub coverage: Option<Coverage>,
+	pub descriptions: Option<Vec<TextValue>>,
+	pub identifiers: Vec<Identifier>,
+	pub created: Option<Date>,
+	pub modified: Option<Date>,
+	pub published: Option<Date>,
+	pub repository: Option<Agent>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum ResourceType {
+	Collection,
+	PhysicalArtifact,
+	DigitalArtifact,
+	Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct SourceCitation {
+	pub lang: Option<LanguageTag>,
+	pub value: String
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Document {
+	pub conclusion: Conclusion,
+	pub r#type: Option<DocumentType>,
+	pub extracted: Option<bool>,
+	pub textType: Option<String>,
+	pub text: String,
+	pub attribution: Option<Attribution>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum DocumentType {
+	Abstract, Transcription, Translation, Analysis, Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Note {
+	pub lang: Option<LanguageTag>,
+	pub subject: Option<String>,
+	pub text: String,
+	pub attribution: Option<Attribution>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Attribution {
+	pub contribution: Option<Box<Agent>>,
+	pub modified: Option<Date>,
+	pub changeMessage: Option<String>,
+	pub creator: Option<Agent>,
+	pub created: Option<Date>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Coverage {
+	pub spatial: Option<PlaceReference>,
+	pub temporal: Option<Date>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PlaceReference {
+	pub original: Option<String>,
+	pub description: Option<PlaceDescription>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Confidence {
+	High, Medium, Low, Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Subject {
+	pub conclusion: Box<Conclusion>,
+	pub extracted: Option<bool>,
+	pub evidence: Option<Vec<EvidenceReference>>,
+	pub media: Option<Vec<SourceReference>>,
+	pub identifiers: Vec<Identifier>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct EvidenceReference {
+	pub resource: Subject,
+	pub attribution: Option<Attribution>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Relationship {
+	pub r#type: Option<RelationshipType>,
+	pub person1: Person,
+	pub person2: Person,
+	pub facts: Option<Vec<Fact>>,
+	pub subject: Subject
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum RelationshipType {
+	AncestorDescendent, Couple, EnslavedBy, Godparent, ParentChild
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Event {
+	pub subject: Subject,
+	pub r#type: Option<EventType>,
+	pub date: Option<Date>,
+	pub place: Option<PlaceReference>,
+	pub roles: Option<Vec<EventRole>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum EventType {
+	Adoption,
+	AdultChristening,
+	Annulment,
+	Baptism,
+	BarMitvzah,
+	BatMitzzah,
+	Birth,
+	Blessing,
+	Burial,
+	Census,
+	Christening,
+	Circumcision,
+	Confirmation,
+	Cremation,
+	Death,
+	Divorce,
+	DivorceFiling,
+	Education,
+	Engagement,
+	Emigration,
+	Excommunication,
+	FirstCommunion,
+	Funeral,
+	Immigration,
+	LandTransaction,
+	Marriage,
+	MilitaryAward,
+	MilitaryDischarge,
+	Mission,
+	MoveFrom,
+	MoveTo,
+	Naturalization,
+	Ordination,
+	Retirement,
+	Other(String)
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct EventRole {
+	pub conclusion: Conclusion,
+	pub person: Person,
+	pub r#type: Option<RoleType>,
+	pub details: Option<String>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum RoleType {
+	Principal, Participant, Official, Witness
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Group {
+	pub subject: Subject,
+	pub names: Vec<TextValue>,
+	pub date: Option<Date>,
+	pub place: Option<PlaceReference>,
+	pub roles: Vec<Option<GroupRole>>
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct GroupRole {
+	pub conclusion: Conclusion,
+	pub person: Person,
+	pub r#type: GroupRoleType,
+	pub date: Option<Date>,
+	details: Option<String>
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum GroupRoleType {
+	Other(String)
+}
