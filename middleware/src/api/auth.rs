@@ -11,42 +11,42 @@ use axum::{
 use crate::{AppState, Claims, JWT_SECRET};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use neo4rs::query;
+use neo4rs::{query, Node};
 use jsonwebtoken::{encode, EncodingKey, Header};
 use chrono::{Utc, Duration};
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
     let mut agents: Vec<Value> = Vec::new();
 
-    let mut result = match state.db.execute(
-        query(
-            r#"
-            MATCH (a:Agent)-[:HAS_IDENTIFIER]->(id:Identifier)
-            WITH a, collect(id.value)[0] AS identifier
-            RETURN a.names[0] AS name, identifier
-            ORDER BY name
-            "#
-        )
-    ).await {
+    // Neo4j query updated to follow HAS_NAME and HAS_IDENTIFIER relationships with order
+    let cypher = r#"
+        MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
+        MATCH (a)-[hi:HAS_IDENTIFIER]->(id:Identifier)
+        WITH a, n, id
+        ORDER BY hn.order ASC, hi.order ASC
+        WITH a, collect(n.value)[0] AS name, collect(id.value)[0] AS identifier
+        RETURN name, identifier
+        ORDER BY name
+    "#;
+
+    let mut result = match state.db.execute(query(cypher)).await {
         Ok(stream) => stream,
-        Err(_) => todo!("Implement error handling")
+        Err(_) => todo!("Implement error handling"),
     };
 
     while let Ok(Some(row)) = result.next().await {
         let name = row.get::<String>("name").ok();
-        let uuid = row.get::<String>("identifier").ok();
+        let identifier = row.get::<String>("identifier").ok();
 
-        if let (Some(name), Some(uuid)) = (name, uuid) {
+        if let (Some(name), Some(identifier)) = (name, identifier) {
             agents.push(json!({
                 "name": name,
-                "identifier": uuid
+                "identifier": identifier
             }));
         }
     }
 
-    Json(json!({
-        "agents": agents
-    }))
+    Json(json!({ "agents": agents }))
 }
 
 pub async fn login(
