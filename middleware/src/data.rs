@@ -1,6 +1,4 @@
-use serde::{Serialize, Serializer, Deserialize, Deserializer};
-use serde::de::{self, Visitor, MapAccess};
-use std::fmt;
+use serde::{Serialize, Deserialize};
 use language_tags::LanguageTag;
 use fluent_uri::Uri;
 
