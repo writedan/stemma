@@ -97,7 +97,7 @@ pub enum NamePartType {
 pub struct NamePart {
 	pub r#type: Option<NamePartType>,
 	pub value: String,
-	pub qualifiers: Option<Vec<Qualifier>>
+	pub qualifiers: Vec<Qualifier>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -105,7 +105,7 @@ pub struct NamePart {
 pub struct NameForm {
 	pub lang: Option<LanguageTag>,
 	pub full_text: Option<String>,
-	pub parts: Option<Vec<NamePart>>
+	pub parts: Vec<NamePart>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -250,7 +250,7 @@ pub struct Fact {
 	pub date: Option<Date>,
 	pub place: Option<PlaceReference>,
 	pub value: Option<String>,
-	pub qualifiers: Option<Vec<Qualifier>>,
+	pub qualifiers: Vec<Qualifier>,
 	#[serde(flatten)]
 	pub conclusion: Conclusion
 }
@@ -260,8 +260,8 @@ pub struct Fact {
 pub struct Person {
 	pub private: Option<bool>,
 	pub sex: Option<Gender>,
-	pub names: Option<Vec<Name>>,
-	pub facts: Option<Vec<Fact>>,
+	pub names: Vec<Name>,
+	pub facts: Vec<Fact>,
 	pub subject: Box<Subject>
 }
 
@@ -270,13 +270,13 @@ pub struct Person {
 pub struct Agent {
 	pub id: Option<String>,
 	pub identifiers: Vec<Identifier>,
-	pub names: Option<Vec<TextValue>>,
+	pub names: Vec<TextValue>,
 	pub homepage: Option<Uri<String>>,
 	pub openid: Option<Uri<String>>,
-	pub accounts: Option<Vec<OnlineAccount>>,
-	pub emails: Option<Vec<Uri<String>>>,
-	pub phones: Option<Vec<Uri<String>>>,
-	pub addresses: Option<Vec<Address>>,
+	pub accounts: Vec<OnlineAccount>,
+	pub emails: Vec<Uri<String>>,
+	pub phones: Vec<Uri<String>>,
+	pub addresses: Vec<Address>,
 	pub person: Option<Box<Person>>
 }
 
@@ -292,9 +292,9 @@ pub struct Date {
 pub struct Conclusion {
 	pub id: Option<String>,
 	pub lang: Option<LanguageTag>,
-	pub sources: Option<Vec<SourceReference>>,
+	pub sources: Vec<SourceReference>,
 	pub analysis: Option<Box<Document>>,
-	pub notes: Option<Vec<Note>>,
+	pub notes: Vec<Note>,
 	pub confidence: Option<Confidence>,
 	pub attribution: Option<Attribution>
 }
@@ -304,7 +304,7 @@ pub struct Conclusion {
 pub struct SourceReference {
 	pub description: Box<SourceDescription>,
 	pub attribution: Option<Attribution>,
-	pub qualifiers: Option<Vec<Qualifier>>
+	pub qualifiers: Vec<Qualifier>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -317,16 +317,16 @@ pub struct SourceDescription {
 	pub about: Option<Uri<String>>,
 	pub mediator: Option<Agent>,
 	pub publisher: Option<Agent>,
-	pub authors: Option<Vec<Agent>>,
-	pub sources: Option<Vec<SourceReference>>,
+	pub authors: Vec<Agent>,
+	pub sources: Vec<SourceReference>,
 	pub analysis: Option<Document>,
 	pub component_of: Option<SourceReference>,
-	pub titles: Option<Vec<TextValue>>,
-	pub notes: Option<Vec<Note>>,
+	pub titles: Vec<TextValue>,
+	pub notes: Vec<Note>,
 	pub attribution: Option<Attribution>,
-	pub rights: Option<Vec<Uri<String>>>,
+	pub rights: Vec<Uri<String>>,
 	pub coverage: Option<Coverage>,
-	pub descriptions: Option<Vec<TextValue>>,
+	pub descriptions: Vec<TextValue>,
 	pub identifiers: Vec<Identifier>,
 	pub created: Option<Date>,
 	pub modified: Option<Date>,
@@ -409,8 +409,8 @@ pub enum Confidence {
 pub struct Subject {
 	pub conclusion: Box<Conclusion>,
 	pub extracted: Option<bool>,
-	pub evidence: Option<Vec<EvidenceReference>>,
-	pub media: Option<Vec<SourceReference>>,
+	pub evidence: Vec<EvidenceReference>,
+	pub media: Vec<SourceReference>,
 	pub identifiers: Vec<Identifier>
 }
 
@@ -428,7 +428,7 @@ pub struct Relationship {
 	pub r#type: Option<RelationshipType>,
 	pub person1: Person,
 	pub person2: Person,
-	pub facts: Option<Vec<Fact>>,
+	pub facts: Vec<Fact>,
 	#[serde(flatten)]
 	pub subject: Subject
 }
@@ -446,7 +446,7 @@ pub struct Event {
 	pub r#type: Option<EventType>,
 	pub date: Option<Date>,
 	pub place: Option<PlaceReference>,
-	pub roles: Option<Vec<EventRole>>
+	pub roles: Vec<EventRole>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
