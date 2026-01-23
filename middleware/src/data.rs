@@ -1,9 +1,8 @@
-/**
+/*!
  * Copyright (C) 2026 Daniel Joseph Michael Write
  * 
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
-
 use serde::{Serialize, Deserialize};
 use language_tags::LanguageTag;
 use fluent_uri::Uri;
@@ -33,8 +32,8 @@ pub struct Qualifier {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct OnlineAccount {
-	pub serviceHomepage: Uri<String>,
-	pub accountName: String
+	pub service_homepage: Uri<String>,
+	pub account_name: String
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -42,8 +41,8 @@ pub struct Address {
     pub value: Option<String>,
     pub city: Option<String>,
     pub country: Option<String>,
-    pub postalCode: Option<String>,
-    pub stateOrProvince: Option<String>,
+    pub postal_code: Option<String>,
+    pub state_or_province: Option<String>,
     pub street: Option<String>,
     pub street2: Option<String>,
     pub street3: Option<String>,
@@ -97,14 +96,14 @@ pub struct NamePart {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct NameForm {
 	pub lang: Option<LanguageTag>,
-	pub fullText: Option<String>,
+	pub full_text: Option<String>,
 	pub parts: Option<Vec<NamePart>>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub struct Name {
 	pub r#type: Option<NameType>,
-	pub nameForms: Vec<NameForm>,
+	pub name_forms: Vec<NameForm>,
 	pub date: Option<Date>,
 	pub conclusion: Conclusion
 }
@@ -117,8 +116,8 @@ pub struct PlaceDescription {
 	pub jurisdiction: Option<Box<PlaceDescription>>,
 	pub latitude: Option<f64>,
 	pub longitude: Option<f64>,
-	pub temporalDescription: Option<Date>,
-	pub spatialDescription: Option<Uri<String>>,
+	pub temporal_description: Option<Date>,
+	pub spatial_description: Option<Uri<String>>,
 	pub subject: Subject
 }
 
@@ -289,16 +288,16 @@ pub struct SourceReference {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct SourceDescription {
 	pub id: String,
-	pub resourceType: Option<ResourceType>,
+	pub resource_type: Option<ResourceType>,
 	pub citations: Vec<SourceCitation>,
-	pub mediaType: Option<String>,
+	pub media_type: Option<String>,
 	pub about: Option<Uri<String>>,
 	pub mediator: Option<Agent>,
 	pub publisher: Option<Agent>,
 	pub authors: Option<Vec<Agent>>,
 	pub sources: Option<Vec<SourceReference>>,
 	pub analysis: Option<Document>,
-	pub componentOf: Option<SourceReference>,
+	pub component_of: Option<SourceReference>,
 	pub titles: Option<Vec<TextValue>>,
 	pub notes: Option<Vec<Note>>,
 	pub attribution: Option<Attribution>,
@@ -331,7 +330,7 @@ pub struct Document {
 	pub conclusion: Conclusion,
 	pub r#type: Option<DocumentType>,
 	pub extracted: Option<bool>,
-	pub textType: Option<String>,
+	pub text_type: Option<String>,
 	pub text: String,
 	pub attribution: Option<Attribution>
 }
@@ -353,7 +352,7 @@ pub struct Note {
 pub struct Attribution {
 	pub contribution: Option<Box<Agent>>,
 	pub modified: Option<Date>,
-	pub changeMessage: Option<String>,
+	pub change_message: Option<String>,
 	pub creator: Option<Agent>,
 	pub created: Option<Date>
 }
