@@ -6,6 +6,7 @@
 use serde::{Serialize, Deserialize};
 use language_tags::LanguageTag;
 use fluent_uri::Uri;
+use vec1::Vec1;
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +113,7 @@ pub struct NameForm {
 #[serde(rename_all = "camelCase")]
 pub struct Name {
 	pub r#type: Option<NameType>,
-	pub name_forms: Vec<NameForm>,
+	pub name_forms: Vec1<NameForm>,
 	pub date: Option<Date>,
 	#[serde(flatten)]
 	pub conclusion: Conclusion
@@ -121,7 +122,7 @@ pub struct Name {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceDescription {
-	pub names: Vec<TextValue>,
+	pub names: Vec1<TextValue>,
 	pub r#type: Option<String>,
 	pub place: Option<Uri<String>>,
 	pub jurisdiction: Option<Box<PlaceDescription>>,
@@ -269,7 +270,7 @@ pub struct Person {
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
 	pub id: Option<String>,
-	pub identifiers: Vec<Identifier>,
+	pub identifiers: Vec1<Identifier>,
 	pub names: Vec<TextValue>,
 	pub homepage: Option<Uri<String>>,
 	pub openid: Option<Uri<String>>,
@@ -312,7 +313,7 @@ pub struct SourceReference {
 pub struct SourceDescription {
 	pub id: String,
 	pub resource_type: Option<ResourceType>,
-	pub citations: Vec<SourceCitation>,
+	pub citations: Vec1<SourceCitation>,
 	pub media_type: Option<String>,
 	pub about: Option<Uri<String>>,
 	pub mediator: Option<Agent>,
@@ -327,7 +328,7 @@ pub struct SourceDescription {
 	pub rights: Vec<Uri<String>>,
 	pub coverage: Option<Coverage>,
 	pub descriptions: Vec<TextValue>,
-	pub identifiers: Vec<Identifier>,
+	pub identifiers: Vec1<Identifier>,
 	pub created: Option<Date>,
 	pub modified: Option<Date>,
 	pub published: Option<Date>,
@@ -411,7 +412,7 @@ pub struct Subject {
 	pub extracted: Option<bool>,
 	pub evidence: Vec<EvidenceReference>,
 	pub media: Vec<SourceReference>,
-	pub identifiers: Vec<Identifier>
+	pub identifiers: Vec1<Identifier>
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -508,7 +509,7 @@ pub enum RoleType {
 pub struct Group {
 	#[serde(flatten)]
 	pub subject: Subject,
-	pub names: Vec<TextValue>,
+	pub names: Vec1<TextValue>,
 	pub date: Option<Date>,
 	pub place: Option<PlaceReference>,
 	pub roles: Vec<Option<GroupRole>>
