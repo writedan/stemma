@@ -38,8 +38,8 @@ pub struct Address {
     pub value: Option<String>,
     pub city: Option<String>,
     pub country: Option<String>,
-    pub postal_code: Option<String>,
-    pub state_or_province: Option<String>,
+    pub postalCode: Option<String>,
+    pub stateOrProvince: Option<String>,
     pub street: Option<String>,
     pub street2: Option<String>,
     pub street3: Option<String>,
@@ -476,7 +476,7 @@ pub struct GroupRole {
 	pub person: Person,
 	pub r#type: GroupRoleType,
 	pub date: Option<Date>,
-	details: Option<String>
+	pub details: Option<String>
 }
 
 #[derive(Serialize, Deserialize)]
