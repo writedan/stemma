@@ -1,15 +1,25 @@
 use axum::{
-    routing::get,
+    routing::{get, post},
     Router,
 };
 use neo4rs::{Graph, ConfigBuilder};
 use std::sync::Arc;
+use serde::{Serialize, Deserialize};
 
 mod api;
+mod data;
+
+static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 
 #[derive(Clone)]
 pub struct AppState {
     db: Arc<Graph>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: String,
+    pub exp: usize,
 }
 
 pub async fn init_neo4j() -> Result<Graph, Box<dyn std::error::Error>> {
@@ -35,6 +45,8 @@ pub fn init_api(db: Arc<Graph>) -> Router {
 
     Router::new()
         .route("/", get(crate::api::health::health_check))
+        .route("/auth/agents", get(crate::api::auth::get_agents))
+        .route("/auth/signin", post(crate::api::auth::login))
         .with_state(state)
 }
 
