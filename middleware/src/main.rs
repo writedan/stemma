@@ -1,3 +1,9 @@
+/**
+ * Copyright (C) 2026 Daniel Joseph Michael Write
+ * 
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
+*/
+
 use axum::{
     routing::{get, post},
     Router,
@@ -53,6 +59,20 @@ pub fn init_api(db: Arc<Graph>) -> Router {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    println!(r#"
+        Copyright (C) 2026 Daniel Joseph Michael Write
+
+        This program is free software: you can redistribute it and/or modify
+        it under the terms of the GNU Affero General Public License version 3.
+
+        This program is distributed in the hope that it will be useful,
+        but WITHOUT ANY WARRANTY; without even the implied warranty of
+        MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+        GNU Affero General Public License for more details.
+
+        You should have received a copy of the GNU Affero General Public License
+        along with this program.  If not, see <https://www.gnu.org/licenses/>.
+    "#);
     dotenv::dotenv().ok();
 
     let db = init_neo4j().await?;
