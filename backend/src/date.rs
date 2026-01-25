@@ -128,13 +128,13 @@ pub struct RecurringDate {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Date {
+pub enum DateRepr {
     Simple(SimpleDate),
     Range(DateRange),
     Recurring(RecurringDate),
 }
 
-impl Serialize for Date {
+impl Serialize for DateRepr {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
@@ -144,7 +144,7 @@ impl Serialize for Date {
     }
 }
 
-impl<'de> Deserialize<'de> for Date {
+impl<'de> Deserialize<'de> for DateRepr {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -152,17 +152,17 @@ impl<'de> Deserialize<'de> for Date {
         struct DateVisitor;
 
         impl<'de> Visitor<'de> for DateVisitor {
-            type Value = Date;
+            type Value = DateRepr;
 
             fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
                 formatter.write_str("a string representing a date in a modified GEDCOM X format")
             }
 
-            fn visit_str<E>(self, value: &str) -> Result<Date, E>
+            fn visit_str<E>(self, value: &str) -> Result<DateRepr, E>
             where
                 E: de::Error,
             {
-                Date::decode(value).map_err(de::Error::custom)
+                DateRepr::decode(value).map_err(de::Error::custom)
             }
         }
 
@@ -579,7 +579,7 @@ impl Encodeable for DateOrDateRange {
     }
 }
 
-impl Encodeable for Date {
+impl Encodeable for DateRepr {
     fn decode(s: &str) -> Result<Self, DateError> {
         // ---- Recurring ----
         if let Some(rest) = s.strip_prefix('R') {
@@ -608,7 +608,7 @@ impl Encodeable for Date {
             let anchor = DateOrDateRange::decode(&anchor_str)?;
             let interval = Duration::decode(duration_str)?;
 
-            return Ok(Date::Recurring(RecurringDate {
+            return Ok(DateRepr::Recurring(RecurringDate {
                 count,
                 anchor,
                 interval,
@@ -617,19 +617,19 @@ impl Encodeable for Date {
 
         // ---- Range ----
         if s.contains('/') {
-            return Ok(Date::Range(DateRange::decode(s)?));
+            return Ok(DateRepr::Range(DateRange::decode(s)?));
         }
 
         // ---- Simple ----
         let date = SimpleDate::decode(s)?;
-        Ok(Date::Simple(date))
+        Ok(DateRepr::Simple(date))
     }
 
     fn encode(&self) -> Result<String, DateError> {
         match self {
-            Date::Simple(instant) => instant.encode(),
-            Date::Range(range) => range.encode(),
-            Date::Recurring(date) => {
+            DateRepr::Simple(instant) => instant.encode(),
+            DateRepr::Range(range) => range.encode(),
+            DateRepr::Recurring(date) => {
                 let mut s = String::new();
                 if date.count.is_some() {
                     s.push_str(&format!("R{}/", date.count.unwrap()));
