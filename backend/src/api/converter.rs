@@ -6,6 +6,38 @@ use fluent_uri::Uri;
 use neo4rs::{query, Node};
 use crate::AppState;
 
+async fn get_date(node: Node, state: &AppState) -> Result<Option<Date>> {
+	let id = node.id();
+	let cypher = r#"
+        MATCH (obj)-[:HAS_DATE]->(date:Date)
+        WHERE id(obj) = $id
+        RETURN date, COUNT(date) AS count
+    "#;
+    let mut result = state.db.execute(query(cypher).param("id", id)).await.context("Failed to execute Neo4j query")?;
+    if let Some(row) = result.next().await.context("Failed to read row from Neo4j result")? {
+    	let count: i64 = row.get("count")?;
+    	if count > 1 {
+    		bail!("Expected 1 date for object '{}', got {}", id, count);
+    	} else if count == 0 {
+    		return Ok(None);
+    	}
+
+    	let node: Node = row.get("obj")?;
+    	let original: Option<String> = node.get("original")?;
+    	let date: Option<String> = node.get("date")?;
+    	Ok(Some(
+    		Date {
+    			original,
+    			formal: if date.is_some() { Some(crate::date::decode_date(date.unwrap().as_str())?) } else { None }
+    		}
+    	))
+    } else {
+    	Ok(None)
+    }
+}
+
+// Helpers
+
 pub fn parse_uri(uri: String) -> Result<Uri<String>> {
 	Uri::parse(uri.clone()).map_err(|(err, input)| anyhow!("Failed to parse URI '{}': {}", input, err))
 }
