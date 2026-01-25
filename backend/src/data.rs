@@ -7,7 +7,6 @@ use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use serde::{Deserialize, Serialize};
 use vec1::Vec1;
-use chrono::Utc;
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -333,9 +332,9 @@ pub struct SourceDescription {
     pub coverage: Option<Coverage>,
     pub descriptions: Vec<TextValue>,
     pub identifiers: Vec1<Identifier>,
-    pub created: Option<Utc>,
-    pub modified: Option<Utc>,
-    pub published: Option<Utc>,
+    pub created: Option<isize>,
+    pub modified: Option<isize>,
+    pub published: Option<isize>,
     pub repository: Option<Agent>,
 }
 
@@ -388,10 +387,10 @@ pub struct Note {
 #[serde(rename_all = "camelCase")]
 pub struct Attribution {
     pub contribution: Option<Box<Agent>>,
-    pub modified: Option<Utc>,
+    pub modified: Option<isize>,
     pub change_message: Option<String>,
     pub creator: Option<Agent>,
-    pub created: Option<Utc>,
+    pub created: Option<isize>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
