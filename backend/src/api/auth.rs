@@ -21,7 +21,7 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
     // Neo4j query updated to follow HAS_NAME and HAS_IDENTIFIER relationships with order
     let cypher = r#"
         MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
-        MATCH (a)-[hi:HAS_IDENTIFIER]->(id:Identifier)
+        MATCH (a)<-[hi:IDENTIFIES]-(id:Identifier)
         WITH a, n, id
         ORDER BY hn.order ASC, hi.order ASC
         WITH a, collect(n.value)[0] AS name, collect(id.value)[0] AS identifier
