@@ -11,7 +11,7 @@ use axum::{
 use crate::{AppState, Claims, JWT_SECRET};
 use serde_json::{json, Value};
 use std::sync::Arc;
-use neo4rs::{query, Node};
+use neo4rs::query;
 use jsonwebtoken::{encode, EncodingKey, Header};
 use chrono::{Utc, Duration};
 
