@@ -1,7 +1,6 @@
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
-use std::num::ParseIntError;
 use anyhow::{Context, Result, bail};
 
 pub fn decode_date(s: &str) -> Result<DateRepr> {
