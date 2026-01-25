@@ -1,5 +1,4 @@
 * All `Identifier`s are made required (SourceDescription, Agent, Subject).
 * `Date`s:
-* * Date ranges only accept a start/end date. The option to provide a start date and a duration is removed.
-* * Recurring dates are given an anchor, pattern, and duration. The anchor is the datetime on which a recurring datetime first occurs. The pattern is a date range which repeats. The duration describes the interval between two occurences. Count is retained as the number of time the recurrence occurs; if none is specified its presumed to be perpetual.
-* * Date serialization is completely redone as to be lexiographically sortable.
+* * Date ranges and recurring dates are said to be made up of simple dates. Thus we can specify not only "approximately betwen March and November" but indeed "between c. March and c. November" or any combination thereof. This has a slight change to the representation as "A" occurs before the dates in question.
+* * Recurring dates are revamped. Recurring dates consist of a required anchor, which is either a simple date or a date range, which is the first time a recurring date occurs; a required interval, which is a duration between occurences of an event (obviously in the case of date range both the start and end are advanced by the duration); and an optional count which describes how many times the date was recurred, assuming perpetual if not specified.
