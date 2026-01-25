@@ -1,213 +1,524 @@
-/*
- * Copyright (C) 2026 Daniel Joseph Michael Write
- * 
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
-*/
-use serde::{Serialize, Deserialize, Serializer, Deserializer};
-use serde::de::{self, Visitor};
-use std::fmt;
-use chrono::{DateTime, TimeZone, NaiveDate, NaiveDateTime, Utc, Month};
-use chrono_tz::Tz;
+use serde::{Serialize, Deserialize};
 use std::str::FromStr;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct Duration {
-    pub years: usize,
-    pub months: usize,
-    pub days: usize,
-    pub hours: usize,
-    pub minutes: usize,
-    pub seconds: usize,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TimeZone {
+    Local,
+    Utc,
+    Offset {
+        hours: i8,
+        minutes: i8
+    }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct DateRepr {
-    pub timezone: Tz,
-    pub year: Option<i32>,
-    pub month: Option<Month>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimpleDate {
+    pub year: i32,
+    pub month: Option<u8>,
     pub day: Option<u8>,
     pub hour: Option<u8>,
     pub minute: Option<u8>,
     pub second: Option<u8>,
+    pub timezone: Option<TimeZone>,
+    pub approximate: bool
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct SimpleDate {
-    pub date: DateRepr,
-    pub approximate: bool,
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Duration {
+    pub years: Option<u32>,
+    pub months: Option<u32>,
+    pub days: Option<u32>,
+    pub hours: Option<u32>,
+    pub minutes: Option<u32>,
+    pub seconds: Option<u32>
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct RangeDate {
-    pub start: Option<SimpleDate>,
-    pub end: Option<SimpleDate>,
-}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateRange {
+    Closed {
+        start: SimpleDate,
+        end: SimpleDate
+    },
 
-#[derive(Debug, Clone)]
-pub enum Date {
-    Simple(SimpleDate),
-    Range(RangeDate),
-    Recurring {
-        anchor: SimpleDate,
-        pattern: RangeDate,
-        duration: Duration,
-        count: Option<usize>,
+    ClosedWithDuration {
+        start: SimpleDate,
+        duration: Duration
+    },
+
+    OpenEndedBefore {
+        end: SimpleDate
+    },
+
+    OpenEndedAfter {
+        start: SimpleDate
     },
 }
 
-/// Encode a simple date into a sortable string
-fn encode_simple(s: &SimpleDate) -> String {
-    let approx = if s.approximate { "A" } else { "E" };
-    let mut buf = String::new();
-
-    let d = &s.date;
-
-    if let Some(y) = d.year { buf.push_str(&format!("{:04}", y)); }
-    if let Some(m) = d.month { buf.push_str(&format!("-{:02}", m.number_from_month())); }
-    if let Some(day) = d.day { buf.push_str(&format!("-{:02}", day)); }
-    if let Some(h) = d.hour { buf.push_str(&format!("T{:02}", h)); }
-    if let Some(min) = d.minute { buf.push_str(&format!(":{:02}", min)); }
-    if let Some(sec) = d.second { buf.push_str(&format!(":{:02}", sec)); }
-
-    let tz_str = d.timezone.name();
-
-    format!("S|{}|{}|TZ={}", approx, buf, tz_str)
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateOrDateRange {
+    Date(SimpleDate),
+    DateRange(DateRange)
 }
 
-/// Encode a duration in ISO 8601-style
-fn encode_duration(d: &Duration) -> String {
-    format!(
-        "P{}Y{}M{}DT{}H{}M{}S",
-        d.years, d.months, d.days,
-        d.hours, d.minutes, d.seconds
-    )
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecurringDate {
+    pub count: Option<u32>,
+    pub anchor: DateOrDateRange,
+    pub interval: Duration
 }
 
-/// Parse a duration from ISO 8601 string
-fn parse_duration<E: de::Error>(s: &str) -> Result<Duration, E> {
-    if !s.starts_with('P') { return Err(E::custom("Duration must start with P")); }
-
-    let mut years = 0; let mut months = 0; let mut days = 0;
-    let mut hours = 0; let mut minutes = 0; let mut seconds = 0;
-
-    let (date_part, time_part) = match s.split_once('T') {
-        Some((d, t)) => (d, t),
-        None => (s, ""),
-    };
-
-    let mut rest = &date_part[1..]; // skip P
-    if let Some((v, r)) = rest.split_once('Y') { years = v.parse().map_err(E::custom)?; rest = r; }
-    if let Some((v, r)) = rest.split_once('M') { months = v.parse().map_err(E::custom)?; rest = r; }
-    if let Some((v, r)) = rest.split_once('D') { days = v.parse().map_err(E::custom)?; rest = r; }
-
-    let mut trest = time_part;
-    if let Some((v, r)) = trest.split_once('H') { hours = v.parse().map_err(E::custom)?; trest = r; }
-    if let Some((v, r)) = trest.split_once('M') { minutes = v.parse().map_err(E::custom)?; trest = r; }
-    if let Some((v, r)) = trest.split_once('S') { seconds = v.parse().map_err(E::custom)?; }
-
-    Ok(Duration { years, months, days, hours, minutes, seconds })
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Date {
+    Simple(SimpleDate),
+    Range(DateRange),
+    Recurring(RecurringDate)
 }
 
-/// Parse a simple date from the string including its TZ
-fn parse_simple<E>(approx_flag: &str, body_with_tz: &str) -> Result<SimpleDate, E>
-where E: de::Error
-{
-    let (body, tz_str) = if let Some((b, tz)) = body_with_tz.split_once("|TZ=") { (b, tz) } else { (body_with_tz, "UTC") };
-
-    let approximate = match approx_flag {
-        "A" => true,
-        "E" => false,
-        _ => return Err(E::custom("Invalid approximate flag")),
-    };
-
-    let mut year = None; let mut month = None; let mut day = None;
-    let mut hour = None; let mut minute = None; let mut second = None;
-
-    let (date_part, time_part) = match body.split_once('T') { Some((d, t)) => (d, Some(t)), None => (body, None) };
-    let mut dparts = date_part.split('-');
-    if let Some(y) = dparts.next() { year = Some(y.parse().map_err(E::custom)?); }
-    if let Some(m) = dparts.next() { month = Some(Month::try_from(m.parse::<u8>().map_err(E::custom)?).map_err(E::custom)?); }
-    if let Some(d) = dparts.next() { day = Some(d.parse().map_err(E::custom)?); }
-
-    if let Some(tp) = time_part {
-        let mut tparts = tp.split(':');
-        if let Some(h) = tparts.next() { hour = Some(h.parse().map_err(E::custom)?); }
-        if let Some(m) = tparts.next() { minute = Some(m.parse().map_err(E::custom)?); }
-        if let Some(s) = tparts.next() { second = Some(s.parse().map_err(E::custom)?); }
-    }
-
-    let timezone = Tz::from_str(tz_str).map_err(E::custom)?;
-
-    Ok(SimpleDate {
-        date: DateRepr { timezone, year, month, day, hour, minute, second },
-        approximate,
-    })
+trait Encodeable {
+    fn encode(&self) -> Result<String, String>;
+    fn decode(_: &str) -> Result<Self, String> where Self: Sized;
 }
 
-impl Serialize for Date {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where S: Serializer
-    {
-        let s = match self {
-            Date::Simple(simple) => encode_simple(simple),
-            Date::Range(range) => {
-                let start = range.start.as_ref().map(encode_simple).unwrap_or_default();
-                let end = range.end.as_ref().map(encode_simple).unwrap_or_default();
-                format!("R|{}|{}", start, end)
-            },
-            Date::Recurring { anchor, pattern, duration, count } => {
-                let anchor_s = encode_simple(anchor);
-                let ps = pattern.start.as_ref().map(encode_simple).unwrap_or_default();
-                let pe = pattern.end.as_ref().map(encode_simple).unwrap_or_default();
-                let dur = encode_duration(duration);
-                let cnt = count.map(|c| c.to_string()).unwrap_or_default();
-                format!("C|{}|{}|{}|{}|{}", anchor_s, ps, pe, dur, cnt)
-            }
-        };
-        serializer.serialize_str(&s)
-    }
-}
+impl Encodeable for SimpleDate {
+    fn decode(s: &str) -> Result<Self, String> {
+        let mut rest = s;
 
-impl<'de> Deserialize<'de> for Date {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where D: Deserializer<'de>
-    {
-        struct DateVisitor;
-        impl<'de> Visitor<'de> for DateVisitor {
-            type Value = Date;
+        let mut approximate = false;
+        if let Some(r) = rest.strip_prefix('A') {
+            approximate = true;
+            rest = r;
+        }
 
-            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-                write!(f, "a sortable date string with timezone")
+        if rest.len() < 5 {
+            return Err("invalid year".into());
+        }
+
+        let year: i32 = rest[..5]
+            .parse()
+            .map_err(|_| "invalid year".to_string())?;
+        rest = &rest[5..];
+
+        let mut month = None;
+        let mut day = None;
+        let mut hour = None;
+        let mut minute = None;
+        let mut second = None;
+        let mut timezone = None;
+
+        if let Some(r) = rest.strip_prefix('-') {
+            if r.len() < 2 {
+                return Err("invalid month".into());
             }
 
-            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
-            where E: de::Error
-            {
-                let parts: Vec<&str> = v.split('|').collect();
-                match parts.get(0) {
-                    Some(&"S") => {
-                        if parts.len() != 4 { return Err(E::custom("Invalid simple date")); }
-                        Ok(Date::Simple(parse_simple(parts[1], &format!("{}|TZ={}", parts[2], parts[3]))?))
-                    },
-                    Some(&"R") => {
-                        if parts.len() != 3 { return Err(E::custom("Invalid range")); }
-                        let start = if parts[1].is_empty() { None } else { Some(parse_simple("E", parts[1])?) };
-                        let end = if parts[2].is_empty() { None } else { Some(parse_simple("E", parts[2])?) };
-                        Ok(Date::Range(RangeDate { start, end }))
-                    },
-                    Some(&"C") => {
-                        if parts.len() != 6 { return Err(E::custom("Invalid recurrence")); }
-                        let anchor = parse_simple("E", parts[1])?;
-                        let ps = if parts[2].is_empty() { None } else { Some(parse_simple("E", parts[2])?) };
-                        let pe = if parts[3].is_empty() { None } else { Some(parse_simple("E", parts[3])?) };
-                        let duration = parse_duration::<E>(parts[4])?;
-                        let count = if parts[5].is_empty() { None } else { Some(parts[5].parse().map_err(E::custom)?) };
-                        Ok(Date::Recurring { anchor, pattern: RangeDate { start: ps, end: pe }, duration, count })
-                    },
-                    _ => Err(E::custom("Unknown date type")),
+            let m: u8 = r[..2]
+                .parse()
+                .map_err(|_| "invalid month".to_string())?;
+            month = Some(m);
+            rest = &r[2..];
+
+            if let Some(r) = rest.strip_prefix('-') {
+                if r.len() < 2 {
+                    return Err("invalid day".into());
+                }
+
+                let d: u8 = r[..2]
+                    .parse()
+                    .map_err(|_| "invalid day".to_string())?;
+                day = Some(d);
+                rest = &r[2..];
+
+                if let Some(r) = rest.strip_prefix('T') {
+                    if r.len() < 2 {
+                        return Err("invalid hour".into());
+                    }
+
+                    let h: u8 = r[..2]
+                        .parse()
+                        .map_err(|_| "invalid hour".to_string())?;
+                    hour = Some(h);
+                    rest = &r[2..];
+
+                    if let Some(r) = rest.strip_prefix(':') {
+                        if r.len() < 2 {
+                            return Err("invalid minute".into());
+                        }
+
+                        let min: u8 = r[..2]
+                            .parse()
+                            .map_err(|_| "invalid minute".to_string())?;
+                        minute = Some(min);
+                        rest = &r[2..];
+
+                        if let Some(r) = rest.strip_prefix(':') {
+                            if r.len() < 2 {
+                                return Err("invalid second".into());
+                            }
+
+                            let sec: u8 = r[..2]
+                                .parse()
+                                .map_err(|_| "invalid second".to_string())?;
+                            second = Some(sec);
+                            rest = &r[2..];
+                        }
+                    }
+
+                    if !rest.is_empty() {
+                        if rest == "Z" {
+                            timezone = Some(TimeZone::Utc);
+                            rest = "";
+                        } else {
+                            let sign = match rest.chars().next() {
+                                Some('+') => 1,
+                                Some('-') => -1,
+                                _ => return Err("invalid timezone".into()),
+                            };
+
+                            let tz = &rest[1..];
+
+                            if tz.len() < 2 {
+                                return Err("invalid timezone hours".into());
+                            }
+
+                            let hh: i8 = tz[..2]
+                                .parse()
+                                .map_err(|_| "invalid timezone hours".to_string())?;
+
+                            let mut mm: i8 = 0;
+                            let mut consumed = 2;
+
+                            if let Some(r) = tz.get(2..) {
+                                if let Some(r2) = r.strip_prefix(':') {
+                                    if r2.len() < 2 {
+                                        return Err("invalid timezone minutes".into());
+                                    }
+
+                                    mm = r2[..2]
+                                        .parse()
+                                        .map_err(|_| "invalid timezone minutes".to_string())?;
+                                    consumed += 3; // ':' + 2 digits
+                                }
+                            }
+
+                            timezone = Some(TimeZone::Offset {
+                                hours: sign * hh,
+                                minutes: sign * mm,
+                            });
+
+                            rest = &rest[(1 + consumed)..];
+                        }
+                    }
                 }
             }
         }
-        deserializer.deserialize_str(DateVisitor)
+
+        if !rest.is_empty() {
+            return Err(format!("unexpected trailing input: {rest}"));
+        }
+
+        Ok(Self {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            timezone,
+            approximate
+        })
+    }
+
+    fn encode(&self) -> Result<String, String> {
+        let mut s = String::new();
+
+        if self.approximate {
+            s.push('A');
+        }
+
+        s.push_str(&format!("{:+05}", self.year));
+
+        if let Some(month) = self.month {
+            s.push_str(&format!("-{:02}", month));
+
+            if let Some(day) = self.day {
+                s.push_str(&format!("-{:02}", day));
+
+                if let Some(hour) = self.hour {
+                    s.push_str(&format!("T{:02}", hour));
+
+                    if let Some(minute) = self.minute {
+                        s.push_str(&format!(":{:02}", minute));
+
+                        if let Some(second) = self.second {
+                            s.push_str(&format!(":{:02}", second));
+                        }
+                    }
+
+                    if let Some(tr) = &self.timezone {
+                        match tr {
+                            TimeZone::Local => {}
+                            TimeZone::Utc => s.push('Z'),
+                            TimeZone::Offset { hours, minutes } => {
+                                let sign = if *hours >= 0 { '+' } else { '-' };
+                                let hh = hours.abs();
+                                let mm = minutes.abs();
+
+                                if *minutes == 0 {
+                                    s.push_str(&format!("{}{:02}", sign, hh));
+                                } else {
+                                    s.push_str(&format!("{}{:02}:{:02}", sign, hh, mm));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(s)
+    }
+}
+
+impl Encodeable for Duration {
+    fn encode(&self) -> Result<String, String> {
+        let mut s = String::new();
+        s.push_str("P");
+
+        if let Some(years) = self.years {
+            s.push_str(&format!("{}Y", years));
+        }
+
+        if let Some(months) = self.months {
+            s.push_str(&format!("{}M", months));
+        }
+
+        if let Some(days) = self.days {
+            s.push_str(&format!("{}D", days));
+        }
+
+        if self.hours.is_some() || self.minutes.is_some() || self.seconds.is_some() {
+            s.push_str("T");
+
+            if let Some(hours) = self.hours {
+                s.push_str(&format!("{}H", hours));
+            }
+
+            if let Some(minutes) = self.minutes {
+                s.push_str(&format!("{}M", minutes));
+            }
+
+            if let Some(seconds) = self.seconds {
+                s.push_str(&format!("{}S", seconds));
+            }
+        }
+
+        Ok(s)
+    }
+
+    fn decode(s: &str) -> Result<Self, String> {
+        fn parse_date_part(s: &str, duration: &mut Duration) -> Result<(), String> {
+            let mut num_str = String::new();
+            
+            for ch in s.chars() {
+                if ch.is_ascii_digit() {
+                    num_str.push(ch);
+                } else {
+                    if !num_str.is_empty() {
+                        let value = num_str.parse::<u32>()
+                            .map_err(|e| format!("Failed to parse number: {}", e))?;
+                        
+                        match ch {
+                            'Y' => duration.years = Some(value),
+                            'M' => duration.months = Some(value),
+                            'D' => duration.days = Some(value),
+                            _ => return Err(format!("Invalid date designator: {}", ch)),
+                        }
+                        num_str.clear();
+                    }
+                }
+            }
+            
+            Ok(())
+        }
+
+        fn parse_time_part(s: &str, duration: &mut Duration) -> Result<(), String> {
+            let mut num_str = String::new();
+            
+            for ch in s.chars() {
+                if ch.is_ascii_digit() || ch == '.' {
+                    num_str.push(ch);
+                } else {
+                    if !num_str.is_empty() {
+                        let value = num_str.parse::<u32>()
+                            .map_err(|e| format!("Failed to parse number: {}", e))?;
+                        
+                        match ch {
+                            'H' => duration.hours = Some(value),
+                            'M' => duration.minutes = Some(value),
+                            'S' => duration.seconds = Some(value),
+                            _ => return Err(format!("Invalid time designator: {}", ch)),
+                        }
+                        num_str.clear();
+                    }
+                }
+            }
+            
+            Ok(())
+        }
+
+        if !s.starts_with('P') {
+            return Err("Duration must start with 'P'".to_string());
+        }
+
+        let mut duration = Duration {
+            years: None,
+            months: None,
+            days: None,
+            hours: None,
+            minutes: None,
+            seconds: None,
+        };
+
+        let s = &s[1..];
+        
+        let parts: Vec<&str> = s.split('T').collect();
+        
+        if parts.is_empty() {
+            return Ok(duration);
+        }
+
+        let date_part = parts[0];
+        parse_date_part(date_part, &mut duration)?;
+
+        if parts.len() > 1 {
+            let time_part = parts[1];
+            parse_time_part(time_part, &mut duration)?;
+        }
+
+        Ok(duration)
+    }
+}
+
+impl Encodeable for DateRange {
+    fn decode(s: &str) -> Result<Self, String> {
+        let parts: Vec<&str> = s.split('/').collect();
+
+        if parts.len() != 2 {
+            return Err("Invalid DateRange format".into());
+        }
+
+        let left = parts[0];
+        let right = parts[1];
+
+        match (left.is_empty(), right.is_empty()) {
+            (true, false) => {
+                let end = SimpleDate::decode(right)?;
+                Ok(DateRange::OpenEndedBefore { end })
+            }
+
+            (false, true) => {
+                let start = SimpleDate::decode(left)?;
+                Ok(DateRange::OpenEndedAfter { start })
+            }
+
+            (false, false) => {
+                let start = SimpleDate::decode(left)?;
+
+                if right.starts_with('P') {
+                    let duration = Duration::decode(right)?;
+                    Ok(DateRange::ClosedWithDuration { start, duration })
+                } else {
+                    let end = SimpleDate::decode(right)?;
+                    Ok(DateRange::Closed { start, end })
+                }
+            }
+
+            (true, true) => Err("Invalid DateRange: both sides empty".into()),
+        }
+    }
+
+    fn encode(&self) -> Result<String, String> {
+        match self {
+            DateRange::Closed { start, end } => Ok(format!("{}/{}", start.encode()?, end.encode()?)),
+            DateRange::ClosedWithDuration { start, duration } => Ok(format!("{}/{}", start.encode()?, duration.encode()?)),
+            DateRange::OpenEndedBefore { end } => Ok(format!("/{}", end.encode()?)),
+            DateRange::OpenEndedAfter { start } => Ok(format!("{}/", start.encode()?))
+        }
+    }
+}
+
+impl Encodeable for DateOrDateRange {
+    fn decode(s: &str) -> Result<Self, String> {
+        if (s.contains("/")) {
+            Ok(DateOrDateRange::DateRange(DateRange::decode(s)?))
+        } else {
+            Ok(DateOrDateRange::Date(SimpleDate::decode(s)?))
+        }
+    }
+
+    fn encode(&self) -> Result<String, String> {
+        match self {
+            DateOrDateRange::Date(date) => date.encode(),
+            DateOrDateRange::DateRange(range) => range.encode()
+        }
+    }
+}
+
+impl Encodeable for Date {
+    fn decode(s: &str) -> Result<Self, String> {
+        // ---- Recurring ----
+        if let Some(rest) = s.strip_prefix('R') {
+            let mut parts = rest.split('/').collect::<Vec<_>>();
+
+            if parts.len() < 3 {
+                return Err("Invalid recurring date".into());
+            }
+
+            let count = if parts[0].is_empty() {
+                None
+            } else {
+                Some(parts[0].parse::<u32>()
+                    .map_err(|_| "Invalid recurrence count".to_string())?)
+            };
+
+            let anchor_str = parts[1];
+            let duration_str = parts[2];
+
+            let anchor = DateOrDateRange::decode(anchor_str)?;
+            let interval = Duration::decode(duration_str)?;
+
+            return Ok(Date::Recurring(RecurringDate {
+                count,
+                anchor,
+                interval,
+            }));
+        }
+
+        // ---- Range ----
+        if s.contains('/') {
+            return Ok(Date::Range(DateRange::decode(s)?));
+        }
+
+        // ---- Simple ----
+        let date = SimpleDate::decode(s)?;
+        Ok(Date::Simple(date))
+    }
+
+    fn encode(&self) -> Result<String, String> {
+        match self {
+            Date::Simple(instant) => instant.encode(),
+            Date::Range(range) => range.encode(),
+            Date::Recurring(date) => {
+                let mut s = String::new();
+                if (date.count.is_some()) {
+                    s.push_str(&format!("R{}/", date.count.unwrap()));
+                } else {
+                    s.push_str("R/");
+                }
+
+                s.push_str(&format!("{}/", date.anchor.encode()?));
+                s.push_str(&date.interval.encode()?);
+                Ok(s)
+            }
+        }
     }
 }
