@@ -923,9 +923,9 @@ mod tests {
 
     #[test]
     fn test_recurring_date_with_count() {
-        let date = Date::decode("R5/+2024-01-01/P1M").unwrap();
+        let date = DateRepr::decode("R5/+2024-01-01/P1M").unwrap();
         match date {
-            Date::Recurring(ref rec) => {
+            DateRepr::Recurring(ref rec) => {
                 assert_eq!(rec.count, Some(5));
                 assert_eq!(rec.interval.months, Some(1));
             }
@@ -936,9 +936,9 @@ mod tests {
 
     #[test]
     fn test_recurring_date_without_count() {
-        let date = Date::decode("R/+2024-01-01/P7D").unwrap();
+        let date = DateRepr::decode("R/+2024-01-01/P7D").unwrap();
         match date {
-            Date::Recurring(rec) => {
+            DateRepr::Recurring(rec) => {
                 assert_eq!(rec.count, None);
             }
             _ => panic!("Expected Recurring variant"),
@@ -947,9 +947,9 @@ mod tests {
 
     #[test]
     fn test_recurring_date_with_range_anchor() {
-        let date = Date::decode("R3/+2024-01-01/+2024-01-07/P1M").unwrap();
+        let date = DateRepr::decode("R3/+2024-01-01/+2024-01-07/P1M").unwrap();
         match date {
-            Date::Recurring(rec) => {
+            DateRepr::Recurring(rec) => {
                 assert_eq!(rec.count, Some(3));
                 match rec.anchor {
                     DateOrDateRange::DateRange(_) => {}
@@ -962,14 +962,14 @@ mod tests {
 
     #[test]
     fn test_recurring_date_invalid_format() {
-        assert!(Date::decode("R5/+2024-01-01").is_err());
+        assert!(DateRepr::decode("R5/+2024-01-01").is_err());
     }
 
     #[test]
     fn test_date_simple() {
-        let date = Date::decode("+2024-03-15").unwrap();
+        let date = DateRepr::decode("+2024-03-15").unwrap();
         match date {
-            Date::Simple(ref simple) => {
+            DateRepr::Simple(ref simple) => {
                 assert_eq!(simple.year, 2024);
             }
             _ => panic!("Expected Simple variant"),
@@ -979,9 +979,9 @@ mod tests {
 
     #[test]
     fn test_date_range() {
-        let date = Date::decode("+2024-01-01/+2024-12-31").unwrap();
+        let date = DateRepr::decode("+2024-01-01/+2024-12-31").unwrap();
         match date {
-            Date::Range(_) => {}
+            DateRepr::Range(_) => {}
             _ => panic!("Expected Range variant"),
         }
     }
@@ -1017,7 +1017,7 @@ mod tests {
     #[test]
     fn test_roundtrip_recurring() {
         let original = "R5/+2024-01-01/P1M";
-        let decoded = Date::decode(original).unwrap();
+        let decoded = DateRepr::decode(original).unwrap();
         let encoded = decoded.encode().unwrap();
         assert_eq!(original, encoded);
     }
