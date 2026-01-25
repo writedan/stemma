@@ -280,8 +280,8 @@ impl Encodeable for SimpleDate {
                             let mut mm: i8 = 0;
                             let mut consumed = 2;
 
-                            if let Some(r) = tz.get(2..) {
-                                if let Some(r2) = r.strip_prefix(':') {
+                            if let Some(r) = tz.get(2..)
+                                && let Some(r2) = r.strip_prefix(':') {
                                     if r2.len() < 2 {
                                         return Err(DateError::InsufficientLength("Timezone minutes require 2 characters".to_string()));
                                     }
@@ -291,7 +291,6 @@ impl Encodeable for SimpleDate {
                                         .map_err(|_| DateError::InvalidTimezoneMinutesOffset(r2[..2].to_string()))?;
                                     consumed += 3; // ':' + 2 digits
                                 }
-                            }
 
                             timezone = Some(TimeZone::Offset {
                                 hours: sign * hh,
@@ -375,7 +374,7 @@ impl Encodeable for SimpleDate {
 impl Encodeable for Duration {
     fn encode(&self) -> Result<String, DateError> {
         let mut s = String::new();
-        s.push_str("P");
+        s.push('P');
 
         if let Some(years) = self.years {
             s.push_str(&format!("{}Y", years));
@@ -390,7 +389,7 @@ impl Encodeable for Duration {
         }
 
         if self.hours.is_some() || self.minutes.is_some() || self.seconds.is_some() {
-            s.push_str("T");
+            s.push('T');
 
             if let Some(hours) = self.hours {
                 s.push_str(&format!("{}H", hours));
@@ -415,18 +414,16 @@ impl Encodeable for Duration {
             for ch in s.chars() {
                 if ch.is_ascii_digit() {
                     num_str.push(ch);
-                } else {
-                    if !num_str.is_empty() {
-                        let value = num_str.parse::<u32>()?;
-                        
-                        match ch {
-                            'Y' => duration.years = Some(value),
-                            'M' => duration.months = Some(value),
-                            'D' => duration.days = Some(value),
-                            _ => return Err(DateError::InvalidDateDesignator(ch.to_string())),
-                        }
-                        num_str.clear();
+                } else if !num_str.is_empty() {
+                    let value = num_str.parse::<u32>()?;
+                    
+                    match ch {
+                        'Y' => duration.years = Some(value),
+                        'M' => duration.months = Some(value),
+                        'D' => duration.days = Some(value),
+                        _ => return Err(DateError::InvalidDateDesignator(ch.to_string())),
                     }
+                    num_str.clear();
                 }
             }
             
@@ -439,18 +436,16 @@ impl Encodeable for Duration {
             for ch in s.chars() {
                 if ch.is_ascii_digit() || ch == '.' {
                     num_str.push(ch);
-                } else {
-                    if !num_str.is_empty() {
-                        let value = num_str.parse::<u32>()?;
-                        
-                        match ch {
-                            'H' => duration.hours = Some(value),
-                            'M' => duration.minutes = Some(value),
-                            'S' => duration.seconds = Some(value),
-                            _ => return Err(DateError::InvalidTimeDesignator(ch.to_string())),
-                        }
-                        num_str.clear();
+                } else if !num_str.is_empty() {
+                    let value = num_str.parse::<u32>()?;
+                    
+                    match ch {
+                        'H' => duration.hours = Some(value),
+                        'M' => duration.minutes = Some(value),
+                        'S' => duration.seconds = Some(value),
+                        _ => return Err(DateError::InvalidTimeDesignator(ch.to_string())),
                     }
+                    num_str.clear();
                 }
             }
             
