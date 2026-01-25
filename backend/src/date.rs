@@ -348,7 +348,6 @@ impl Encodeable for Duration {
                     num_str.push(ch);
                 } else if !num_str.is_empty() {
                     let value = num_str.parse::<u32>()?;
-
                     match ch {
                         'Y' => duration.years = Some(value),
                         'M' => duration.months = Some(value),
@@ -356,6 +355,8 @@ impl Encodeable for Duration {
                         _ => bail!("Invalid date designator: {}", ch),
                     }
                     num_str.clear();
+                } else {
+                    bail!("Received date designator {} on empty value", ch);
                 }
             }
 
@@ -378,6 +379,8 @@ impl Encodeable for Duration {
                         _ => bail!("Invalid time designator: {}", ch),
                     }
                     num_str.clear();
+                } else {
+                    bail!("Received time designator {} on empty value", ch);
                 }
             }
 
@@ -1065,5 +1068,601 @@ mod tests {
         let date = SimpleDate::decode("A+2024-03-15T14:30:45Z").unwrap();
         assert!(date.approximate);
         assert_eq!(date.timezone, Some(TimeZone::Utc));
+    }
+
+    // ============================================================================
+    // Additional SimpleDate Edge Cases
+    // ============================================================================
+
+    #[test]
+    fn test_simple_date_month_without_day_no_time() {
+        let date = SimpleDate::decode("+2024-06").unwrap();
+        assert_eq!(date.year, 2024);
+        assert_eq!(date.month, Some(6));
+        assert_eq!(date.day, None);
+        assert_eq!(date.hour, None);
+    }
+
+    #[test]
+    fn test_simple_date_hour_without_minutes() {
+        let date = SimpleDate::decode("+2024-03-15T09").unwrap();
+        assert_eq!(date.hour, Some(9));
+        assert_eq!(date.minute, None);
+        assert_eq!(date.timezone, None);
+    }
+
+    #[test]
+    fn test_simple_date_local_timezone_implicit() {
+        let date = SimpleDate::decode("+2024-03-15T14:30").unwrap();
+        assert_eq!(date.timezone, None);
+    }
+
+    #[test]
+    fn test_simple_date_encode_local_timezone() {
+        let date = SimpleDate {
+            year: 2024,
+            month: Some(3),
+            day: Some(15),
+            hour: Some(14),
+            minute: Some(30),
+            second: None,
+            timezone: Some(TimeZone::Local),
+            approximate: false,
+        };
+        assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30");
+    }
+
+    #[test]
+    fn test_simple_date_month_too_short() {
+        assert!(SimpleDate::decode("+2024-").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_day_too_short() {
+        assert!(SimpleDate::decode("+2024-03-").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_hour_too_short() {
+        assert!(SimpleDate::decode("+2024-03-15T").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_minute_too_short() {
+        assert!(SimpleDate::decode("+2024-03-15T14:").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_second_too_short() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_timezone_too_short() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:45+").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_timezone_minutes_too_short() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:45+05:").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_month_parse() {
+        assert!(SimpleDate::decode("+2024-XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_day_parse() {
+        assert!(SimpleDate::decode("+2024-03-XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_hour_parse() {
+        assert!(SimpleDate::decode("+2024-03-15TXX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_minute_parse() {
+        assert!(SimpleDate::decode("+2024-03-15T14:XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_second_parse() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_timezone_hour_parse() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:45+XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_invalid_timezone_minute_parse() {
+        assert!(SimpleDate::decode("+2024-03-15T14:30:45+05:XX").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_year_parse_error() {
+        assert!(SimpleDate::decode("ABCDE").is_err());
+    }
+
+    #[test]
+    fn test_simple_date_encode_with_seconds_no_minutes() {
+        // This tests the encoding path where we have seconds
+        let date = SimpleDate {
+            year: 2024,
+            month: Some(3),
+            day: Some(15),
+            hour: Some(14),
+            minute: Some(30),
+            second: Some(45),
+            timezone: None,
+            approximate: false,
+        };
+        assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45");
+    }
+
+    #[test]
+    fn test_simple_date_encode_negative_offset_with_minutes() {
+        let date = SimpleDate {
+            year: 2024,
+            month: Some(3),
+            day: Some(15),
+            hour: Some(14),
+            minute: Some(30),
+            second: Some(45),
+            timezone: Some(TimeZone::Offset {
+                hours: -5,
+                minutes: -30,
+            }),
+            approximate: false,
+        };
+        assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45-05:30");
+    }
+
+    // ============================================================================
+    // Additional Duration Edge Cases
+    // ============================================================================
+
+    #[test]
+    fn test_duration_invalid_designator() {
+        assert!(Duration::decode("P5X").is_err());
+    }
+
+    #[test]
+    fn test_duration_invalid_time_designator() {
+        assert!(Duration::decode("PT5X").is_err());
+    }
+
+    #[test]
+    fn test_duration_only_t_separator() {
+        let duration = Duration::decode("PT").unwrap();
+        assert_eq!(duration.hours, None);
+        assert_eq!(duration.minutes, None);
+        assert_eq!(duration.seconds, None);
+    }
+
+    #[test]
+    fn test_duration_encode_date_and_time() {
+        let duration = Duration {
+            years: Some(1),
+            months: None,
+            days: Some(5),
+            hours: Some(3),
+            minutes: None,
+            seconds: Some(30),
+        };
+        assert_eq!(duration.encode().unwrap(), "P1Y5DT3H30S");
+    }
+
+    #[test]
+    fn test_duration_encode_only_time() {
+        let duration = Duration {
+            years: None,
+            months: None,
+            days: None,
+            hours: Some(2),
+            minutes: Some(15),
+            seconds: None,
+        };
+        assert_eq!(duration.encode().unwrap(), "PT2H15M");
+    }
+
+    #[test]
+    fn test_duration_invalid_number() {
+        assert!(Duration::decode("PXXY").is_err());
+    }
+
+    // ============================================================================
+    // Additional DateRange Edge Cases
+    // ============================================================================
+
+    #[test]
+    fn test_date_range_too_many_parts() {
+        assert!(DateRange::decode("+2024-01-01/+2024-06-01/+2024-12-31").is_err());
+    }
+
+    #[test]
+    fn test_date_range_one_part() {
+        assert!(DateRange::decode("+2024-01-01").is_err());
+    }
+
+    #[test]
+    fn test_date_range_invalid_left_date() {
+        assert!(DateRange::decode("INVALID/+2024-12-31").is_err());
+    }
+
+    #[test]
+    fn test_date_range_invalid_right_date() {
+        assert!(DateRange::decode("+2024-01-01/INVALID").is_err());
+    }
+
+    #[test]
+    fn test_date_range_invalid_duration() {
+        assert!(DateRange::decode("+2024-01-01/PINVALID").is_err());
+    }
+
+    #[test]
+    fn test_date_range_open_ended_before_invalid() {
+        assert!(DateRange::decode("/INVALID").is_err());
+    }
+
+    #[test]
+    fn test_date_range_open_ended_after_invalid() {
+        assert!(DateRange::decode("INVALID/").is_err());
+    }
+
+    // ============================================================================
+    // Additional DateOrDateRange Tests
+    // ============================================================================
+
+    #[test]
+    fn test_date_or_range_encode_date() {
+        let dor = DateOrDateRange::Date(SimpleDate {
+            year: 2024,
+            month: Some(6),
+            day: Some(15),
+            hour: None,
+            minute: None,
+            second: None,
+            timezone: None,
+            approximate: false,
+        });
+        assert_eq!(dor.encode().unwrap(), "+2024-06-15");
+    }
+
+    #[test]
+    fn test_date_or_range_encode_range() {
+        let dor = DateOrDateRange::DateRange(DateRange::OpenEndedBefore {
+            end: SimpleDate {
+                year: 2024,
+                month: Some(12),
+                day: Some(31),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+        });
+        assert_eq!(dor.encode().unwrap(), "/+2024-12-31");
+    }
+
+    // ============================================================================
+    // Additional DateRepr (Recurring) Tests
+    // ============================================================================
+
+    #[test]
+    fn test_recurring_date_too_few_parts() {
+        assert!(DateRepr::decode("R5/+2024-01-01").is_err());
+    }
+
+    #[test]
+    fn test_recurring_date_invalid_count() {
+        assert!(DateRepr::decode("RINVALID/+2024-01-01/P1M").is_err());
+    }
+
+    #[test]
+    fn test_recurring_date_invalid_anchor() {
+        assert!(DateRepr::decode("R5/INVALID/P1M").is_err());
+    }
+
+    #[test]
+    fn test_recurring_date_invalid_interval() {
+        assert!(DateRepr::decode("R5/+2024-01-01/INVALID").is_err());
+    }
+
+    #[test]
+    fn test_recurring_date_encode_with_count() {
+        let rec = DateRepr::Recurring(RecurringDate {
+            count: Some(10),
+            anchor: DateOrDateRange::Date(SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            }),
+            interval: Duration {
+                years: None,
+                months: Some(1),
+                days: None,
+                hours: None,
+                minutes: None,
+                seconds: None,
+            },
+        });
+        assert_eq!(rec.encode().unwrap(), "R10/+2024-01-01/P1M");
+    }
+
+    #[test]
+    fn test_recurring_date_encode_without_count() {
+        let rec = DateRepr::Recurring(RecurringDate {
+            count: None,
+            anchor: DateOrDateRange::Date(SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            }),
+            interval: Duration {
+                years: None,
+                months: None,
+                days: Some(7),
+                hours: None,
+                minutes: None,
+                seconds: None,
+            },
+        });
+        assert_eq!(rec.encode().unwrap(), "R/+2024-01-01/P7D");
+    }
+
+    #[test]
+    fn test_date_repr_encode_simple() {
+        let date = DateRepr::Simple(SimpleDate {
+            year: 2024,
+            month: Some(3),
+            day: Some(15),
+            hour: None,
+            minute: None,
+            second: None,
+            timezone: None,
+            approximate: false,
+        });
+        assert_eq!(date.encode().unwrap(), "+2024-03-15");
+    }
+
+    #[test]
+    fn test_date_repr_encode_range() {
+        let date = DateRepr::Range(DateRange::OpenEndedAfter {
+            start: SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+        });
+        assert_eq!(date.encode().unwrap(), "+2024-01-01/");
+    }
+
+    // ============================================================================
+    // Serialization/Deserialization Tests
+    // ============================================================================
+
+    #[test]
+    fn test_date_repr_serialize() {
+        let date = DateRepr::Simple(SimpleDate {
+            year: 2024,
+            month: Some(3),
+            day: Some(15),
+            hour: None,
+            minute: None,
+            second: None,
+            timezone: None,
+            approximate: false,
+        });
+        
+        let json = serde_json::to_string(&date).unwrap();
+        assert_eq!(json, "\"+2024-03-15\"");
+    }
+
+    #[test]
+    fn test_date_repr_deserialize() {
+        let json = "\"+2024-03-15\"";
+        let date: DateRepr = serde_json::from_str(json).unwrap();
+        
+        match date {
+            DateRepr::Simple(ref simple) => {
+                assert_eq!(simple.year, 2024);
+                assert_eq!(simple.month, Some(3));
+                assert_eq!(simple.day, Some(15));
+            }
+            _ => panic!("Expected Simple variant"),
+        }
+    }
+
+    #[test]
+    fn test_date_repr_deserialize_error() {
+        let json = "\"INVALID\"";
+        let result: Result<DateRepr, _> = serde_json::from_str(json);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_decode_date_helper() {
+        let result = decode_date("+2024-03-15").unwrap();
+        match result {
+            DateRepr::Simple(date) => {
+                assert_eq!(date.year, 2024);
+            }
+            _ => panic!("Expected Simple variant"),
+        }
+    }
+
+    #[test]
+    fn test_decode_date_helper_error() {
+        let result = decode_date("INVALID");
+        assert!(result.is_err());
+        let err_msg = format!("{:?}", result.unwrap_err());
+        assert!(err_msg.contains("Failed to parse date"));
+    }
+
+    // ============================================================================
+    // Complex Roundtrip Tests
+    // ============================================================================
+
+    #[test]
+    fn test_roundtrip_approximate_with_timezone() {
+        let original = "A+2024-03-15T14:30:45-08:00";
+        let decoded = SimpleDate::decode(original).unwrap();
+        let encoded = decoded.encode().unwrap();
+        assert_eq!("A+2024-03-15T14:30:45-08", encoded);
+    }
+
+    #[test]
+    fn test_roundtrip_recurring_with_range_anchor() {
+        let original = "R3/+2024-01-01/+2024-01-07/P1M";
+        let decoded = DateRepr::decode(original).unwrap();
+        let encoded = decoded.encode().unwrap();
+        assert_eq!(original, encoded);
+    }
+
+    #[test]
+    fn test_roundtrip_open_ended_with_duration() {
+        let original = "+2024-01-01/P6M";
+        let decoded = DateRange::decode(original).unwrap();
+        let encoded = decoded.encode().unwrap();
+        assert_eq!(original, encoded);
+    }
+
+    // ============================================================================
+    // Additional Edge Cases for Branches
+    // ============================================================================
+
+    #[test]
+    fn test_timezone_positive_with_minutes() {
+        let date = SimpleDate::decode("+2024-03-15T14:30:45+05:45").unwrap();
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: 5,
+                minutes: 45
+            })
+        );
+    }
+
+    #[test]
+    fn test_duration_encode_empty() {
+        let duration = Duration::default();
+        assert_eq!(duration.encode().unwrap(), "P");
+    }
+
+    #[test]
+    fn test_recurring_multiple_slashes_in_anchor() {
+        // Test recurring date with a range anchor containing slash
+        let date = DateRepr::decode("R/+2024-01-01/+2024-12-31/P1Y").unwrap();
+        match date {
+            DateRepr::Recurring(rec) => {
+                assert_eq!(rec.count, None);
+                match rec.anchor {
+                    DateOrDateRange::DateRange(_) => {}
+                    _ => panic!("Expected DateRange anchor"),
+                }
+            }
+            _ => panic!("Expected Recurring variant"),
+        }
+    }
+
+    #[test]
+    fn test_date_range_encode_all_variants() {
+        // Closed
+        let r1 = DateRange::Closed {
+            start: SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+            end: SimpleDate {
+                year: 2024,
+                month: Some(12),
+                day: Some(31),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+        };
+        assert!(r1.encode().is_ok());
+
+        // ClosedWithDuration
+        let r2 = DateRange::ClosedWithDuration {
+            start: SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+            duration: Duration {
+                years: Some(1),
+                months: None,
+                days: None,
+                hours: None,
+                minutes: None,
+                seconds: None,
+            },
+        };
+        assert!(r2.encode().is_ok());
+
+        // OpenEndedBefore
+        let r3 = DateRange::OpenEndedBefore {
+            end: SimpleDate {
+                year: 2024,
+                month: Some(12),
+                day: Some(31),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+        };
+        assert!(r3.encode().is_ok());
+
+        // OpenEndedAfter
+        let r4 = DateRange::OpenEndedAfter {
+            start: SimpleDate {
+                year: 2024,
+                month: Some(1),
+                day: Some(1),
+                hour: None,
+                minute: None,
+                second: None,
+                timezone: None,
+                approximate: false,
+            },
+        };
+        assert!(r4.encode().is_ok());
     }
 }
