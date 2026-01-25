@@ -1,19 +1,19 @@
 /*
  * Copyright (C) 2026 Daniel Joseph Michael Write
- * 
+ *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
+use crate::{AppState, Claims, JWT_SECRET};
 use axum::{
     extract::State,
-    response::Json,
     http::{HeaderMap, StatusCode},
+    response::Json,
 };
-use crate::{AppState, Claims, JWT_SECRET};
-use serde_json::{json, Value};
-use std::sync::Arc;
+use chrono::{Duration, Utc};
+use jsonwebtoken::{EncodingKey, Header, encode};
 use neo4rs::query;
-use jsonwebtoken::{encode, EncodingKey, Header};
-use chrono::{Utc, Duration};
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
     let mut agents: Vec<Value> = Vec::new();
@@ -59,16 +59,20 @@ pub async fn login(
         .map(|s| s.to_string())
         .ok_or(StatusCode::BAD_REQUEST)?;
 
-    let mut result = state.db.execute(
-        query(
-            r#"
+    let mut result = state
+        .db
+        .execute(
+            query(
+                r#"
             MATCH (a:Agent)-[:HAS_IDENTIFIER]->(id:Identifier { value: $uuid })
             RETURN a
             LIMIT 1
-            "#
+            "#,
+            )
+            .param("uuid", uuid.clone()),
         )
-        .param("uuid", uuid.clone())
-    ).await.map_err(|_| StatusCode::BAD_REQUEST)?;
+        .await
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
 
     let exists = matches!(result.next().await, Ok(Some(_)));
 
@@ -87,7 +91,8 @@ pub async fn login(
         &Header::default(),
         &claims,
         &EncodingKey::from_secret(JWT_SECRET),
-    ).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    )
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
     Ok(Json(json!({
         "token": token,

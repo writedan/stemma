@@ -1,15 +1,15 @@
 /*
  * Copyright (C) 2026 Daniel Joseph Michael Write
- * 
+ *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
 use axum::{
-    routing::{get, post},
     Router,
+    routing::{get, post},
 };
-use neo4rs::{Graph, ConfigBuilder};
+use neo4rs::{ConfigBuilder, Graph};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
-use serde::{Serialize, Deserialize};
 
 mod api;
 mod data;
@@ -40,9 +40,9 @@ pub async fn init_neo4j() -> Result<Graph, Box<dyn std::error::Error>> {
         .build()?;
 
     let graph = Graph::connect(config).await?;
-    
+
     println!("Connected to Neo4j at {}", uri);
-    
+
     Ok(graph)
 }
 
@@ -56,10 +56,10 @@ pub fn init_api(db: Arc<Graph>) -> Router {
         .with_state(state)
 }
 
-
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!(r#"
+    println!(
+        r#"
         Copyright (C) 2026 Daniel Joseph Michael Write
 
         This program is free software: you can redistribute it and/or modify
@@ -72,7 +72,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         You should have received a copy of the GNU Affero General Public License
         along with this program.  If not, see <https://www.gnu.org/licenses/>.
-    "#);
+    "#
+    );
     dotenv::dotenv().ok();
 
     let db = init_neo4j().await?;

@@ -1,6 +1,7 @@
-use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::{self, Visitor};
-use std::fmt;use std::num::ParseIntError;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
+use std::num::ParseIntError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DateError {
@@ -35,8 +36,12 @@ impl std::fmt::Display for DateError {
             DateError::InvalidMinute(s) => write!(f, "Invalid minute: {}", s),
             DateError::InvalidSecond(s) => write!(f, "Invalid second: {}", s),
             DateError::InvalidTimezone(s) => write!(f, "Invalid timezone: {}", s),
-            DateError::InvalidTimezoneHoursOffset(s) => write!(f, "Invalid timezone hours offset: {}", s),
-            DateError::InvalidTimezoneMinutesOffset(s) => write!(f, "Invalid timezone minutes offset: {}", s),
+            DateError::InvalidTimezoneHoursOffset(s) => {
+                write!(f, "Invalid timezone hours offset: {}", s)
+            }
+            DateError::InvalidTimezoneMinutesOffset(s) => {
+                write!(f, "Invalid timezone minutes offset: {}", s)
+            }
             DateError::InvalidDateDesignator(s) => write!(f, "Invalid date designator: {}", s),
             DateError::InvalidTimeDesignator(s) => write!(f, "Invalid time designator: {}", s),
             DateError::UnexpectedTrailingInput(s) => write!(f, "Unexpected trailing input: {}", s),
@@ -63,10 +68,7 @@ impl From<ParseIntError> for DateError {
 pub enum TimeZone {
     Local,
     Utc,
-    Offset {
-        hours: i8,
-        minutes: i8
-    }
+    Offset { hours: i8, minutes: i8 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,7 +80,7 @@ pub struct SimpleDate {
     pub minute: Option<u8>,
     pub second: Option<u8>,
     pub timezone: Option<TimeZone>,
-    pub approximate: bool
+    pub approximate: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -88,48 +90,48 @@ pub struct Duration {
     pub days: Option<u32>,
     pub hours: Option<u32>,
     pub minutes: Option<u32>,
-    pub seconds: Option<u32>
+    pub seconds: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DateRange {
     Closed {
         start: SimpleDate,
-        end: SimpleDate
+        end: SimpleDate,
     },
 
     ClosedWithDuration {
         start: SimpleDate,
-        duration: Duration
+        duration: Duration,
     },
 
     OpenEndedBefore {
-        end: SimpleDate
+        end: SimpleDate,
     },
 
     OpenEndedAfter {
-        start: SimpleDate
+        start: SimpleDate,
     },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DateOrDateRange {
     Date(SimpleDate),
-    DateRange(DateRange)
+    DateRange(DateRange),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecurringDate {
     pub count: Option<u32>,
     pub anchor: DateOrDateRange,
-    pub interval: Duration
+    pub interval: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Date {
     Simple(SimpleDate),
     Range(DateRange),
-    Recurring(RecurringDate)
+    Recurring(RecurringDate),
 }
 
 impl Serialize for Date {
@@ -170,7 +172,9 @@ impl<'de> Deserialize<'de> for Date {
 
 trait Encodeable {
     fn encode(&self) -> Result<String, DateError>;
-    fn decode(_: &str) -> Result<Self, DateError> where Self: Sized;
+    fn decode(_: &str) -> Result<Self, DateError>
+    where
+        Self: Sized;
 }
 
 impl Encodeable for SimpleDate {
@@ -184,7 +188,10 @@ impl Encodeable for SimpleDate {
         }
 
         if rest.len() < 5 {
-            return Err(DateError::InsufficientLength(format!("Year requires 5 characters, got {}", rest.len())));
+            return Err(DateError::InsufficientLength(format!(
+                "Year requires 5 characters, got {}",
+                rest.len()
+            )));
         }
 
         let year: i32 = rest[..5]
@@ -201,7 +208,9 @@ impl Encodeable for SimpleDate {
 
         if let Some(r) = rest.strip_prefix('-') {
             if r.len() < 2 {
-                return Err(DateError::InsufficientLength("Month requires 2 characters".to_string()));
+                return Err(DateError::InsufficientLength(
+                    "Month requires 2 characters".to_string(),
+                ));
             }
 
             let m: u8 = r[..2]
@@ -212,7 +221,9 @@ impl Encodeable for SimpleDate {
 
             if let Some(r) = rest.strip_prefix('-') {
                 if r.len() < 2 {
-                    return Err(DateError::InsufficientLength("Day requires 2 characters".to_string()));
+                    return Err(DateError::InsufficientLength(
+                        "Day requires 2 characters".to_string(),
+                    ));
                 }
 
                 let d: u8 = r[..2]
@@ -223,7 +234,9 @@ impl Encodeable for SimpleDate {
 
                 if let Some(r) = rest.strip_prefix('T') {
                     if r.len() < 2 {
-                        return Err(DateError::InsufficientLength("Hour requires 2 characters".to_string()));
+                        return Err(DateError::InsufficientLength(
+                            "Hour requires 2 characters".to_string(),
+                        ));
                     }
 
                     let h: u8 = r[..2]
@@ -234,7 +247,9 @@ impl Encodeable for SimpleDate {
 
                     if let Some(r) = rest.strip_prefix(':') {
                         if r.len() < 2 {
-                            return Err(DateError::InsufficientLength("Minute requires 2 characters".to_string()));
+                            return Err(DateError::InsufficientLength(
+                                "Minute requires 2 characters".to_string(),
+                            ));
                         }
 
                         let min: u8 = r[..2]
@@ -245,7 +260,9 @@ impl Encodeable for SimpleDate {
 
                         if let Some(r) = rest.strip_prefix(':') {
                             if r.len() < 2 {
-                                return Err(DateError::InsufficientLength("Second requires 2 characters".to_string()));
+                                return Err(DateError::InsufficientLength(
+                                    "Second requires 2 characters".to_string(),
+                                ));
                             }
 
                             let sec: u8 = r[..2]
@@ -270,27 +287,32 @@ impl Encodeable for SimpleDate {
                             let tz = &rest[1..];
 
                             if tz.len() < 2 {
-                                return Err(DateError::InsufficientLength("Timezone hours require 2 characters".to_string()));
+                                return Err(DateError::InsufficientLength(
+                                    "Timezone hours require 2 characters".to_string(),
+                                ));
                             }
 
-                            let hh: i8 = tz[..2]
-                                .parse()
-                                .map_err(|_| DateError::InvalidTimezoneHoursOffset(tz[..2].to_string()))?;
+                            let hh: i8 = tz[..2].parse().map_err(|_| {
+                                DateError::InvalidTimezoneHoursOffset(tz[..2].to_string())
+                            })?;
 
                             let mut mm: i8 = 0;
                             let mut consumed = 2;
 
                             if let Some(r) = tz.get(2..)
-                                && let Some(r2) = r.strip_prefix(':') {
-                                    if r2.len() < 2 {
-                                        return Err(DateError::InsufficientLength("Timezone minutes require 2 characters".to_string()));
-                                    }
-
-                                    mm = r2[..2]
-                                        .parse()
-                                        .map_err(|_| DateError::InvalidTimezoneMinutesOffset(r2[..2].to_string()))?;
-                                    consumed += 3; // ':' + 2 digits
+                                && let Some(r2) = r.strip_prefix(':')
+                            {
+                                if r2.len() < 2 {
+                                    return Err(DateError::InsufficientLength(
+                                        "Timezone minutes require 2 characters".to_string(),
+                                    ));
                                 }
+
+                                mm = r2[..2].parse().map_err(|_| {
+                                    DateError::InvalidTimezoneMinutesOffset(r2[..2].to_string())
+                                })?;
+                                consumed += 3; // ':' + 2 digits
+                            }
 
                             timezone = Some(TimeZone::Offset {
                                 hours: sign * hh,
@@ -316,7 +338,7 @@ impl Encodeable for SimpleDate {
             minute,
             second,
             timezone,
-            approximate
+            approximate,
         })
     }
 
@@ -410,13 +432,13 @@ impl Encodeable for Duration {
     fn decode(s: &str) -> Result<Self, DateError> {
         fn parse_date_part(s: &str, duration: &mut Duration) -> Result<(), DateError> {
             let mut num_str = String::new();
-            
+
             for ch in s.chars() {
                 if ch.is_ascii_digit() {
                     num_str.push(ch);
                 } else if !num_str.is_empty() {
                     let value = num_str.parse::<u32>()?;
-                    
+
                     match ch {
                         'Y' => duration.years = Some(value),
                         'M' => duration.months = Some(value),
@@ -426,19 +448,19 @@ impl Encodeable for Duration {
                     num_str.clear();
                 }
             }
-            
+
             Ok(())
         }
 
         fn parse_time_part(s: &str, duration: &mut Duration) -> Result<(), DateError> {
             let mut num_str = String::new();
-            
+
             for ch in s.chars() {
                 if ch.is_ascii_digit() || ch == '.' {
                     num_str.push(ch);
                 } else if !num_str.is_empty() {
                     let value = num_str.parse::<u32>()?;
-                    
+
                     match ch {
                         'H' => duration.hours = Some(value),
                         'M' => duration.minutes = Some(value),
@@ -448,7 +470,7 @@ impl Encodeable for Duration {
                     num_str.clear();
                 }
             }
-            
+
             Ok(())
         }
 
@@ -466,9 +488,9 @@ impl Encodeable for Duration {
         };
 
         let s = &s[1..];
-        
+
         let parts: Vec<&str> = s.split('T').collect();
-        
+
         if parts.is_empty() {
             return Ok(duration);
         }
@@ -490,7 +512,10 @@ impl Encodeable for DateRange {
         let parts: Vec<&str> = s.split('/').collect();
 
         if parts.len() != 2 {
-            return Err(DateError::InvalidDateRangeFormat(format!("Expected 2 parts separated by '/', got {}", parts.len())));
+            return Err(DateError::InvalidDateRangeFormat(format!(
+                "Expected 2 parts separated by '/', got {}",
+                parts.len()
+            )));
         }
 
         let left = parts[0];
@@ -525,17 +550,21 @@ impl Encodeable for DateRange {
 
     fn encode(&self) -> Result<String, DateError> {
         match self {
-            DateRange::Closed { start, end } => Ok(format!("{}/{}", start.encode()?, end.encode()?)),
-            DateRange::ClosedWithDuration { start, duration } => Ok(format!("{}/{}", start.encode()?, duration.encode()?)),
+            DateRange::Closed { start, end } => {
+                Ok(format!("{}/{}", start.encode()?, end.encode()?))
+            }
+            DateRange::ClosedWithDuration { start, duration } => {
+                Ok(format!("{}/{}", start.encode()?, duration.encode()?))
+            }
             DateRange::OpenEndedBefore { end } => Ok(format!("/{}", end.encode()?)),
-            DateRange::OpenEndedAfter { start } => Ok(format!("{}/", start.encode()?))
+            DateRange::OpenEndedAfter { start } => Ok(format!("{}/", start.encode()?)),
         }
     }
 }
 
 impl Encodeable for DateOrDateRange {
     fn decode(s: &str) -> Result<Self, DateError> {
-        if s.contains("/")  {
+        if s.contains("/") {
             Ok(DateOrDateRange::DateRange(DateRange::decode(s)?))
         } else {
             Ok(DateOrDateRange::Date(SimpleDate::decode(s)?))
@@ -545,7 +574,7 @@ impl Encodeable for DateOrDateRange {
     fn encode(&self) -> Result<String, DateError> {
         match self {
             DateOrDateRange::Date(date) => date.encode(),
-            DateOrDateRange::DateRange(range) => range.encode()
+            DateOrDateRange::DateRange(range) => range.encode(),
         }
     }
 }
@@ -557,14 +586,20 @@ impl Encodeable for Date {
             let parts = rest.split('/').collect::<Vec<_>>();
 
             if parts.len() < 3 {
-                return Err(DateError::InvalidRecurringDate(format!("Expected at least 3 parts, got {}", parts.len())));
+                return Err(DateError::InvalidRecurringDate(format!(
+                    "Expected at least 3 parts, got {}",
+                    parts.len()
+                )));
             }
 
             let count = if parts[0].is_empty() {
                 None
             } else {
-                Some(parts[0].parse::<u32>()
-                    .map_err(|_| DateError::InvalidRecurrenceCount(parts[0].to_string()))?)
+                Some(
+                    parts[0]
+                        .parse::<u32>()
+                        .map_err(|_| DateError::InvalidRecurrenceCount(parts[0].to_string()))?,
+                )
             };
 
             let duration_str = parts[parts.len() - 1];
@@ -596,7 +631,7 @@ impl Encodeable for Date {
             Date::Range(range) => range.encode(),
             Date::Recurring(date) => {
                 let mut s = String::new();
-                if date.count.is_some()  {
+                if date.count.is_some() {
                     s.push_str(&format!("R{}/", date.count.unwrap()));
                 } else {
                     s.push_str("R/");
@@ -688,28 +723,52 @@ mod tests {
     #[test]
     fn test_simple_date_with_positive_offset() {
         let date = SimpleDate::decode("+2024-03-15T14:30:45+05").unwrap();
-        assert_eq!(date.timezone, Some(TimeZone::Offset { hours: 5, minutes: 0 }));
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: 5,
+                minutes: 0
+            })
+        );
         assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45+05");
     }
 
     #[test]
     fn test_simple_date_with_negative_offset() {
         let date = SimpleDate::decode("+2024-03-15T14:30:45-08").unwrap();
-        assert_eq!(date.timezone, Some(TimeZone::Offset { hours: -8, minutes: 0 }));
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: -8,
+                minutes: 0
+            })
+        );
         assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45-08");
     }
 
     #[test]
     fn test_simple_date_with_offset_minutes() {
         let date = SimpleDate::decode("+2024-03-15T14:30:45+05:30").unwrap();
-        assert_eq!(date.timezone, Some(TimeZone::Offset { hours: 5, minutes: 30 }));
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: 5,
+                minutes: 30
+            })
+        );
         assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45+05:30");
     }
 
     #[test]
     fn test_simple_date_with_negative_offset_minutes() {
         let date = SimpleDate::decode("+2024-03-15T14:30:45-03:30").unwrap();
-        assert_eq!(date.timezone, Some(TimeZone::Offset { hours: -3, minutes: -30 }));
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: -3,
+                minutes: -30
+            })
+        );
         assert_eq!(date.encode().unwrap(), "+2024-03-15T14:30:45-03:30");
     }
 
@@ -867,7 +926,10 @@ mod tests {
     fn test_date_range_with_duration() {
         let range = DateRange::decode("+2024-01-01/P1Y").unwrap();
         match range {
-            DateRange::ClosedWithDuration { ref start, ref duration } => {
+            DateRange::ClosedWithDuration {
+                ref start,
+                ref duration,
+            } => {
                 assert_eq!(start.year, 2024);
                 assert_eq!(duration.years, Some(1));
             }
@@ -945,12 +1007,10 @@ mod tests {
     fn test_date_or_range_date_range() {
         let dor = DateOrDateRange::decode("+2024-01-01/+2024-12-31").unwrap();
         match dor {
-            DateOrDateRange::DateRange(range) => {
-                match range {
-                    DateRange::Closed { .. } => {}
-                    _ => panic!("Expected Closed range"),
-                }
-            }
+            DateOrDateRange::DateRange(range) => match range {
+                DateRange::Closed { .. } => {}
+                _ => panic!("Expected Closed range"),
+            },
             _ => panic!("Expected DateRange variant"),
         }
     }
@@ -1081,7 +1141,13 @@ mod tests {
     #[test]
     fn test_timezone_offset_zero() {
         let date = SimpleDate::decode("+2024-01-01T12:00:00+00").unwrap();
-        assert_eq!(date.timezone, Some(TimeZone::Offset { hours: 0, minutes: 0 }));
+        assert_eq!(
+            date.timezone,
+            Some(TimeZone::Offset {
+                hours: 0,
+                minutes: 0
+            })
+        );
     }
 
     #[test]
