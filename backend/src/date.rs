@@ -3,10 +3,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use anyhow::{Context, Result, bail};
 
-pub fn decode_date(s: &str) -> Result<DateRepr> {
-    DateRepr::decode(s).context(format!("Failed to parse date: {}", s))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeZone {
     Local,
@@ -550,6 +546,146 @@ impl Encodeable for DateRepr {
     }
 }
 
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u8) -> Result<u8> {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => Ok(31),
+        4 | 6 | 9 | 11 => Ok(30),
+        2 => if is_leap_year(year) { Ok(29) } else { Ok(28) },
+        _ => bail!("Requested days in month {} for year {}", month, year),
+    }
+}
+
+fn verify_duration(d: &Duration) -> Result<()> {
+    if d.years.is_none()
+        && d.months.is_none()
+        && d.days.is_none()
+        && d.hours.is_none()
+        && d.minutes.is_none()
+        && d.seconds.is_none()
+    {
+        bail!("Duration must specify at least one component");
+    }
+
+    Ok(())
+}
+
+fn verify_simple(instant: &SimpleDate) -> Result<()> {
+    if instant.year == 0 {
+        bail!("Year 0 does not exist");
+    }
+
+    if let Some(month) = instant.month {
+        if !(1..=12).contains(&month) {
+            bail!("Month must be in [1, 12], got {}", month);
+        }
+    }
+
+    if let Some(day) = instant.day {
+        if !(1..=31).contains(&day) {
+            bail!("Day must be in [1, 31], got {}", day);
+        }
+
+        if let Some(month) = instant.month {
+            let max = days_in_month(instant.year, month)?;
+            if day > max {
+                bail!(
+                    "Invalid calendar date: {:04}-{:02}-{:02}",
+                    instant.year,
+                    month,
+                    day
+                );
+            }
+        }
+    }
+
+    if let Some(hour) = instant.hour {
+        if !(0..=23).contains(&hour) {
+            bail!("Hour must be in [0, 23], got {}", hour);
+        }
+    }
+
+    if let Some(minute) = instant.minute {
+        if !(0..=59).contains(&minute) {
+            bail!("Minute must be in [0, 59], got {}", minute);
+        }
+    }
+
+    if let Some(second) = instant.second {
+        if !(0..=59).contains(&second) {
+            bail!("Second must be in [0, 59], got {}", second);
+        }
+    }
+
+    if let Some(TimeZone::Offset { hours, minutes }) = &instant.timezone {
+        if !(-23..=23).contains(hours) {
+            bail!("Timezone hour offset must be in [-23, 23], got {}", hours);
+        }
+
+        if !(-59..=59).contains(minutes) {
+            bail!("Timezone minute offset must be in [-59, 59], got {}", minutes);
+        }
+    }
+
+    Ok(())
+}
+
+fn verify_date(d: &DateRepr) -> Result<()> {
+    match d {
+        DateRepr::Simple(instant) => {
+            verify_simple(instant)?;
+        }
+
+        DateRepr::Range(DateRange::OpenEndedAfter { start }) => {
+            verify_simple(start)?;
+        }
+
+        DateRepr::Range(DateRange::OpenEndedBefore { end }) => {
+            verify_simple(end)?;
+        }
+
+        DateRepr::Range(DateRange::Closed { start, end }) => {
+            verify_simple(start)?;
+            verify_simple(end)?;
+        }
+
+        DateRepr::Range(DateRange::ClosedWithDuration { start, duration }) => {
+            verify_simple(start)?;
+            verify_duration(duration)?;
+        }
+
+        DateRepr::Recurring(RecurringDate { anchor, interval, count }) => {
+            match anchor {
+                DateOrDateRange::Date(date) => {
+                    verify_simple(date)?;
+                }
+                DateOrDateRange::DateRange(range) => {
+                    verify_date(&DateRepr::Range(range.clone()))?;
+                }
+            }
+
+            verify_duration(interval)?;
+
+            if let Some(c) = count {
+                if *c == 0 {
+                    bail!("Recurring count must be > 0 if specified");
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+pub fn decode_date(s: &str) -> Result<DateRepr> {
+    let date = DateRepr::decode(s).context(format!("Failed to parse date: {}", s))?;
+    verify_date(&date).context(format!("Failed to parse date: {}", s))?;
+    Ok(date)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -700,7 +836,7 @@ mod tests {
 
     #[test]
     fn test_simple_date_invalid_month() {
-        assert!(SimpleDate::decode("+2024-13").is_err());
+        assert!(decode_date("+2024-13").is_err());
     }
 
     #[test]
@@ -1571,7 +1707,6 @@ mod tests {
 
     #[test]
     fn test_recurring_multiple_slashes_in_anchor() {
-        // Test recurring date with a range anchor containing slash
         let date = DateRepr::decode("R/+2024-01-01/+2024-12-31/P1Y").unwrap();
         match date {
             DateRepr::Recurring(rec) => {
@@ -1587,7 +1722,6 @@ mod tests {
 
     #[test]
     fn test_date_range_encode_all_variants() {
-        // Closed
         let r1 = DateRange::Closed {
             start: SimpleDate {
                 year: 2024,
@@ -1612,7 +1746,6 @@ mod tests {
         };
         assert!(r1.encode().is_ok());
 
-        // ClosedWithDuration
         let r2 = DateRange::ClosedWithDuration {
             start: SimpleDate {
                 year: 2024,
@@ -1635,7 +1768,6 @@ mod tests {
         };
         assert!(r2.encode().is_ok());
 
-        // OpenEndedBefore
         let r3 = DateRange::OpenEndedBefore {
             end: SimpleDate {
                 year: 2024,
@@ -1650,7 +1782,6 @@ mod tests {
         };
         assert!(r3.encode().is_ok());
 
-        // OpenEndedAfter
         let r4 = DateRange::OpenEndedAfter {
             start: SimpleDate {
                 year: 2024,
