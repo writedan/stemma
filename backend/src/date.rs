@@ -1,5 +1,6 @@
-use serde::{Serialize, Deserialize};
-use std::num::ParseIntError;
+use serde::{Serialize, Deserialize, Serializer, Deserializer};
+use serde::de::{self, Visitor};
+use std::fmt;use std::num::ParseIntError;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DateError {
@@ -124,11 +125,47 @@ pub struct RecurringDate {
     pub interval: Duration
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Date {
     Simple(SimpleDate),
     Range(DateRange),
     Recurring(RecurringDate)
+}
+
+impl Serialize for Date {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let encoded = self.encode().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&encoded)
+    }
+}
+
+impl<'de> Deserialize<'de> for Date {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct DateVisitor;
+
+        impl<'de> Visitor<'de> for DateVisitor {
+            type Value = Date;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a string representing a date in a modified GEDCOM X format")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Date, E>
+            where
+                E: de::Error,
+            {
+                Date::decode(value).map_err(de::Error::custom)
+            }
+        }
+
+        deserializer.deserialize_str(DateVisitor)
+    }
 }
 
 trait Encodeable {
