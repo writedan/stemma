@@ -1528,7 +1528,7 @@ mod tests {
         let original = "A+2024-03-15T14:30:45-08:00";
         let decoded = SimpleDate::decode(original).unwrap();
         let encoded = decoded.encode().unwrap();
-        assert_eq!("A+2024-03-15T14:30:45-08", encoded);
+        assert_eq!("A+2024-03-15T14:30:45-08", encoded); // timezone minute offset is filtered out
     }
 
     #[test]
