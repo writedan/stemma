@@ -386,7 +386,7 @@ pub struct Note {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Attribution {
-    pub contribution: Option<Box<Agent>>,
+    pub contributor: Option<Box<Agent>>,
     pub modified: Option<isize>,
     pub change_message: Option<String>,
     pub creator: Option<Agent>,
