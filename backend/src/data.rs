@@ -436,7 +436,8 @@ pub struct EvidenceReference {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Relationship {
-    pub r#type: Option<RelationshipType>,
+    pub r#type: RelationshipType,
+    pub inferred: Option<bool>,
     pub person1: Person,
     pub person2: Person,
     pub facts: Vec<Fact>,
