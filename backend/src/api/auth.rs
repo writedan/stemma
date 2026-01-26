@@ -3,25 +3,24 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
+use crate::api::converter::{Resolvable, SafeNodeGetter, Convertable};
 use crate::{AppState, Claims, JWT_SECRET};
+use anyhow::Result;
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
     response::Json,
 };
 use chrono::{Duration, Utc};
+use fluent_uri::Uri;
 use jsonwebtoken::{EncodingKey, Header, encode};
-use neo4rs::{query, Node};
+use neo4rs::{Node, query};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use crate::api::converter::{Resolvable, SafeNodeGetter, Convertable};
-use fluent_uri::Uri;
-use anyhow::Result;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     let mut agents: Vec<Value> = Vec::new();
 
-    // Neo4j query updated to follow HAS_NAME and HAS_IDENTIFIER relationships with order
     let cypher = r#"
         MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
         MATCH (a)<-[hi:IDENTIFIES]-(id:Identifier)
@@ -38,11 +37,11 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
     };
 
     while let Ok(Some(row)) = result.next().await {
-        let name: String = row.need("name")?;
+        let _name: String = row.need("name")?;
         let identifier: Uri<String> = row.need("identifier")?;
         let agent: Node = identifier.resolve(&state).await?;
-        //let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await?; 
-        println!("{:?}", agent);
+        let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await?;
+        agents.push(json!(agent));
     }
 
     Ok(Json(json!({ "agents": agents })))
