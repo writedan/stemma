@@ -467,8 +467,13 @@ impl Convertable<Box<PlaceDescription>> for Node {
 }
 
 impl Convertable<PlaceReference> for Node {
-	async fn convert(&self, stae: &AppState) -> Result<PlaceReference> {
-		bail!("PlaceReference conversion is not yet supported")
+	async fn convert(&self, state: &AppState) -> Result<PlaceReference> {
+		let ctx = self.gen_ctx();
+		let original: Option<String> = self.safe_get("original").with_context(&ctx)?;
+		let description: Option<PlaceDescription> = map_one_conversion(self, "HAS_PLACE", "PlaceDescription", state).await.with_context(&ctx)?;
+		Ok(PlaceReference {
+			original, description
+		})
 	}
 }
 
