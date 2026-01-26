@@ -25,21 +25,20 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
     let cypher = r#"
         MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
         MATCH (a)<-[hi:IDENTIFIES]-(id:Identifier)
-        WITH a, n, id
-        ORDER BY hn.order ASC, hi.order ASC
-        WITH a, collect(n.value)[0] AS name, collect(id.value)[0] AS identifier
-        RETURN name, identifier
-        ORDER BY name
+        ORDER BY hi.order ASC
+        RETURN id.value AS id
     "#;
 
     let mut result = state.db.execute(query(cypher)).await.context("Failed to execute query").with_context(&ctx)?;
 
     while let Some(row) = result.next().await.context("Failed to read row").with_context(&ctx)? {
-        let _name: String = row.need("name").with_context(&ctx)?;
-        let identifier: Uri<String> = row.need("identifier").with_context(&ctx)?;
+        let identifier: Uri<String> = row.need("id").with_context(&ctx)?;
         let agent: Node = identifier.resolve(&state).await.with_context(&ctx)?;
         let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await.with_context(&ctx)?;
-        agents.push(json!(agent));
+        agents.push(json!({
+            "name": agent.names[0].value,
+            "identifier": agent.identifiers[0].value
+        }));
     }
 
     Ok(Json(json!({ "agents": agents })))
