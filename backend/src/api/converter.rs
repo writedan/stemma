@@ -142,7 +142,7 @@ impl Contextual for Node {
 	}
 }
 
-trait SafeNodeGetter {
+pub trait SafeNodeGetter {
 	fn safe_get<T>(&self, key: &str) -> Result<Option<T>> where T: serde::de::DeserializeOwned;
 	fn need<T>(&self, key: &str) -> Result<T> where T: serde::de::DeserializeOwned;
 }
