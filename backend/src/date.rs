@@ -101,7 +101,7 @@ impl<'de> Deserialize<'de> for DateRepr {
             where
                 E: de::Error,
             {
-                DateRepr::decode(value).map_err(de::Error::custom)
+                decode_date(value).map_err(de::Error::custom)
             }
         }
 
