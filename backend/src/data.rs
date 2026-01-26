@@ -8,14 +8,14 @@ use language_tags::LanguageTag;
 use serde::{Deserialize, Serialize};
 use vec1::Vec1;
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Identifier {
     pub r#type: Option<IdentifierType>,
     pub value: Uri<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum IdentifierType {
     Primary,
     Authority,
@@ -23,28 +23,28 @@ pub enum IdentifierType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TextValue {
     pub lang: Option<LanguageTag>,
     pub value: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Qualifier {
     pub name: String,
     pub value: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineAccount {
     pub service_homepage: Uri<String>,
     pub account_name: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Address {
     pub value: Option<String>,
@@ -60,7 +60,7 @@ pub struct Address {
     pub street6: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum GenderType {
     Male,
     Female,
@@ -69,14 +69,14 @@ pub enum GenderType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Gender {
     pub r#type: GenderType,
     pub conclusion: Box<Conclusion>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum NameType {
     BirthName,
     MarriedName,
@@ -88,7 +88,7 @@ pub enum NameType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum NamePartType {
     Prefix,
     Suffix,
@@ -96,7 +96,7 @@ pub enum NamePartType {
     Surname,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NamePart {
     pub r#type: Option<NamePartType>,
@@ -104,7 +104,7 @@ pub struct NamePart {
     pub qualifiers: Vec<Qualifier>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NameForm {
     pub lang: Option<LanguageTag>,
@@ -112,7 +112,7 @@ pub struct NameForm {
     pub parts: Vec<NamePart>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Name {
     pub r#type: Option<NameType>,
@@ -122,7 +122,7 @@ pub struct Name {
     pub conclusion: Conclusion,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceDescription {
     pub names: Vec1<TextValue>,
@@ -137,7 +137,7 @@ pub struct PlaceDescription {
     pub subject: Subject,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum FactType {
     // PERSON FACT TYPES
     Adoption,
@@ -247,7 +247,7 @@ pub enum FactType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Fact {
     pub r#type: FactType,
@@ -259,7 +259,7 @@ pub struct Fact {
     pub conclusion: Conclusion,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
     pub private: Option<bool>,
@@ -269,7 +269,7 @@ pub struct Person {
     pub subject: Box<Subject>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
     pub id: Option<String>,
@@ -284,14 +284,14 @@ pub struct Agent {
     pub person: Option<Box<Person>>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Date {
     pub original: Option<String>,
     pub formal: Option<crate::date::DateRepr>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Conclusion {
     pub id: Option<String>,
@@ -303,7 +303,7 @@ pub struct Conclusion {
     pub attribution: Option<Attribution>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceReference {
     pub description: Box<SourceDescription>,
@@ -311,7 +311,7 @@ pub struct SourceReference {
     pub qualifiers: Vec<Qualifier>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDescription {
     pub id: String,
@@ -338,7 +338,7 @@ pub struct SourceDescription {
     pub repository: Option<Agent>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum ResourceType {
     Collection,
     PhysicalArtifact,
@@ -346,14 +346,14 @@ pub enum ResourceType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCitation {
     pub lang: Option<LanguageTag>,
     pub value: String,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
     #[serde(flatten)]
@@ -365,7 +365,7 @@ pub struct Document {
     pub attribution: Option<Attribution>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum DocumentType {
     Abstract,
     Transcription,
@@ -374,7 +374,7 @@ pub enum DocumentType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
     pub lang: Option<LanguageTag>,
@@ -383,31 +383,31 @@ pub struct Note {
     pub attribution: Option<Attribution>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Attribution {
-    pub contributor: Option<Box<Agent>>,
+    pub contributor: Option<Agent>,
     pub modified: Option<isize>,
     pub change_message: Option<String>,
     pub creator: Option<Agent>,
     pub created: Option<isize>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Coverage {
     pub spatial: Option<PlaceReference>,
     pub temporal: Option<Date>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceReference {
     pub original: Option<String>,
     pub description: Option<PlaceDescription>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum Confidence {
     High,
     Medium,
@@ -415,7 +415,7 @@ pub enum Confidence {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Subject {
     pub conclusion: Box<Conclusion>,
@@ -425,7 +425,7 @@ pub struct Subject {
     pub identifiers: Vec1<Identifier>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceReference {
     #[serde(flatten)]
@@ -433,7 +433,7 @@ pub struct EvidenceReference {
     pub attribution: Option<Attribution>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Relationship {
     pub r#type: Option<RelationshipType>,
@@ -444,7 +444,7 @@ pub struct Relationship {
     pub subject: Subject,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum RelationshipType {
     AncestorDescendent,
     Couple,
@@ -453,7 +453,7 @@ pub enum RelationshipType {
     ParentChild,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     #[serde(flatten)]
@@ -464,7 +464,7 @@ pub struct Event {
     pub roles: Vec<EventRole>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum EventType {
     Adoption,
     AdultChristening,
@@ -503,7 +503,7 @@ pub enum EventType {
     Other(String),
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EventRole {
     #[serde(flatten)]
@@ -513,7 +513,7 @@ pub struct EventRole {
     pub details: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum RoleType {
     Principal,
     Participant,
@@ -521,7 +521,7 @@ pub enum RoleType {
     Witness,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
     #[serde(flatten)]
@@ -532,7 +532,7 @@ pub struct Group {
     pub roles: Vec<Option<GroupRole>>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupRole {
     #[serde(flatten)]
@@ -543,7 +543,7 @@ pub struct GroupRole {
     pub details: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum GroupRoleType {
     Other(String),
 }
