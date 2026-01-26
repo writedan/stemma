@@ -540,7 +540,7 @@ pub struct GroupRole {
     #[serde(flatten)]
     pub conclusion: Conclusion,
     pub person: Person,
-    pub r#type: GroupRoleType,
+    pub r#type: Option<GroupRoleType>,
     pub date: Option<Date>,
     pub details: Option<String>,
 }
