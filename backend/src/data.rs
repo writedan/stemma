@@ -314,7 +314,7 @@ pub struct SourceReference {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDescription {
-    pub id: String,
+    pub id: Option<String>,
     pub resource_type: Option<ResourceType>,
     pub citations: Vec1<SourceCitation>,
     pub media_type: Option<String>,
