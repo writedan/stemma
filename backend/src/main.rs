@@ -3,20 +3,18 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
+use anyhow::Result;
 use axum::{
+    Json, Router,
     extract::State,
-    Router,
-    routing::{get, post},
-    response::{IntoResponse, Response},
     http::StatusCode,
-    Json
+    response::{IntoResponse, Response},
+    routing::get,
 };
-use serde_json::json;
 use neo4rs::{ConfigBuilder, Graph};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::sync::Arc;
-use anyhow::Result;
-use std::future::Future;
 
 mod api;
 mod data;
@@ -25,7 +23,8 @@ mod date;
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 
 fn error_to_response(err: anyhow::Error) -> Response {
-    let chain = err.chain()
+    let chain = err
+        .chain()
         .map(|e| e.to_string())
         .collect::<Vec<_>>()
         .join(" -> ");
@@ -36,12 +35,10 @@ fn error_to_response(err: anyhow::Error) -> Response {
 
 macro_rules! wrap_anyhow {
     ($handler:path) => {
-        |state: State<Arc<AppState>>| {
-            async move {
-                match $handler(state).await {
-                    Ok(val) => val.into_response(),
-                    Err(err) => error_to_response(err),
-                }
+        |state: State<Arc<AppState>>| async move {
+            match $handler(state).await {
+                Ok(val) => val.into_response(),
+                Err(err) => error_to_response(err),
             }
         }
     };
@@ -80,7 +77,10 @@ pub fn init_api(db: Arc<Graph>) -> Router {
     let state = Arc::new(AppState { db });
 
     Router::new()
-        .route("/auth/agents", get(wrap_anyhow!(crate::api::auth::get_agents)))
+        .route(
+            "/auth/agents",
+            get(wrap_anyhow!(crate::api::auth::get_agents)),
+        )
         .with_state(state)
 }
 
