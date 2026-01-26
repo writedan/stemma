@@ -4,18 +4,48 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3.
 */
 use axum::{
+    extract::State,
     Router,
     routing::{get, post},
+    response::{IntoResponse, Response},
+    http::StatusCode,
+    Json
 };
+use serde_json::json;
 use neo4rs::{ConfigBuilder, Graph};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use anyhow::Result;
+use std::future::Future;
 
 mod api;
 mod data;
 mod date;
 
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
+
+fn error_to_response(err: anyhow::Error) -> Response {
+    let chain = err.chain()
+        .map(|e| e.to_string())
+        .collect::<Vec<_>>()
+        .join(" -> ");
+
+    let body = json!({ "error": chain });
+    (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
+}
+
+macro_rules! wrap_anyhow {
+    ($handler:path) => {
+        |state: State<Arc<AppState>>| {
+            async move {
+                match $handler(state).await {
+                    Ok(val) => val.into_response(),
+                    Err(err) => error_to_response(err),
+                }
+            }
+        }
+    };
+}
 
 #[derive(Clone)]
 pub struct AppState {
@@ -50,9 +80,7 @@ pub fn init_api(db: Arc<Graph>) -> Router {
     let state = Arc::new(AppState { db });
 
     Router::new()
-        .route("/", get(crate::api::health::health_check))
-        .route("/auth/agents", get(crate::api::auth::get_agents))
-        .route("/auth/signin", post(crate::api::auth::login))
+        .route("/auth/agents", get(wrap_anyhow!(crate::api::auth::get_agents)))
         .with_state(state)
 }
 
