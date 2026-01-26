@@ -32,9 +32,9 @@ async fn map_node(
     let id = node.id();
     let cypher = format!(
         r#"
-        MATCH (anchor)-[:{rel}]-(obj:{type})
+        MATCH (anchor)-[r:{rel}]-(obj:{type})
         WHERE id(anchor) = $anchor_id
-        RETURN obj
+        RETURN obj ORDER BY r.order ASC
         "#,
         type = r#type,
         rel = relation,
