@@ -11,11 +11,14 @@ use axum::{
 };
 use chrono::{Duration, Utc};
 use jsonwebtoken::{EncodingKey, Header, encode};
-use neo4rs::query;
+use neo4rs::{query, Node};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use crate::api::converter::{Resolvable, SafeNodeGetter, Convertable};
+use fluent_uri::Uri;
+use anyhow::Result;
 
-pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
+pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     let mut agents: Vec<Value> = Vec::new();
 
     // Neo4j query updated to follow HAS_NAME and HAS_IDENTIFIER relationships with order
@@ -35,18 +38,14 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
     };
 
     while let Ok(Some(row)) = result.next().await {
-        let name = row.get::<String>("name").ok();
-        let identifier = row.get::<String>("identifier").ok();
-
-        if let (Some(name), Some(identifier)) = (name, identifier) {
-            agents.push(json!({
-                "name": name,
-                "identifier": identifier
-            }));
-        }
+        let name: String = row.need("name")?;
+        let identifier: Uri<String> = row.need("identifier")?;
+        let agent: Node = identifier.resolve(&state).await?;
+        //let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await?; 
+        println!("{:?}", agent);
     }
 
-    Json(json!({ "agents": agents }))
+    Ok(Json(json!({ "agents": agents })))
 }
 
 pub async fn login(
