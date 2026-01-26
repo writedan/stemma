@@ -5,7 +5,7 @@
 */
 use crate::api::converter::{Resolvable, SafeNodeGetter, Convertable};
 use crate::{AppState, Claims, JWT_SECRET};
-use anyhow::Result;
+use anyhow::{Result, Context};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
+    let ctx = || format!("Failed to return agents");
     let mut agents: Vec<Value> = Vec::new();
 
     let cypher = r#"
@@ -31,16 +32,13 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
         ORDER BY name
     "#;
 
-    let mut result = match state.db.execute(query(cypher)).await {
-        Ok(stream) => stream,
-        Err(_) => todo!("Implement error handling"),
-    };
+    let mut result = state.db.execute(query(cypher)).await.context("Failed to execute query").with_context(&ctx)?;
 
-    while let Ok(Some(row)) = result.next().await {
-        let _name: String = row.need("name")?;
-        let identifier: Uri<String> = row.need("identifier")?;
-        let agent: Node = identifier.resolve(&state).await?;
-        let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await?;
+    while let Some(row) = result.next().await.context("Failed to read row").with_context(&ctx)? {
+        let _name: String = row.need("name").with_context(&ctx)?;
+        let identifier: Uri<String> = row.need("identifier").with_context(&ctx)?;
+        let agent: Node = identifier.resolve(&state).await.with_context(&ctx)?;
+        let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await.with_context(&ctx)?;
         agents.push(json!(agent));
     }
 
