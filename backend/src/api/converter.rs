@@ -47,10 +47,10 @@ async fn map_node(
 
     let mut nodes = Vec::new();
 
-    while let Some(row) = result.next().await? {
+    while let Some(row) = result.next().await.context(format!("Failed to map anchor node to relationship of {} for nodes of type {}", relation, r#type))? {
         let obj: Node = row
-            .get("obj")
-            .context("Expected obj node in map_node result")?;
+            .need("obj")
+            .context(format!("Failed to map anchor node to relationship of {} for nodes of type {}", relation, r#type))?;
         nodes.push(obj);
     }
 
