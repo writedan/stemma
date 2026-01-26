@@ -1,7 +1,7 @@
+use anyhow::{Context, Result, bail};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
-use anyhow::{Context, Result, bail};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeZone {
@@ -195,7 +195,7 @@ impl Encodeable for SimpleDate {
                             let sign = match rest.chars().next() {
                                 Some('+') => 1,
                                 Some('-') => -1,
-                                _ => bail!("Invalid timezone: {}", rest)
+                                _ => bail!("Invalid timezone: {}", rest),
                             };
 
                             let tz = &rest[1..];
@@ -204,7 +204,9 @@ impl Encodeable for SimpleDate {
                                 bail!("Timezone requires 2 characters, got '{}'", tz);
                             }
 
-                            let hh: i8 = tz[..2].parse().context("Failed to parse date timezone hour offset")?;
+                            let hh: i8 = tz[..2]
+                                .parse()
+                                .context("Failed to parse date timezone hour offset")?;
 
                             let mut mm: i8 = 0;
                             let mut consumed = 2;
@@ -216,7 +218,9 @@ impl Encodeable for SimpleDate {
                                     bail!("Timezone minutes require 2 characters, got '{}'", r2);
                                 }
 
-                                mm = r2[..2].parse().context("Failed to parse date timezone minute offset")?;
+                                mm = r2[..2]
+                                    .parse()
+                                    .context("Failed to parse date timezone minute offset")?;
                                 consumed += 3; // ':' + 2 digits
                             }
 
@@ -429,23 +433,33 @@ impl Encodeable for DateRange {
 
         match (left.is_empty(), right.is_empty()) {
             (true, false) => {
-                let end = SimpleDate::decode(right).context("Failed to decode component date while decoding open ended before date range")?;
+                let end = SimpleDate::decode(right).context(
+                    "Failed to decode component date while decoding open ended before date range",
+                )?;
                 Ok(DateRange::OpenEndedBefore { end })
             }
 
             (false, true) => {
-                let start = SimpleDate::decode(left).context("Failed to decode component date while decoding open ended after date range")?;
+                let start = SimpleDate::decode(left).context(
+                    "Failed to decode component date while decoding open ended after date range",
+                )?;
                 Ok(DateRange::OpenEndedAfter { start })
             }
 
             (false, false) => {
-                let start = SimpleDate::decode(left).context("Failed to decode left component date while decoding closed date range")?;
+                let start = SimpleDate::decode(left).context(
+                    "Failed to decode left component date while decoding closed date range",
+                )?;
 
                 if right.starts_with('P') {
-                    let duration = Duration::decode(right).context("Failed to decode component duration while decoding closed date range")?;
+                    let duration = Duration::decode(right).context(
+                        "Failed to decode component duration while decoding closed date range",
+                    )?;
                     Ok(DateRange::ClosedWithDuration { start, duration })
                 } else {
-                    let end = SimpleDate::decode(right).context("Failed to decond right component date while decoding closed date range")?;
+                    let end = SimpleDate::decode(right).context(
+                        "Failed to decond right component date while decoding closed date range",
+                    )?;
                     Ok(DateRange::Closed { start, end })
                 }
             }
@@ -471,9 +485,13 @@ impl Encodeable for DateRange {
 impl Encodeable for DateOrDateRange {
     fn decode(s: &str) -> Result<Self> {
         if s.contains("/") {
-            Ok(DateOrDateRange::DateRange(DateRange::decode(s).context("Failed to decode date range while decoding <Date|DateRange>")?))
+            Ok(DateOrDateRange::DateRange(DateRange::decode(s).context(
+                "Failed to decode date range while decoding <Date|DateRange>",
+            )?))
         } else {
-            Ok(DateOrDateRange::Date(SimpleDate::decode(s).context("Failed to decode simple date while decoding <Date|DateRange>")?))
+            Ok(DateOrDateRange::Date(SimpleDate::decode(s).context(
+                "Failed to decode simple date while decoding <Date|DateRange>",
+            )?))
         }
     }
 
@@ -499,15 +517,19 @@ impl Encodeable for DateRepr {
                 None
             } else {
                 Some(
-                    parts[0].parse::<u32>().context("Failed to parse recurrence count")?
+                    parts[0]
+                        .parse::<u32>()
+                        .context("Failed to parse recurrence count")?,
                 )
             };
 
             let duration_str = parts[parts.len() - 1];
             let anchor_str = parts[1..parts.len() - 1].join("/");
 
-            let anchor = DateOrDateRange::decode(&anchor_str).context("Failed to decode recurrence anchor")?;
-            let interval = Duration::decode(duration_str).context("Failed to decode recurrence interval")?;
+            let anchor = DateOrDateRange::decode(&anchor_str)
+                .context("Failed to decode recurrence anchor")?;
+            let interval =
+                Duration::decode(duration_str).context("Failed to decode recurrence interval")?;
 
             return Ok(DateRepr::Recurring(RecurringDate {
                 count,
@@ -554,7 +576,13 @@ fn days_in_month(year: i32, month: u8) -> Result<u8> {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => Ok(31),
         4 | 6 | 9 | 11 => Ok(30),
-        2 => if is_leap_year(year) { Ok(29) } else { Ok(28) },
+        2 => {
+            if is_leap_year(year) {
+                Ok(29)
+            } else {
+                Ok(28)
+            }
+        }
         _ => bail!("Requested days in month {} for year {}", month, year),
     }
 }
@@ -578,10 +606,10 @@ fn verify_simple(instant: &SimpleDate) -> Result<()> {
         bail!("Year 0 does not exist");
     }
 
-    if let Some(month) = instant.month {
-        if !(1..=12).contains(&month) {
-            bail!("Month must be in [1, 12], got {}", month);
-        }
+    if let Some(month) = instant.month
+        && !(1..=12).contains(&month)
+    {
+        bail!("Month must be in [1, 12], got {}", month);
     }
 
     if let Some(day) = instant.day {
@@ -602,22 +630,22 @@ fn verify_simple(instant: &SimpleDate) -> Result<()> {
         }
     }
 
-    if let Some(hour) = instant.hour {
-        if !(0..=23).contains(&hour) {
-            bail!("Hour must be in [0, 23], got {}", hour);
-        }
+    if let Some(hour) = instant.hour
+        && !(0..=23).contains(&hour)
+    {
+        bail!("Hour must be in [0, 23], got {}", hour);
     }
 
-    if let Some(minute) = instant.minute {
-        if !(0..=59).contains(&minute) {
-            bail!("Minute must be in [0, 59], got {}", minute);
-        }
+    if let Some(minute) = instant.minute
+        && !(0..=59).contains(&minute)
+    {
+        bail!("Minute must be in [0, 59], got {}", minute);
     }
 
-    if let Some(second) = instant.second {
-        if !(0..=59).contains(&second) {
-            bail!("Second must be in [0, 59], got {}", second);
-        }
+    if let Some(second) = instant.second
+        && !(0..=59).contains(&second)
+    {
+        bail!("Second must be in [0, 59], got {}", second);
     }
 
     if let Some(TimeZone::Offset { hours, minutes }) = &instant.timezone {
@@ -626,7 +654,10 @@ fn verify_simple(instant: &SimpleDate) -> Result<()> {
         }
 
         if !(-59..=59).contains(minutes) {
-            bail!("Timezone minute offset must be in [-59, 59], got {}", minutes);
+            bail!(
+                "Timezone minute offset must be in [-59, 59], got {}",
+                minutes
+            );
         }
     }
 
@@ -657,7 +688,11 @@ fn verify_date(d: &DateRepr) -> Result<()> {
             verify_duration(duration)?;
         }
 
-        DateRepr::Recurring(RecurringDate { anchor, interval, count }) => {
+        DateRepr::Recurring(RecurringDate {
+            anchor,
+            interval,
+            count,
+        }) => {
             match anchor {
                 DateOrDateRange::Date(date) => {
                     verify_simple(date)?;
@@ -669,10 +704,10 @@ fn verify_date(d: &DateRepr) -> Result<()> {
 
             verify_duration(interval)?;
 
-            if let Some(c) = count {
-                if *c == 0 {
-                    bail!("Recurring count must be > 0 if specified");
-                }
+            if let Some(c) = count
+                && *c == 0
+            {
+                bail!("Recurring count must be > 0 if specified");
             }
         }
     }
@@ -1609,7 +1644,7 @@ mod tests {
             timezone: None,
             approximate: false,
         });
-        
+
         let json = serde_json::to_string(&date).unwrap();
         assert_eq!(json, "\"+2024-03-15\"");
     }
@@ -1618,7 +1653,7 @@ mod tests {
     fn test_date_repr_deserialize() {
         let json = "\"+2024-03-15\"";
         let date: DateRepr = serde_json::from_str(json).unwrap();
-        
+
         match date {
             DateRepr::Simple(ref simple) => {
                 assert_eq!(simple.year, 2024);
