@@ -451,6 +451,7 @@ pub enum RelationshipType {
     EnslavedBy,
     Godparent,
     ParentChild,
+    Other(String)
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
