@@ -531,7 +531,7 @@ pub struct Group {
     pub names: Vec1<TextValue>,
     pub date: Option<Date>,
     pub place: Option<PlaceReference>,
-    pub roles: Vec<Option<GroupRole>>,
+    pub roles: Vec<GroupRole>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
