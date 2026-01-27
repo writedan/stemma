@@ -174,10 +174,12 @@ impl<T> IntoVec1<T> for Vec<T> {
 impl Contextual for Node {
     fn gen_ctx(&self) -> Box<dyn Fn() -> String + Send + '_> {
         let id = self.id();
-        let label = self.labels().first().map(|s| s.to_string()).unwrap_or_default();
-        Box::new(move || {
-            format!("Could not convert node {} to {}", id, label)
-        })
+        let label = self
+            .labels()
+            .first()
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        Box::new(move || format!("Could not convert node {} to {}", id, label))
     }
 }
 

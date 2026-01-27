@@ -3,9 +3,9 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
-use crate::api::converter::{Resolvable, SafeNodeGetter, Convertable};
+use crate::api::converter::{Convertable, Resolvable, SafeNodeGetter};
 use crate::{AppState, Claims, JWT_SECRET};
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 use axum::{
     extract::State,
     http::{HeaderMap, StatusCode},
@@ -29,12 +29,25 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
         RETURN id.value AS id
     "#;
 
-    let mut result = state.db.execute(query(cypher)).await.context("Failed to execute query").with_context(&ctx)?;
+    let mut result = state
+        .db
+        .execute(query(cypher))
+        .await
+        .context("Failed to execute query")
+        .with_context(&ctx)?;
 
-    while let Some(row) = result.next().await.context("Failed to read row").with_context(&ctx)? {
+    while let Some(row) = result
+        .next()
+        .await
+        .context("Failed to read row")
+        .with_context(&ctx)?
+    {
         let identifier: Uri<String> = row.need("id").with_context(&ctx)?;
         let agent: Node = identifier.resolve(&state).await.with_context(&ctx)?;
-        let agent: crate::data::Agent = <Node as Convertable<crate::data::Agent>>::convert(&agent, &state).await.with_context(&ctx)?;
+        let agent: crate::data::Agent =
+            <Node as Convertable<crate::data::Agent>>::convert(&agent, &state)
+                .await
+                .with_context(&ctx)?;
         agents.push(json!({
             "name": agent.names[0].value,
             "identifier": agent.identifiers[0].value
