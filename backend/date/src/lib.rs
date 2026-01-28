@@ -187,7 +187,7 @@ pub struct SimpleDate {
     pub hour: Option<u8>,
     pub minute: Option<u8>,
     pub second: Option<u8>,
-    pub timezone: Option<TimeZone>,
+    pub timezone: TimeZone,
     pub approximate: bool,
 }
 
@@ -307,7 +307,7 @@ impl Encodeable for SimpleDate {
         let mut hour = None;
         let mut minute = None;
         let mut second = None;
-        let mut timezone = None;
+        let mut timezone = TimeZone::Local;
 
         if let Some(r) = rest.strip_prefix('-') {
             if r.len() < 2 {
@@ -358,7 +358,7 @@ impl Encodeable for SimpleDate {
 
                     if !rest.is_empty() {
                         if rest == "Z" {
-                            timezone = Some(TimeZone::Utc);
+                            timezone = TimeZone::Utc;
                             rest = "";
                         } else {
                             let sign = match rest.chars().next() {
@@ -395,10 +395,10 @@ impl Encodeable for SimpleDate {
                                 consumed += 3; // ':' + 2 digits
                             }
 
-                            timezone = Some(TimeZone::Offset {
+                            timezone = TimeZone::Offset {
                                 hours: sign * hh,
                                 minutes: sign * mm,
-                            });
+                            };
 
                             rest = &rest[(1 + consumed)..];
                         }
@@ -449,20 +449,18 @@ impl Encodeable for SimpleDate {
                         }
                     }
 
-                    if let Some(tr) = &self.timezone {
-                        match tr {
-                            TimeZone::Local => {}
-                            TimeZone::Utc => s.push('Z'),
-                            TimeZone::Offset { hours, minutes } => {
-                                let sign = if *hours >= 0 { '+' } else { '-' };
-                                let hh = hours.abs();
-                                let mm = minutes.abs();
+                    match self.timezone {
+                        TimeZone::Local => {}
+                        TimeZone::Utc => s.push('Z'),
+                        TimeZone::Offset { hours, minutes } => {
+                            let sign = if hours >= 0 { '+' } else { '-' };
+                            let hh = hours.abs();
+                            let mm = minutes.abs();
 
-                                if *minutes == 0 {
-                                    s.push_str(&format!("{}{:02}", sign, hh));
-                                } else {
-                                    s.push_str(&format!("{}{:02}:{:02}", sign, hh, mm));
-                                }
+                            if minutes == 0 {
+                                s.push_str(&format!("{}{:02}", sign, hh));
+                            } else {
+                                s.push_str(&format!("{}{:02}:{:02}", sign, hh, mm));
                             }
                         }
                     }
@@ -815,7 +813,7 @@ fn verify_simple(instant: &SimpleDate) -> Result<()> {
         return Err(DateError::InvalidSecond(second));
     }
 
-    if let Some(TimeZone::Offset { hours, minutes }) = &instant.timezone {
+    if let TimeZone::Offset { hours, minutes } = &instant.timezone {
         if !(-23..=23).contains(hours) {
             return Err(DateError::InvalidTimezoneHourOffset(*hours));
         }
@@ -957,7 +955,7 @@ macro_rules! simple_date {
         $date.second = Some($val as u8);
     };
     (@set_field $date:ident timezone $val:expr) => {
-        $date.timezone = Some($val);
+        $date.timezone = $val;
     };
 
     (@set_field $date:ident $unknown:ident $val:expr) => {
