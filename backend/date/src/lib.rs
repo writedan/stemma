@@ -457,11 +457,7 @@ impl Encodeable for SimpleDate {
                             let hh = hours.abs();
                             let mm = minutes.abs();
 
-                            if minutes == 0 {
-                                s.push_str(&format!("{}{:02}", sign, hh));
-                            } else {
-                                s.push_str(&format!("{}{:02}:{:02}", sign, hh, mm));
-                            }
+                            s.push_str(&format!("{}{:02}:{:02}", sign, hh, mm));
                         }
                     }
                 }
