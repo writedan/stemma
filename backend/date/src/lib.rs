@@ -170,14 +170,18 @@ pub enum DateError {
 
 pub type Result<T> = std::result::Result<T, DateError>;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum TimeZone {
+    #[default]
     Local,
     Utc,
-    Offset { hours: i8, minutes: i8 },
+    Offset {
+        hours: i8,
+        minutes: i8,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct SimpleDate {
     pub year: i32,
     pub month: Option<u8>,
@@ -900,7 +904,7 @@ macro_rules! tz {
     (UTC) => {
         TimeZone::Utc
     };
-    
+
     (Z) => {
         TimeZone::Utc
     };
@@ -942,55 +946,62 @@ macro_rules! tz {
 
 #[macro_export]
 macro_rules! simple_date {
-    ($year:expr $(, $($tail:tt)* )?) => {{
-        #[allow(unused_mut)]
-        let mut date = SimpleDate {
-            year: $year,
-            ..Default::default()
-        };
+    ($year:expr $(, $($rest:tt)* )? ) => {{
+        let mut d = SimpleDate::default();
+        d.year = $year;
 
-        simple_date!(@process date $($($tail)*)? );
+        simple_date!(@process d $($($rest)*)? );
 
-        DateRepr::Simple(date)
+        DateRepr::Simple(d)
     }};
 
-    (@process $date:ident $field:ident = $val:expr $(, $($rest:tt)* )? ) => {
-        simple_date!(@set_field $date $field $val);
-        simple_date!(@process $date $($($rest)*)? );
+    // field = value
+    (@process $d:ident $field:ident = $val:expr $(, $($rest:tt)* )? ) => {
+        simple_date!(@set_field $d $field $val);
+        simple_date!(@process $d $($($rest)*)? );
     };
 
-    (@process $date:ident approximate $(, $($rest:tt)* )? ) => {
-        $date.approximate = true;
-        simple_date!(@process $date $($($rest)*)? );
+    // approximate flag
+    (@process $d:ident approximate $(, $($rest:tt)* )? ) => {
+        $d.approximate = true;
+        simple_date!(@process $d $($($rest)*)? );
     };
 
-    (@process $date:ident ) => {};
+    // end of input
+    (@process $d:ident ) => {};
 
-    (@process $date:ident $tt:tt $($rest:tt)* ) => {
+    // catch-all for bad syntax
+    (@process $d:ident $tt:tt $($rest:tt)* ) => {
         compile_error!("expected `field = value` or `approximate`");
     };
 
-    (@set_field $date:ident month $val:expr) => {
-        $date.month = Some($val as u8);
+    // ---- field setters ----
+
+    (@set_field $d:ident month $val:expr) => {
+        $d.month = Some($val as u8);
     };
-    (@set_field $date:ident day $val:expr) => {
-        $date.day = Some($val as u8);
+    (@set_field $d:ident day $val:expr) => {
+        $d.day = Some($val as u8);
     };
-    (@set_field $date:ident hour $val:expr) => {
-        $date.hour = Some($val as u8);
+    (@set_field $d:ident hour $val:expr) => {
+        $d.hour = Some($val as u8);
     };
-    (@set_field $date:ident minute $val:expr) => {
-        $date.minute = Some($val as u8);
+    (@set_field $d:ident minute $val:expr) => {
+        $d.minute = Some($val as u8);
     };
-    (@set_field $date:ident second $val:expr) => {
-        $date.second = Some($val as u8);
+    (@set_field $d:ident second $val:expr) => {
+        $d.second = Some($val as u8);
     };
-    (@set_field $date:ident timezone $val:expr) => {
-        $date.timezone = $val;
+    (@set_field $d:ident timezone $val:expr) => {
+        $d.timezone = $val;
     };
 
-    (@set_field $date:ident $unknown:ident $val:expr) => {
-        compile_error!(stringify!(unknown field in simple_date: $unknown));
+    // unknown field
+    (@set_field $d:ident $unknown:ident $val:expr) => {
+        compile_error!(concat!(
+            "unknown field in simple_date: ",
+            stringify!($unknown)
+        ));
     };
 }
 

@@ -1,21 +1,6 @@
 use crate::*;
 use pastey::paste;
 
-impl Default for SimpleDate {
-    fn default() -> Self {
-        SimpleDate {
-            year: 0,
-            month: None,
-            day: None,
-            hour: None,
-            minute: None,
-            second: None,
-            timezone: TimeZone::Local,
-            approximate: false,
-        }
-    }
-}
-
 //////////// SERDE TESTS ////////////
 
 macro_rules! serde_tests {
