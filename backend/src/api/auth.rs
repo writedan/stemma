@@ -17,6 +17,7 @@ use jsonwebtoken::{EncodingKey, Header, encode};
 use neo4rs::{Node, query};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use uuid::Uuid;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
     let ctx = || format!(""); // closure required to avoid 'static lifetime errors
@@ -26,7 +27,10 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
         MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
         MATCH (a)<-[hi:IDENTIFIES]-(id:Identifier)
         ORDER BY hi.order ASC
-        RETURN id.value AS id
+        RETURN
+            collect(n.value)[0] as name,
+            collect(id.value)[0] as id
+
     "#;
 
     let mut result = state
@@ -42,15 +46,11 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
         .context("Failed to read row")
         .with_context(&ctx)?
     {
-        let identifier: Uri<String> = row.need("id").with_context(&ctx)?;
-        let agent: Node = identifier.resolve(&state).await.with_context(&ctx)?;
-        let agent: crate::data::Agent =
-            <Node as Convertable<crate::data::Agent>>::convert(&agent, &state)
-                .await
-                .with_context(&ctx)?;
+        let name: String = row.need("name").with_context(&ctx)?;
+        let id: Uuid = row.need("id").with_context(&ctx)?;
         agents.push(json!({
-            "name": agent.names[0].value,
-            "identifier": agent.identifiers[0].value
+            "name": name,
+            "identifier": id
         }));
     }
 
