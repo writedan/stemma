@@ -8,6 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::num::ParseIntError;
 use thiserror::Error;
+#[cfg(not(test))]
 use no_panic::no_panic;
 
 #[cfg(test)]
