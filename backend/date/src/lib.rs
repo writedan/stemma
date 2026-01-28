@@ -34,8 +34,8 @@ pub enum DateError {
     #[error("Second requires 2 characters, got '{0}'")]
     SecondLengthInvalid(String),
     
-    #[error("Timezone requires 2 characters, got '{0}'")]
-    TimezoneLengthInvalid(String),
+    #[error("Timezone hours require 2 characters, got '{0}'")]
+    TimezoneHoursLengthInvalid(String),
     
     #[error("Timezone minutes require 2 characters, got '{0}'")]
     TimezoneMinutesLengthInvalid(String),
@@ -370,7 +370,7 @@ impl Encodeable for SimpleDate {
                             let tz = &rest[1..];
 
                             if tz.len() < 2 {
-                                return Err(DateError::TimezoneLengthInvalid(tz.to_string()));
+                                return Err(DateError::TimezoneHoursLengthInvalid(tz.to_string()));
                             }
 
                             let hh: i8 = tz[..2]
