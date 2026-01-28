@@ -18,7 +18,7 @@ use vec1::Vec1;
 fn node_is(node: &Node, label: &str) -> Result<()> {
     if !node.labels().contains(&label) {
         bail!(
-            "Expected node of type {}, found {}",
+            "Expected node of type '{}', found '{}'",
             label,
             node.labels()[0]
         );
@@ -34,6 +34,11 @@ async fn map_node(
     r#type: &str,
     state: &Arc<AppState>,
 ) -> Result<Vec<Node>> {
+	let ctx = || format!(
+            "Failed to map anchor node to relationship of '{}' for nodes of type '{}'",
+            relation, r#type
+        );
+
     let id = node.id();
     let cypher = format!(
         r#"
@@ -49,21 +54,12 @@ async fn map_node(
         .db
         .execute(query(&cypher).param("anchor_id", id))
         .await
-        .context(format!(
-            "Failed to map anchor node to relationship of {} for nodes of type {}",
-            relation, r#type
-        ))?;
+        .with_context(&ctx)?;
 
     let mut nodes = Vec::new();
 
-    while let Some(row) = result.next().await.context(format!(
-        "Failed to map anchor node to relationship of {} for nodes of type {}",
-        relation, r#type
-    ))? {
-        let obj: Node = row.need("obj").context(format!(
-            "Failed to map anchor node to relationship of {} for nodes of type {}",
-            relation, r#type
-        ))?;
+    while let Some(row) = result.next().await.with_context(&ctx)? {
+        let obj: Node = row.need("obj").with_context(&ctx)?;
         nodes.push(obj);
     }
 
@@ -119,7 +115,7 @@ where
 {
     let v: Vec<T> = map_conversion(node, relation, r#type, state).await?;
     if v.len() > 1 {
-        bail!("Expected 1 {}, found {}", r#type, v.len());
+        bail!("Expected 1 '{}', found {}", r#type, v.len());
     } else if v.is_empty() {
         Ok(None)
     } else {
@@ -140,7 +136,7 @@ where
     let one = map_one_conversion(node, relation, r#type, state).await?;
     match one {
         Some(one) => Ok(one),
-        None => bail!("Expected 1 {}, found none", r#type),
+        None => bail!("Expected 1 '{}', found none", r#type),
     }
 }
 
@@ -179,7 +175,7 @@ impl Contextual for Node {
             .first()
             .map(|s| s.to_string())
             .unwrap_or_default();
-        Box::new(move || format!("Could not convert node {} to {}", id, label))
+        Box::new(move || format!("Could not convert node '{}' to '{}'", id, label))
     }
 }
 
@@ -200,7 +196,7 @@ impl SafeNodeGetter for Node {
         if self.keys().contains(&key) {
             Ok(Some(
                 self.get::<T>(key)
-                    .context(format!("Failed to get node key {}", key))?,
+                    .context(format!("Failed to get node key '{}'", key))?,
             ))
         } else {
             Ok(None)
@@ -213,19 +209,21 @@ impl SafeNodeGetter for Node {
     {
         match self.safe_get::<T>(key)? {
             Some(val) => Ok(val),
-            None => bail!("Missing required node key {}", key),
+            None => bail!("Missing required node key '{}'", key),
         }
     }
 }
 
 impl SafeNodeGetter for Row {
+	/// `safe_get` cannot be implemented for in truth since any missing key will produce an error.
+	/// This is not true of `Node`s which allow for missing values.
     fn safe_get<T>(&self, key: &str) -> Result<Option<T>>
     where
         T: serde::de::DeserializeOwned,
     {
         let val: Option<T> = self
             .get(key)
-            .context(format!("Failed to get row key {}", key))?;
+            .context(format!("Failed to get row key '{}'", key))?;
         Ok(val)
     }
 
@@ -235,7 +233,7 @@ impl SafeNodeGetter for Row {
     {
         match self.safe_get::<T>(key)? {
             Some(val) => Ok(val),
-            None => bail!("Missing required row key {}", key),
+            None => bail!("Missing required row key '{}'", key),
         }
     }
 }
@@ -1081,7 +1079,7 @@ impl Resolvable<Node> for Uri<String> {
             let count: i64 = row.need("count").with_context(ctx)?;
             if count > 1 {
                 return Err(anyhow!(
-                    "Expected 1 object for identifier '{}', got {}",
+                    "Expected 1 object for identifier '{}', got '{}'",
                     self,
                     count
                 ))
@@ -1104,7 +1102,7 @@ impl Resolvable<Node> for Node {
         let ctx = || format!("Could not convert subject '{}' to parent node", self.id());
         if !self.labels().contains(&"Subject") {
             return Err(anyhow!(
-                "Tried to resolve object of type {}, expected Subject",
+                "Tried to resolve object of type '{}', expected 'Subject'",
                 self.labels()[0]
             ));
         }
@@ -1134,13 +1132,13 @@ impl Resolvable<Node> for Node {
 
             if count == 0 {
                 return Err(anyhow!(
-                    "Subject node {} has no resolved object",
+                    "Subject node '{}' has no resolved object",
                     subject_id
                 ))
                 .with_context(ctx);
             } else if count > 1 {
                 return Err(anyhow!(
-                    "Subject node {} resolves to {} objects, expected 1",
+                    "Subject node '{}' resolves to {} objects, expected 1",
                     subject_id,
                     count
                 ))
@@ -1151,7 +1149,7 @@ impl Resolvable<Node> for Node {
             Ok(obj)
         } else {
             Err(anyhow!(
-                "No result returned while resolving Subject node {}",
+                "No result returned while resolving Subject node '{}'",
                 subject_id
             ))
             .with_context(ctx)
