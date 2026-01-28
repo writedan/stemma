@@ -188,6 +188,7 @@ pub trait Resolvable<R> {
 }
 
 /// A type which implements `Convertable` or `Resolvable` means variables of that type can be transformed into a particular type `T`. The only difference is that types implementing `Convertable` are guaranteed to be returnable from an axum thread.
+/// It is important to note that conversions are expensive as they require multiple queries to the database. They should only be used when it is really desirable to get a fully worked out GEDCOM object. In other cases a specifically designed query should be preferred.
 pub trait Convertable<T>: Send + Sync {
     fn convert(&self, state: &Arc<AppState>) -> impl Future<Output = Result<T>> + Send;
 }
