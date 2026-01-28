@@ -23,13 +23,21 @@ mod date;
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 
 fn error_to_response(err: anyhow::Error) -> Response {
-    let chain = err
-        .chain()
-        .map(|e| e.to_string())
-        .collect::<Vec<_>>()
-        .join(" -> ");
+    let mut chain = err.chain().map(|e| e.to_string());
 
-    let body = json!({ "error": chain });
+    let message = chain
+        .next()
+        .unwrap_or_else(|| "Internal server error".to_string());
+
+    let causes = chain.collect::<Vec<_>>();
+
+    let body = json!({
+        "error": {
+            "message": message,
+            "causes": causes,
+        }
+    });
+
     (StatusCode::INTERNAL_SERVER_ERROR, Json(body)).into_response()
 }
 
