@@ -887,3 +887,57 @@ pub fn decode_date(s: &str) -> Result<DateRepr> {
         .map_err(|e| DateError::DateValidationError(s.to_string(), Box::new(e)))?;
     Ok(date)
 }
+
+#[macro_export]
+macro_rules! simple_date {
+    ($year:expr $(, $($tail:tt)* )?) => {{
+        #[allow(unused_mut)]
+        let mut date = SimpleDate {
+            year: $year,
+            ..Default::default()
+        };
+
+        simple_date!(@process date $($($tail)*)? );
+
+        DateRepr::Simple(date)
+    }};
+
+    (@process $date:ident $field:ident = $val:expr $(, $($rest:tt)* )? ) => {
+        simple_date!(@set_field $date $field $val);
+        simple_date!(@process $date $($($rest)*)? );
+    };
+
+    (@process $date:ident approximate $(, $($rest:tt)* )? ) => {
+        $date.approximate = true;
+        simple_date!(@process $date $($($rest)*)? );
+    };
+
+    (@process $date:ident ) => {};
+
+    (@process $date:ident $tt:tt $($rest:tt)* ) => {
+        compile_error!("expected `field = value` or `approximate`");
+    };
+
+    (@set_field $date:ident month $val:expr) => {
+        $date.month = Some($val as u8);
+    };
+    (@set_field $date:ident day $val:expr) => {
+        $date.day = Some($val as u8);
+    };
+    (@set_field $date:ident hour $val:expr) => {
+        $date.hour = Some($val as u8);
+    };
+    (@set_field $date:ident minute $val:expr) => {
+        $date.minute = Some($val as u8);
+    };
+    (@set_field $date:ident second $val:expr) => {
+        $date.second = Some($val as u8);
+    };
+    (@set_field $date:ident timezone $val:expr) => {
+        $date.timezone = Some($val);
+    };
+
+    (@set_field $date:ident $unknown:ident $val:expr) => {
+        compile_error!(stringify!(unknown field in simple_date: $unknown));
+    };
+}
