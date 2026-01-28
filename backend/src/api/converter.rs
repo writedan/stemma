@@ -341,7 +341,7 @@ impl Convertable<NamePart> for Node {
         node_is(self, "NamePart").with_context(&ctx)?;
         let r#type: Option<NamePartType> = self.safe_get("type").with_context(&ctx)?;
         let value: String = self.need("value").with_context(&ctx)?;
-        let qualifiers: Vec<Qualifier> = map_conversion(self, "QUALIFIES", "Qualifier", state)
+        let qualifiers: Vec<Qualifier> = map_conversion(self, "HAS_QUALIFIER", "Qualifier", state)
             .await
             .with_context(&ctx)?;
         Ok(NamePart {
@@ -472,7 +472,7 @@ impl Convertable<SourceReference> for Node {
             map_one_conversion(self, "HAS_ATTRIBUTION", "Attribution", state)
                 .await
                 .with_context(&ctx)?;
-        let qualifiers: Vec<Qualifier> = map_conversion(self, "QUALIFIES", "Qualifier", state)
+        let qualifiers: Vec<Qualifier> = map_conversion(self, "HAS_QUALIFIER", "Qualifier", state)
             .await
             .with_context(&ctx)?;
         Ok(SourceReference {
@@ -783,7 +783,7 @@ impl Convertable<Fact> for Node {
                 .await
                 .with_context(&ctx)?;
         let value: Option<String> = self.safe_get("value").with_context(&ctx)?;
-        let qualifiers: Vec<Qualifier> = map_conversion(self, "QUALIFIES", "Qualifier", state)
+        let qualifiers: Vec<Qualifier> = map_conversion(self, "HAS_QUALIFIER", "Qualifier", state)
             .await
             .with_context(&ctx)?;
         let conclusion: Conclusion = map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
