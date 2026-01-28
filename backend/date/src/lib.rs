@@ -8,8 +8,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 use std::num::ParseIntError;
 use thiserror::Error;
-#[cfg(not(test))]
-use no_panic::no_panic;
 
 #[cfg(test)]
 mod tests;
@@ -753,7 +751,7 @@ fn days_in_month(year: i32, month: u8) -> Result<u8> {
                 Ok(28)
             }
         }
-        _ => Err(DateError::InvalidMonthForDaysCalculation(month, year)),
+        _ => unreachable!()
     }
 }
 
@@ -877,7 +875,7 @@ fn verify_date(d: &DateRepr) -> Result<()> {
     Ok(())
 }
 
-#[cfg_attr(not(test), no_panic)]
+#[cfg_attr(not(test), no_panic::no_panic)]
 pub fn decode_date(s: &str) -> Result<DateRepr> {
     let date = DateRepr::decode(s)
         .map_err(|e| DateError::DateParseError(s.to_string(), Box::new(e)))?;
@@ -960,5 +958,106 @@ macro_rules! simple_date {
 
     (@set_field $date:ident $unknown:ident $val:expr) => {
         compile_error!(stringify!(unknown field in simple_date: $unknown));
+    };
+}
+
+#[macro_export]
+macro_rules! duration {
+    ($($field:ident = $val:expr),* $(,)?) => {{
+        let mut d = Duration::default();
+        $(
+            duration!(@set_field d $field $val);
+        )*
+        d
+    }};
+
+    (@set_field $d:ident years $val:expr) => { $d.years = Some($val as u32); };
+    (@set_field $d:ident months $val:expr) => { $d.months = Some($val as u32); };
+    (@set_field $d:ident days $val:expr) => { $d.days = Some($val as u32); };
+    (@set_field $d:ident hours $val:expr) => { $d.hours = Some($val as u32); };
+    (@set_field $d:ident minutes $val:expr) => { $d.minutes = Some($val as u32); };
+    (@set_field $d:ident seconds $val:expr) => { $d.seconds = Some($val as u32); };
+
+    (@set_field $d:ident $unknown:ident $val:expr) => {
+        compile_error!(concat!("unknown field in duration: ", stringify!($unknown)));
+    };
+}
+
+#[macro_export]
+macro_rules! date_range {
+    // DateRange::Closed: start + end
+    (start = $start:expr, end = $end:expr $(,)?) => {{
+        let start = match $start {
+            DateRepr::Simple(d) => d,
+            other => panic!("date_range! macro expected start to be a simple date, got {:?}", other),
+        };
+        let end = match $end {
+            DateRepr::Simple(d) => d,
+            other => panic!("date_range! macro expected end to be a simple date, got {:?}", other),
+        };
+        DateRepr::Range(DateRange::Closed { start, end })
+    }};
+
+    // DateRange::ClosedWithDuration: start + duration
+    (start = $start:expr, duration = $duration:expr $(,)?) => {{
+        let start = match $start {
+            DateRepr::Simple(d) => d,
+            other => panic!("date_range! macro expected start to be a simple date, got {:?}", other),
+        };
+
+        DateRepr::Range(DateRange::ClosedWithDuration {
+            start,
+            duration: $duration,
+        })
+    }};
+
+    // DateRange::OpenEndedBefore: end
+    (end = $end:expr $(,)?) => {{
+        let end = match $end {
+            DateRepr::Simple(d) => d,
+            other => panic!("date_range! macro expected end to be a simple date, got {:?}", other),
+        };
+        DateRepr::Range(DateRange::OpenEndedBefore { end })
+    }};
+
+    // DateRange::OpenEndedAfter: start
+    (start = $start:expr $(,)?) => {{
+        let start = match $start {
+            DateRepr::Simple(d) => d,
+            other => panic!("date_range! macro expected start to be a simple date, got {:?}", other),
+        };
+        DateRepr::Range(DateRange::OpenEndedAfter { start })
+    }};
+
+    ($($tt:tt)*) => {
+        compile_error!("Invalid syntax for date_range! macro. Use start = ..., end = ... or start = ..., duration = ... etc.")
+    };
+}
+
+#[macro_export]
+macro_rules! recurring_date {
+    (anchor = $anchor:expr, interval = $interval:expr $(,)?) => {{
+        let anchor = match $anchor {
+            DateRepr::Simple(instant) => DateOrDateRange::Date(instant),
+            DateRepr::Range(range) => DateOrDateRange::DateRange(range),
+            other => panic!("recurring_date! macro expected anchor to be a SimpleDate or DateRange, got {:?}", other),
+        };
+        let interval = $interval;
+        DateRepr::Recurring(RecurringDate { count: None, anchor, interval })
+    }};
+
+    (count = $count:expr, anchor = $anchor:expr, interval = $interval:expr $(,)?) => {{
+        let count = Some($count as u32);
+        let anchor = match $anchor {
+            DateRepr::Simple(instant) => DateOrDateRange::Date(instant),
+            DateRepr::Range(range) => DateOrDateRange::DateRange(range),
+            other => panic!("recurring_date! macro expected anchor to be a SimpleDate or DateRange, got {:?}", other),
+        };
+        let interval = $interval;
+        DateRepr::Recurring(RecurringDate { count, anchor, interval })
+    }};
+
+    ($($tt:tt)*) => {
+        compile_error!("Invalid syntax for recurring_date! macro. Use `anchor = ..., interval = ...` or `count = ..., anchor = ..., interval = ...`");
     };
 }
