@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
-    let ctx = || format!("Failed to return agents");
+    let ctx = || format!(""); // closure required to avoid 'static lifetime errors
     let mut agents: Vec<Value> = Vec::new();
 
     let cypher = r#"
