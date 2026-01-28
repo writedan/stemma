@@ -16,154 +16,154 @@ mod tests;
 pub enum DateError {
     #[error("Year requires 5 characters, got '{0}'")]
     YearLengthInvalid(String),
-    
+
     #[error("Month requires 2 characters, got '{0}'")]
     MonthLengthInvalid(String),
-    
+
     #[error("Day requires 2 characters, got '{0}'")]
     DayLengthInvalid(String),
-    
+
     #[error("Hour requires 2 characters, got '{0}'")]
     HourLengthInvalid(String),
-    
+
     #[error("Minute requires 2 characters, got '{0}'")]
     MinuteLengthInvalid(String),
-    
+
     #[error("Second requires 2 characters, got '{0}'")]
     SecondLengthInvalid(String),
-    
+
     #[error("Timezone hours require 2 characters, got '{0}'")]
     TimezoneHoursLengthInvalid(String),
-    
+
     #[error("Timezone minutes require 2 characters, got '{0}'")]
     TimezoneMinutesLengthInvalid(String),
-    
+
     #[error("Invalid timezone: {0}")]
     InvalidTimezone(String),
-    
+
     #[error("Unexpected trailing input: {0}")]
     UnexpectedTrailingInput(String),
-    
+
     #[error("Failed to parse date year")]
     YearParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date month")]
     MonthParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date day")]
     DayParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date hour")]
     HourParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date minute")]
     MinuteParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date second")]
     SecondParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date timezone hour offset")]
     TimezoneHourParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to parse date timezone minute offset")]
     TimezoneMinuteParseError(#[source] ParseIntError),
-    
+
     #[error("Duration must begin with P")]
     DurationMustStartWithP,
-    
+
     #[error("Invalid date designator: {0}")]
     InvalidDateDesignator(char),
-    
+
     #[error("Received date designator '{0}' on empty value")]
     DateDesignatorOnEmptyValue(char),
-    
+
     #[error("Invalid time designator: {0}")]
     InvalidTimeDesignator(char),
-    
+
     #[error("Received time designator '{0}' on empty value")]
     TimeDesignatorOnEmptyValue(char),
-    
+
     #[error("Failed to parse duration value")]
     DurationParseError(#[source] ParseIntError),
-    
+
     #[error("Expected 2 parts separated by '/', found {0}")]
     InvalidDateRangeParts(usize),
-    
+
     #[error("Both sides of date range are empty")]
     EmptyDateRange,
-    
+
     #[error("Failed to decode component date while decoding open ended before date range")]
     OpenEndedBeforeDateError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode component date while decoding open ended after date range")]
     OpenEndedAfterDateError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode left component date while decoding closed date range")]
     ClosedDateRangeLeftError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decond right component date while decoding closed date range")]
     ClosedDateRangeRightError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode component duration while decoding closed date range")]
     ClosedDateRangeDurationError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode date range while decoding <Date|DateRange>")]
     DateRangeDecodeError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode simple date while decoding <Date|DateRange>")]
     SimpleDateDecodeError(#[source] Box<DateError>),
-    
+
     #[error("Expected at least 3 parts, found {0}")]
     InvalidRecurringParts(usize),
-    
+
     #[error("Failed to parse recurrence count")]
     RecurrenceCountParseError(#[source] ParseIntError),
-    
+
     #[error("Failed to decode recurrence anchor")]
     RecurrenceAnchorError(#[source] Box<DateError>),
-    
+
     #[error("Failed to decode recurrence interval")]
     RecurrenceIntervalError(#[source] Box<DateError>),
-    
+
     #[error("Year 0 does not exist")]
     YearZeroDoesNotExist,
-    
+
     #[error("Month must be in [1, 12], got {0}")]
     InvalidMonth(u8),
-    
+
     #[error("Day must be in [1, 31], got {0}")]
     InvalidDay(u8),
-    
+
     #[error("Invalid calendar date: {0:04}-{1:02}-{2:02}")]
     InvalidCalendarDate(i32, u8, u8),
-    
+
     #[error("Hour must be in [0, 23], got {0}")]
     InvalidHour(u8),
-    
+
     #[error("Minute must be in [0, 59], got {0}")]
     InvalidMinute(u8),
-    
+
     #[error("Second must be in [0, 59], got {0}")]
     InvalidSecond(u8),
-    
+
     #[error("Timezone hour offset must be in [-23, 23], got {0}")]
     InvalidTimezoneHourOffset(i8),
-    
+
     #[error("Timezone minute offset must be in [-59, 59], got {0}")]
     InvalidTimezoneMinuteOffset(i8),
-    
+
     #[error("Requested days in month {0} for year {1}")]
     InvalidMonthForDaysCalculation(u8, i32),
-    
+
     #[error("Duration must specify at least one component")]
     EmptyDuration,
-    
+
     #[error("Recurring count must be > 0 if specified, got {0}")]
     InvalidRecurringCount(String),
-    
+
     #[error("Failed to parse date: {0}")]
     DateParseError(String, #[source] Box<DateError>),
-    
+
     #[error("Failed to parse date: {0}")]
     DateValidationError(String, #[source] Box<DateError>),
 }
@@ -371,9 +371,8 @@ impl Encodeable for SimpleDate {
                                 return Err(DateError::TimezoneHoursLengthInvalid(tz.to_string()));
                             }
 
-                            let hh: i8 = tz[..2]
-                                .parse()
-                                .map_err(DateError::TimezoneHourParseError)?;
+                            let hh: i8 =
+                                tz[..2].parse().map_err(DateError::TimezoneHourParseError)?;
 
                             let mut mm: i8 = 0;
                             let mut consumed = 2;
@@ -394,7 +393,10 @@ impl Encodeable for SimpleDate {
                             }
 
                             if sign == -1 && hh == 0 {
-                                return Err(DateError::InvalidTimezone(format!("{}{:02}{:02}", sign, hh, mm)));
+                                return Err(DateError::InvalidTimezone(format!(
+                                    "{}{:02}{:02}",
+                                    sign, hh, mm
+                                )));
                             }
 
                             timezone = TimeZone::Offset {
@@ -651,15 +653,13 @@ impl Encodeable for DateRange {
 impl Encodeable for DateOrDateRange {
     fn decode(s: &str) -> Result<Self> {
         if s.contains("/") {
-            Ok(DateOrDateRange::DateRange(
-                DateRange::decode(s)
-                    .map_err(|e| DateError::DateRangeDecodeError(Box::new(e)))?,
-            ))
+            Ok(DateOrDateRange::DateRange(DateRange::decode(s).map_err(
+                |e| DateError::DateRangeDecodeError(Box::new(e)),
+            )?))
         } else {
-            Ok(DateOrDateRange::Date(
-                SimpleDate::decode(s)
-                    .map_err(|e| DateError::SimpleDateDecodeError(Box::new(e)))?,
-            ))
+            Ok(DateOrDateRange::Date(SimpleDate::decode(s).map_err(
+                |e| DateError::SimpleDateDecodeError(Box::new(e)),
+            )?))
         }
     }
 
@@ -751,7 +751,7 @@ fn days_in_month(year: i32, month: u8) -> Result<u8> {
                 Ok(28)
             }
         }
-        _ => unreachable!()
+        _ => unreachable!(),
     }
 }
 
@@ -877,33 +877,66 @@ fn verify_date(d: &DateRepr) -> Result<()> {
 
 #[cfg_attr(not(test), no_panic::no_panic)]
 pub fn decode_date(s: &str) -> Result<DateRepr> {
-    let date = DateRepr::decode(s)
-        .map_err(|e| DateError::DateParseError(s.to_string(), Box::new(e)))?;
-    verify_date(&date)
-        .map_err(|e| DateError::DateValidationError(s.to_string(), Box::new(e)))?;
+    let date =
+        DateRepr::decode(s).map_err(|e| DateError::DateParseError(s.to_string(), Box::new(e)))?;
+    verify_date(&date).map_err(|e| DateError::DateValidationError(s.to_string(), Box::new(e)))?;
     Ok(date)
 }
 
 #[macro_export]
 macro_rules! tz {
-    (local)     => { TimeZone::Local };
-    (utc)       => { TimeZone::Utc };
-    (Local)     => { TimeZone::Local };
-    (UTC)       => { TimeZone::Utc };
-    (Z)         => { TimeZone::Utc };
+    (local) => {
+        TimeZone::Local
+    };
 
-    (+ $hours:literal) => { TimeZone::Offset { hours: $hours, minutes: 0 } };
-    (- $hours:literal) => { TimeZone::Offset { hours: -($hours), minutes: 0 } };
+    (utc) => {
+        TimeZone::Utc
+    };
+
+    (Local) => {
+        TimeZone::Local
+    };
+
+    (UTC) => {
+        TimeZone::Utc
+    };
+    
+    (Z) => {
+        TimeZone::Utc
+    };
+
+    (+ $hours:literal) => {
+        TimeZone::Offset {
+            hours: $hours,
+            minutes: 0,
+        }
+    };
+
+    (- $hours:literal) => {
+        TimeZone::Offset {
+            hours: -($hours),
+            minutes: 0,
+        }
+    };
 
     (+ $hours:literal : $minutes:literal) => {
-        TimeZone::Offset { hours: $hours, minutes: $minutes }
+        TimeZone::Offset {
+            hours: $hours,
+            minutes: $minutes,
+        }
     };
     (- $hours:literal : $minutes:literal) => {
-        TimeZone::Offset { hours: -($hours), minutes: -$minutes }
+        TimeZone::Offset {
+            hours: -($hours),
+            minutes: -$minutes,
+        }
     };
 
     (Offset { hours: $h:expr, minutes: $m:expr $(,)? }) => {
-        TimeZone::Offset { hours: $h, minutes: $m }
+        TimeZone::Offset {
+            hours: $h,
+            minutes: $m,
+        }
     };
 }
 
