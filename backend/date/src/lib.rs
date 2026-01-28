@@ -901,7 +901,7 @@ macro_rules! tz {
         TimeZone::Offset { hours: $hours, minutes: $minutes }
     };
     (- $hours:literal : $minutes:literal) => {
-        TimeZone::Offset { hours: -($hours), minutes: $minutes }
+        TimeZone::Offset { hours: -($hours), minutes: -$minutes }
     };
 
     (Offset { hours: $h:expr, minutes: $m:expr $(,)? }) => {
