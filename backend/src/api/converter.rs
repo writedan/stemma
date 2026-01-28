@@ -15,6 +15,8 @@ use std::pin::Pin;
 use std::sync::Arc;
 use vec1::Vec1;
 
+/// Tests whether a given node is of type `label`.
+/// The only purpose of this function is to propagate errors if this assertion fails.
 fn node_is(node: &Node, label: &str) -> Result<()> {
     if !node.labels().contains(&label) {
         bail!(
@@ -27,7 +29,7 @@ fn node_is(node: &Node, label: &str) -> Result<()> {
     Ok(())
 }
 
-/// Given a node and a relation, get all nodes of a given type connected to such anchor node by such relations
+/// Given an anchor `Node`, find all other `Nodes` of a certain type adjacent to this anchor by relationships of a given type.
 async fn map_node(
     node: &Node,
     relation: &str,
@@ -68,6 +70,7 @@ async fn map_node(
     Ok(nodes)
 }
 
+/// Convert a vector of `Node`s to a generic type `T`, provided that a conversion exists from `Node` to `T`.
 fn convert_nodes<'a, T>(
     nodes: Vec<Node>,
     state: &'a Arc<AppState>,
@@ -86,6 +89,7 @@ where
     })
 }
 
+/// Helper function for chaining `map_nodes` and `convert_nodes`
 async fn map_conversion<T>(
     node: &Node,
     relation: &str,
@@ -105,6 +109,7 @@ where
     Ok(vec)
 }
 
+/// Equivalent to `map_conversion` but asserts there can only be up to one such relationship.
 async fn map_one_conversion<T>(
     node: &Node,
     relation: &str,
@@ -125,6 +130,7 @@ where
     }
 }
 
+/// Equivalent to `map_one_conversion` but requires exactly one relationship.
 async fn map_require_one<T>(
     node: &Node,
     relation: &str,
@@ -142,24 +148,29 @@ where
     }
 }
 
+/// A helper method to get a friendlier error interface.
 pub fn parse_uri(uri: String) -> Result<Uri<String>> {
     Uri::parse(uri.clone())
         .map_err(|(err, input)| anyhow!("Failed to parse URI '{}': {}", input, err))
 }
 
+/// See `Convertable`.
 pub trait Resolvable<R> {
     async fn resolve(&self, state: &Arc<AppState>) -> Result<R>;
 }
 
+/// A type which implements `Convertable` or `Resolvable` means variables of that type can be transformed into a particular type `T`. The only difference is that types implementing `Convertable` are guaranteed to be returnable from an axum thread.
 pub trait Convertable<T>: Send + Sync {
     fn convert(&self, state: &Arc<AppState>) -> impl Future<Output = Result<T>> + Send;
 }
 
 pub trait Contextual {
+	/// A helper method to generate boilerplate error messages about resolutions/conversions failing.
     fn gen_ctx(&self) -> Box<dyn Fn() -> String + Send + '_>;
 }
 
 trait IntoVec1<T> {
+	/// A helper method to generate boilerplate error messages about requiring at least one instance of something.
     fn into_vec1(self) -> Result<Vec1<T>>;
 }
 
@@ -182,9 +193,12 @@ impl Contextual for Node {
 }
 
 pub trait SafeNodeGetter {
+	/// To be used for any optional `Node` properties.
     fn safe_get<T>(&self, key: &str) -> Result<Option<T>>
     where
         T: serde::de::DeserializeOwned;
+
+    /// To be used for any required `Node` properties and all `Row` properties.
     fn need<T>(&self, key: &str) -> Result<T>
     where
         T: serde::de::DeserializeOwned;
@@ -217,26 +231,20 @@ impl SafeNodeGetter for Node {
 }
 
 impl SafeNodeGetter for Row {
-    /// `safe_get` cannot be implemented for in truth since any missing key will produce an error.
+    /// `safe_get` cannot be implemented for `Row` since any missing key will produce an error.
     /// This is not true of `Node`s which allow for missing values.
     fn safe_get<T>(&self, key: &str) -> Result<Option<T>>
     where
         T: serde::de::DeserializeOwned,
     {
-        let val: Option<T> = self
-            .get(key)
-            .context(format!("Failed to get row key '{}'", key))?;
-        Ok(val)
+        unreachable!()
     }
 
     fn need<T>(&self, key: &str) -> Result<T>
     where
         T: serde::de::DeserializeOwned,
     {
-        match self.safe_get::<T>(key)? {
-            Some(val) => Ok(val),
-            None => bail!("Missing required row key '{}'", key),
-        }
+        Ok(self.get::<T>(key).context(format!("Failed to get row key '{}'", key))?)
     }
 }
 
@@ -355,6 +363,7 @@ impl Convertable<NamePart> for Node {
 impl Convertable<NameForm> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<NameForm> {
         let ctx = self.gen_ctx();
+        node_is(self, "NameForm").with_context(&ctx)?;
         let lang: Option<LanguageTag> = self.safe_get("lang").with_context(&ctx)?;
         let full_text: Option<String> = self.safe_get("fullText").with_context(&ctx)?;
         let parts: Vec<NamePart> = map_conversion(self, "HAS_NAME_PART", "NamePart", state)
@@ -371,6 +380,7 @@ impl Convertable<NameForm> for Node {
 impl Convertable<Attribution> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Attribution> {
         let ctx = self.gen_ctx();
+        node_is(self, "Attribution").with_context(&ctx)?;
         let contributor: Option<Agent> =
             map_one_conversion(self, "HAS_CONTRIBUTOR", "Agent", state)
                 .await
@@ -394,6 +404,7 @@ impl Convertable<Attribution> for Node {
 impl Convertable<Note> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Note> {
         let ctx = self.gen_ctx();
+        node_is(self, "Note").with_context(&ctx)?;
         let lang: Option<LanguageTag> = self.safe_get("lang").with_context(&ctx)?;
         let subject: Option<String> = self.safe_get("subject").with_context(&ctx)?;
         let text: String = self.need("text").with_context(&ctx)?;
@@ -413,6 +424,7 @@ impl Convertable<Note> for Node {
 impl Convertable<Coverage> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Coverage> {
         let ctx = self.gen_ctx();
+        node_is(self, "Coverage").with_context(&ctx)?;
         let spatial: Option<PlaceReference> = self.safe_get("spatial").with_context(&ctx)?;
         let temporal: Option<Date> = map_one_conversion(self, "HAS_DATE", "Date", state)
             .await
@@ -424,6 +436,7 @@ impl Convertable<Coverage> for Node {
 impl Convertable<Conclusion> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Conclusion> {
         let ctx = self.gen_ctx();
+        node_is(self, "Conclusion")?;
         let id: Option<String> = self.safe_get("id").with_context(&ctx)?;
         let lang: Option<LanguageTag> = self.safe_get("lang").with_context(&ctx)?;
         let sources: Vec<SourceReference> =
@@ -454,16 +467,16 @@ impl Convertable<Conclusion> for Node {
     }
 }
 
-impl Convertable<Box<Conclusion>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<Conclusion>> {
-        let d: Conclusion = <Node as Convertable<Conclusion>>::convert(self, state).await?;
-        Ok(Box::new(d))
-    }
+impl<T> Convertable<Box<T>> for Node where Node: Convertable<T> {
+	async fn convert(&self, state: &Arc<AppState>) -> Result<Box<T>> {
+		Ok(Box::new(<Node as Convertable<T>>::convert(self, state).await?))
+	}
 }
 
 impl Convertable<SourceReference> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<SourceReference> {
         let ctx = self.gen_ctx();
+        node_is(self, "SourceReference")?;
         let description: Box<SourceDescription> =
             map_require_one(self, "HAS_DESCRIPTION", "SourceDescription", state)
                 .await
@@ -486,6 +499,7 @@ impl Convertable<SourceReference> for Node {
 impl Convertable<SourceDescription> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<SourceDescription> {
         let ctx = self.gen_ctx();
+        node_is(self, "SourceDescription")?;
         let id: Option<String> = self.safe_get("id").with_context(&ctx)?;
         let resource_type: Option<ResourceType> =
             self.safe_get("resourceType").with_context(&ctx)?;
@@ -578,17 +592,10 @@ impl Convertable<SourceDescription> for Node {
     }
 }
 
-impl Convertable<Box<SourceDescription>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<SourceDescription>> {
-        let d: SourceDescription =
-            <Node as Convertable<SourceDescription>>::convert(self, state).await?;
-        Ok(Box::new(d))
-    }
-}
-
 impl Convertable<Subject> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Subject> {
         let ctx = self.gen_ctx();
+        node_is(self, "Subject")?;
         let conclusion: Box<Conclusion> =
             map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
                 .await
@@ -617,16 +624,10 @@ impl Convertable<Subject> for Node {
     }
 }
 
-impl Convertable<Box<Subject>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<Subject>> {
-        let d: Subject = <Node as Convertable<Subject>>::convert(self, state).await?;
-        Ok(Box::new(d))
-    }
-}
-
 impl Convertable<EvidenceReference> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<EvidenceReference> {
         let ctx = self.gen_ctx();
+        node_is(self, "EvidenceReference")?;
         let resource: Subject = map_require_one(self, "HAS_RESOURCE", "Subject", state)
             .await
             .with_context(&ctx)?;
@@ -644,6 +645,7 @@ impl Convertable<EvidenceReference> for Node {
 impl Convertable<Document> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Document> {
         let ctx = self.gen_ctx();
+        node_is(self, "Document")?;
         let conclusion: Conclusion = map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
             .await
             .with_context(&ctx)?;
@@ -666,16 +668,10 @@ impl Convertable<Document> for Node {
     }
 }
 
-impl Convertable<Box<Document>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<Document>> {
-        let doc: Document = <Node as Convertable<Document>>::convert(self, state).await?;
-        Ok(Box::new(doc))
-    }
-}
-
 impl Convertable<PlaceDescription> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<PlaceDescription> {
         let ctx = self.gen_ctx();
+        node_is(self, "PlaceDescription")?;
         let names: Vec1<TextValue> = map_conversion(self, "HAS_NAME", "TextValue", state)
             .await
             .with_context(&ctx)?
@@ -712,17 +708,10 @@ impl Convertable<PlaceDescription> for Node {
     }
 }
 
-impl Convertable<Box<PlaceDescription>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<PlaceDescription>> {
-        let d: PlaceDescription =
-            <Node as Convertable<PlaceDescription>>::convert(self, state).await?;
-        Ok(Box::new(d))
-    }
-}
-
 impl Convertable<PlaceReference> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<PlaceReference> {
         let ctx = self.gen_ctx();
+        node_is(self, "PlaceReference")?;
         let original: Option<String> = self.safe_get("original").with_context(&ctx)?;
         let description: Option<PlaceDescription> =
             map_one_conversion(self, "HAS_PLACE", "PlaceDescription", state)
@@ -738,6 +727,7 @@ impl Convertable<PlaceReference> for Node {
 impl Convertable<Gender> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Gender> {
         let ctx = self.gen_ctx();
+        node_is(self, "Gender")?;
         let r#type: GenderType = self.need("type").with_context(&ctx)?;
         let conclusion: Box<Conclusion> =
             map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
@@ -750,6 +740,7 @@ impl Convertable<Gender> for Node {
 impl Convertable<Name> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Name> {
         let ctx = self.gen_ctx();
+        node_is(self, "Name")?;
         let r#type: Option<NameType> = self.safe_get("type").with_context(&ctx)?;
         let name_forms: Vec1<NameForm> = map_conversion(self, "HAS_NAME_FORM", "NameForm", state)
             .await
@@ -774,6 +765,7 @@ impl Convertable<Name> for Node {
 impl Convertable<Fact> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Fact> {
         let ctx = self.gen_ctx();
+        node_is(self, "Fact")?;
         let r#type: FactType = self.need("type").with_context(&ctx)?;
         let date: Option<Date> = map_one_conversion(self, "HAS_DATE", "Date", state)
             .await
@@ -803,6 +795,7 @@ impl Convertable<Fact> for Node {
 impl Convertable<Person> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Person> {
         let ctx = self.gen_ctx();
+        node_is(self, "Person")?;
         let private: Option<bool> = self.safe_get("private").with_context(&ctx)?;
         let sex: Option<Gender> = map_one_conversion(self, "HAS_GENDER", "Gender", state)
             .await
@@ -826,16 +819,10 @@ impl Convertable<Person> for Node {
     }
 }
 
-impl Convertable<Box<Person>> for Node {
-    async fn convert(&self, state: &Arc<AppState>) -> Result<Box<Person>> {
-        let d: Person = <Node as Convertable<Person>>::convert(self, state).await?;
-        Ok(Box::new(d))
-    }
-}
-
 impl Convertable<Agent> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Agent> {
         let ctx = self.gen_ctx();
+        node_is(self, "Agent")?;
         let id: Option<String> = self.safe_get("id").with_context(&ctx)?;
         let identifiers: Vec1<Identifier> = map_conversion(self, "IDENTIFIES", "Identifier", state)
             .await
@@ -883,6 +870,7 @@ impl Convertable<Agent> for Node {
 impl Convertable<Event> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Event> {
         let ctx = self.gen_ctx();
+        node_is(self, "Event")?;
         let subject: Subject = map_require_one(self, "IS_SUBJECT", "Subject", state)
             .await
             .with_context(&ctx)?;
@@ -910,6 +898,7 @@ impl Convertable<Event> for Node {
 impl Convertable<EventRole> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<EventRole> {
         let ctx = self.gen_ctx();
+        node_is(self, "EventRole")?;
         let conclusion: Conclusion = map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
             .await
             .with_context(&ctx)?;
@@ -930,6 +919,7 @@ impl Convertable<EventRole> for Node {
 impl Convertable<Group> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<Group> {
         let ctx = self.gen_ctx();
+        node_is(self, "Group")?;
         let subject: Subject = map_require_one(self, "IS_SUBJECT", "Subject", state)
             .await
             .with_context(&ctx)?;
@@ -961,6 +951,7 @@ impl Convertable<Group> for Node {
 impl Convertable<GroupRole> for Node {
     async fn convert(&self, state: &Arc<AppState>) -> Result<GroupRole> {
         let ctx = self.gen_ctx();
+        node_is(self, "GroupRole")?;
         let conclusion: Conclusion = map_require_one(self, "IS_CONCLUSION", "Conclusion", state)
             .await
             .with_context(&ctx)?;
