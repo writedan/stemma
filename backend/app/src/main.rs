@@ -19,6 +19,7 @@ use std::sync::Arc;
 mod api;
 mod data;
 mod date;
+mod query;
 
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 
