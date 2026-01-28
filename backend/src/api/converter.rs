@@ -34,10 +34,12 @@ async fn map_node(
     r#type: &str,
     state: &Arc<AppState>,
 ) -> Result<Vec<Node>> {
-	let ctx = || format!(
+    let ctx = || {
+        format!(
             "Failed to map anchor node to relationship of '{}' for nodes of type '{}'",
             relation, r#type
-        );
+        )
+    };
 
     let id = node.id();
     let cypher = format!(
@@ -54,12 +56,12 @@ async fn map_node(
         .db
         .execute(query(&cypher).param("anchor_id", id))
         .await
-        .with_context(&ctx)?;
+        .with_context(ctx)?;
 
     let mut nodes = Vec::new();
 
-    while let Some(row) = result.next().await.with_context(&ctx)? {
-        let obj: Node = row.need("obj").with_context(&ctx)?;
+    while let Some(row) = result.next().await.with_context(ctx)? {
+        let obj: Node = row.need("obj").with_context(ctx)?;
         nodes.push(obj);
     }
 
@@ -215,8 +217,8 @@ impl SafeNodeGetter for Node {
 }
 
 impl SafeNodeGetter for Row {
-	/// `safe_get` cannot be implemented for in truth since any missing key will produce an error.
-	/// This is not true of `Node`s which allow for missing values.
+    /// `safe_get` cannot be implemented for in truth since any missing key will produce an error.
+    /// This is not true of `Node`s which allow for missing values.
     fn safe_get<T>(&self, key: &str) -> Result<Option<T>>
     where
         T: serde::de::DeserializeOwned,
@@ -1000,22 +1002,20 @@ impl Convertable<Vec<Relationship>> for Node {
 
         while let Some(row) = result.next().await.with_context(&ctx)? {
             let rel_type_str: String = row.need("relType").with_context(&ctx)?;
-            let rel_props: std::collections::HashMap<String, serde_json::Value> = 
+            let rel_props: std::collections::HashMap<String, serde_json::Value> =
                 row.need("relProps").with_context(&ctx)?;
             let p1_node: Node = row.need("p1").with_context(&ctx)?;
             let p2_node: Node = row.need("p2").with_context(&ctx)?;
 
             let rel_label = match rel_type_str.strip_prefix("X_") {
-            	Some(s) => s,
-            	None => continue // we've found an internal relation between nodes, not a relationship
+                Some(s) => s,
+                None => continue, // we've found an internal relation between nodes, not a relationship
             };
 
             let rel_type: RelationshipType = serde_plain::from_str(rel_label)
                 .unwrap_or_else(|_| RelationshipType::Other(rel_label.to_string()));
 
-            let inferred: Option<bool> = rel_props
-                .get("inferred")
-                .and_then(|v| v.as_bool());
+            let inferred: Option<bool> = rel_props.get("inferred").and_then(|v| v.as_bool());
 
             let person1: Person = <Node as Convertable<Person>>::convert(&p1_node, state)
                 .await
@@ -1050,7 +1050,7 @@ impl Convertable<Vec<Relationship>> for Node {
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .ok_or_else(|| anyhow!("Relationship missing 'subject' URI property"))
                     .with_context(&ctx)?;
-                
+
                 let cypher = "MATCH (obj:Subject)<-[:IDENTIFIES]-(id:Identifier {value: $uri}) RETURN COUNT(obj) AS count, obj";
                 let mut result = state
                     .db
@@ -1062,7 +1062,11 @@ impl Convertable<Vec<Relationship>> for Node {
                 let subject_node = if let Some(row) = result.next().await.with_context(&ctx)? {
                     let count: i64 = row.need("count").with_context(&ctx)?;
                     if count != 1 {
-                        bail!("Expected 1 Subject for URI '{}', got {}", subject_uri, count);
+                        bail!(
+                            "Expected 1 Subject for URI '{}', got {}",
+                            subject_uri,
+                            count
+                        );
                     }
                     row.need::<Node>("obj").with_context(&ctx)?
                 } else {
@@ -1130,7 +1134,7 @@ impl Resolvable<Node> for Uri<String> {
 impl Resolvable<Node> for Node {
     async fn resolve(&self, state: &Arc<AppState>) -> Result<Node> {
         let ctx = || format!("Could not convert subject '{}' to parent node", self.id());
-        node_is(&self, "Subject").with_context(&ctx)?;
+        node_is(self, "Subject").with_context(ctx)?;
 
         let subject_id = self.id();
 

@@ -3,7 +3,7 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
-use crate::api::converter::{Convertable, Resolvable, SafeNodeGetter};
+use crate::api::converter::SafeNodeGetter;
 use crate::{AppState, Claims, JWT_SECRET};
 use anyhow::{Context, Result};
 use axum::{
@@ -12,15 +12,14 @@ use axum::{
     response::Json,
 };
 use chrono::{Duration, Utc};
-use fluent_uri::Uri;
 use jsonwebtoken::{EncodingKey, Header, encode};
-use neo4rs::{Node, query};
+use neo4rs::query;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
-    let ctx = || format!("CALL FAILED: auth::get_agents"); // closure required to avoid 'static lifetime errors
+    let ctx = || "CALL FAILED: auth::get_agents".to_string(); // closure required to avoid 'static lifetime errors
     let mut agents: Vec<Value> = Vec::new();
 
     let cypher = r#"
@@ -38,16 +37,16 @@ pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value
         .execute(query(cypher))
         .await
         .context("Failed to execute query")
-        .with_context(&ctx)?;
+        .with_context(ctx)?;
 
     while let Some(row) = result
         .next()
         .await
         .context("Failed to read row")
-        .with_context(&ctx)?
+        .with_context(ctx)?
     {
-        let name: String = row.need("name").with_context(&ctx)?;
-        let id: Uuid = row.need("id").with_context(&ctx)?;
+        let name: String = row.need("name").with_context(ctx)?;
+        let id: Uuid = row.need("id").with_context(ctx)?;
         agents.push(json!({
             "name": name,
             "identifier": id
