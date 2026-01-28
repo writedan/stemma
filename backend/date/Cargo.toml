@@ -7,3 +7,7 @@ edition = "2024"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
 no-panic = "0"
+
+[dev-dependencies]
+serde_plain = "1"
+pastey = "0"
