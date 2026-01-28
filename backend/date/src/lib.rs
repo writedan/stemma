@@ -395,6 +395,10 @@ impl Encodeable for SimpleDate {
                                 consumed += 3; // ':' + 2 digits
                             }
 
+                            if sign == -1 && hh == 0 {
+                                return Err(DateError::InvalidTimezone(format!("{}{:02}{:02}", sign, hh, mm)));
+                            }
+
                             timezone = TimeZone::Offset {
                                 hours: sign * hh,
                                 minutes: sign * mm,
