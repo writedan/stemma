@@ -20,7 +20,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
-    let ctx = || format!(""); // closure required to avoid 'static lifetime errors
+    let ctx = || format!("CALL FAILED: auth::get_agents"); // closure required to avoid 'static lifetime errors
     let mut agents: Vec<Value> = Vec::new();
 
     let cypher = r#"
