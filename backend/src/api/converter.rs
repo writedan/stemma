@@ -987,7 +987,7 @@ impl Convertable<Vec<Relationship>> for Node {
         MATCH (p1)-[r]->(p2:Person)
         WHERE id(p1) = $id OR id(p2) = $id
         RETURN r, p1, p2
-    "#;
+    	"#;
 
         let mut result = state
             .db
@@ -1004,7 +1004,7 @@ impl Convertable<Vec<Relationship>> for Node {
             let rel_label: String = rel_node
                 .labels()
                 .first()
-                .ok_or_else(|| anyhow!("Relationship has no label"))?
+                .ok_or_else(|| anyhow!("Relationship has no label")).with_context(&ctx)?
                 .to_string();
 
             if !rel_label.starts_with("X_") {
@@ -1012,7 +1012,7 @@ impl Convertable<Vec<Relationship>> for Node {
                 continue;
             }
 
-            let rel_label = rel_label.strip_prefix("X_").unwrap();
+            let rel_label = rel_label.strip_prefix("X_").unwrap(); // unwrap is safe here since we already checked
             let rel_type: RelationshipType = serde_plain::from_str(rel_label)
                 .unwrap_or_else(|_| RelationshipType::Other(rel_label.to_string()));
 
