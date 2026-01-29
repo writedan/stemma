@@ -361,7 +361,7 @@ impl<'de> Deserialize<'de> for DateRepr {
 /// ```
 ///
 /// * `A` is present if the date is approximate.
-/// * The format is inherently hierarchical.
+/// * `Z` indicates the time is UTC. If neither an offset nor this designator are present defaults to `TimeZone::Local`.
 ///
 /// ## [`Duration`]
 ///
