@@ -6,11 +6,11 @@
 
 //! This library implements a variation on the [GEDCOM X Date Format](https://github.com/FamilySearch/gedcomx/blob/master/specifications/date-format-specification.md).
 //!
-//! GEDCOM X specifies three types of dates: simple, range, and recurring. Simple dates denote a singular instant in time; ranges denote an interval of time, whether beginning from a particular date, continuing to a particular date, or enclosing the interval betwen two days; and recurring dates denote a simple date or range which repeats every so often, optionally for a certain number of repitions.
+//! GEDCOM X specifies three types of dates: simple, range, and recurring. Simple dates denote a singular instant in time; ranges denote an interval of time, whether beginning from a particular date, continuing to a particular date, or enclosing the interval between two dates; and recurring dates denote a simple date or range which repeats over an interval, optionally for a certain number of repetitions.
 //!
-//! The particular changes made from the GEDCOM X Format pertain to two details. First, GEDCOM X prescribes that each type of date may be approximate; this library allows any simple date, whether used on its own or in a range or recurrence, to encode its approximation status. This allows for representation not only of "sometime between March and November" but also "between c. March and November" or "between March and c. November". Secondly, GEDCOM X's specification for recurring dates is critically flawed: it presumes that, if a range is specified, the repeating interval is the same as the duration between the two dates. This precludes representation of dates such as "between November and April, repeating each year" which is necessary, for example, for encoding snowbird residence patterns. Instead, recurring dates provide an anchor, which is either a simple date or a date range, and a duration interval between repeats of the date; you may optionally supply a number of repitions, which if omitted implies the recurrence is perpetual. The anchor is used as the first occurence of the date.
+//! The particular changes made from the GEDCOM X Format pertain to two details. First, GEDCOM X prescribes that each type of date may be approximate; this library allows any simple date, whether used on its own or in a range or recurrence, to encode its approximation status. This allows for representation not only of "sometime between March and November" but also "between c. March and November" or "between March and c. November". Secondly, GEDCOM X's specification for recurring dates is critically flawed: it presumes that, if a range is specified, the repeating interval is the same as the duration between the two dates. This precludes representation of dates such as "between November and April, repeating each year" which is necessary, for example, for encoding snowbird residence patterns. Instead, recurring dates provide an anchor, which is either a simple date or a date range, and a duration interval between repeats of the date; you may optionally supply a number of repetitions which, if omitted, implies the recurrence is perpetual. The anchor is used as the first occurrence of the date.
 //!
-//! This crate implements an [`Encodeable`] trait which provides for a [`std::string::String`] representation of a date as well as serialization using the [`serde`] crate. This should be considered best practice for representing the dates in transit or storage.
+//! This crate implements an [`Encodable`] trait which provides for a [`std::string::String`] representation of a date as well as serialization using the [`serde`] crate. This should be considered best practice for representing the dates in transit or storage.
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -174,7 +174,7 @@ pub enum DateError {
     InvalidTimezoneMinuteOffset(i8),
 
     /// The provided day does not exist in the given month.
-    #[error("Requested days in month {0} for year {1}")]
+    #[error("Day does not exist in the month {1}-{0}")]
     InvalidMonthForDaysCalculation(u8, i32),
 
     /// [`Duration`] was formatted correctly but had no components.
@@ -252,7 +252,7 @@ pub enum DateOrDateRange {
 
 /// Represents a date or date range which repeats on the schedule of the specified interval.
 ///
-/// If `count` is specified the anchor repeats only that many times; otherwise is is assumed to be perpetual from the time of the anchor. For example, "every August - June" if given an anchor of the [`DateRange`] "August - June" and a [`Duration`] of "1 year".
+/// If `count` is specified the anchor repeats only that many times; otherwise it is assumed to be perpetual from the time of the anchor. For example, "every August - June" if given an anchor of the [`DateRange`] "August - June" and a [`Duration`] of "1 year".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecurringDate {
     pub count: Option<u32>,
@@ -338,14 +338,14 @@ impl<'de> Deserialize<'de> for DateRepr {
 /// ```text
 /// R[n]/SimpleDate|DateRange/Duration
 /// ```
-pub trait Encodeable {
+pub trait Encodable {
     fn encode(&self) -> Result<String>;
     fn decode(_: &str) -> Result<Self>
     where
         Self: Sized;
 }
 
-impl Encodeable for SimpleDate {
+impl Encodable for SimpleDate {
     fn decode(s: &str) -> Result<Self> {
         let mut rest = s;
 
@@ -547,7 +547,7 @@ impl Encodeable for SimpleDate {
     }
 }
 
-impl Encodeable for Duration {
+impl Encodable for Duration {
     fn encode(&self) -> Result<String> {
         let mut s = String::new();
         s.push('P');
@@ -668,7 +668,7 @@ impl Encodeable for Duration {
     }
 }
 
-impl Encodeable for DateRange {
+impl Encodable for DateRange {
     fn decode(s: &str) -> Result<Self> {
         let parts: Vec<&str> = s.split('/').collect();
 
@@ -720,7 +720,7 @@ impl Encodeable for DateRange {
     }
 }
 
-impl Encodeable for DateOrDateRange {
+impl Encodable for DateOrDateRange {
     fn decode(s: &str) -> Result<Self> {
         if s.contains("/") {
             Ok(DateOrDateRange::DateRange(
@@ -741,7 +741,7 @@ impl Encodeable for DateOrDateRange {
     }
 }
 
-impl Encodeable for DateRepr {
+impl Encodable for DateRepr {
     fn decode(s: &str) -> Result<Self> {
         // ---- Recurring ----
         if let Some(rest) = s.strip_prefix('R') {
@@ -948,7 +948,7 @@ fn decode_date(s: &str) -> Result<DateRepr> {
     Ok(date)
 }
 
-/// Creates a [`TimeZone`] but performs no verification the timezone is valid.
+/// Creates a [`TimeZone`] but performs no verification that the timezone is valid.
 ///
 /// `tz!(local)` produces [`TimeZone::Local`].
 ///
