@@ -289,23 +289,12 @@ macro_rules! serde_invalid_test {
             fn [<$name>]() {
                 let decoded: Result<DateRepr> = decode_date($input);
 
-                fn check_inner(e: &DateError) -> bool {
-                    match e {
-                        $error_variant => true,
-                        DateError::DateParseError(_, inner)
-                        | DateError::DateValidationError(_, inner)
-                        | DateError::ClosedDateRangeDurationError(inner)
-                        | DateError::RecurrenceAnchorError(inner)
-                        | DateError::DateRangeDecodeError(inner)
-                        | DateError::RecurrenceIntervalError(inner)
-                        	=> check_inner(inner),
-                        _ => false,
-                    }
-                }
-
-                match &decoded {
-                    Err(e) if check_inner(e) => { /* ok */ }
-                    Err(e) => panic!("Expected error `{}` but got `{:#?}`", stringify!($error_variant), e),
+                match decoded {
+                    Err(ref e) => {
+                        if !matches!(e, $error_variant) {
+                            panic!("Expected error `{}` but got `{:#?}`", stringify!($error_variant), e);
+                        }
+                    },
                     Ok(v) => panic!("Expected error `{}` but decoding succeeded: {:#?}", stringify!($error_variant), v),
                 }
             }
@@ -428,8 +417,16 @@ serde_invalid_test!(
     "+0000",
     DateError::YearZeroDoesNotExist
 );
-serde_invalid_test!(test_invald_month, "+2024-00", DateError::InvalidMonth(_));
-serde_invalid_test!(test_invalid_date, "+2025-01-00", DateError::InvalidDay(_));
+serde_invalid_test!(
+    test_invalid_month,
+    "+2024-00",
+    DateError::InvalidMonth(_)
+);
+serde_invalid_test!(
+    test_invalid_date,
+    "+2025-01-00",
+    DateError::InvalidDay(_)
+);
 serde_invalid_test!(
     test_invalid_hour,
     "+2025-01-01T24",
