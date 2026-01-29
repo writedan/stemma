@@ -23,7 +23,7 @@ mod tests;
 
 /// A list specifying everything that can go wrong in date parsing.
 ///
-/// This list is meant to be exhaustive. 
+/// This list is meant to be exhaustive.
 #[derive(Error, Debug)]
 pub enum DateError {
     /// Year did not match the required format `±YYYY`.
@@ -242,10 +242,7 @@ pub enum TimeZone {
     /// The date is denoted in UTC time.
     Utc,
     /// The date is denoted using an offset of hours and minutes. For full specificity perhaps a `seconds` field should be introduced but no use case exists for this at time of writing. `hours` must be in the range [-23, 23] and `minutes` in the range [-59, 59].
-    Offset {
-        hours: i8,
-        minutes: i8,
-    },
+    Offset { hours: i8, minutes: i8 },
 }
 
 /// Represents a singular instant in time. For example, "2020".
@@ -276,10 +273,7 @@ pub struct Duration {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DateRange {
     /// Represents an interval of time enclosed by two dates. For example, "2020 - 2025".
-    Closed {
-        start: SimpleDate,
-        end: SimpleDate,
-    },
+    Closed { start: SimpleDate, end: SimpleDate },
 
     /// Represents an interval of time enclosed by a start date and a duration from that date. For example, "5 years after 2020".
     ClosedWithDuration {
@@ -288,14 +282,10 @@ pub enum DateRange {
     },
 
     /// Represents an interval which is bounded at its end but not the beginning. For example, "before 2020".
-    OpenEndedBefore {
-        end: SimpleDate,
-    },
+    OpenEndedBefore { end: SimpleDate },
 
     /// Represents an interval which is bounded at its start but not its end. For example, "since 2020".
-    OpenEndedAfter {
-        start: SimpleDate,
-    },
+    OpenEndedAfter { start: SimpleDate },
 }
 
 /// Represents either a simple date or a date range. This is only used to encode the anchor of [`RecurringDate`]s.
@@ -305,7 +295,7 @@ pub enum DateOrDateRange {
     DateRange(DateRange),
 }
 
-/// Represents a date or date range which repeats on the schedule of the specified interval. 
+/// Represents a date or date range which repeats on the schedule of the specified interval.
 ///
 /// If `count` is specified the anchor repeats only that many times; otherwise is is assumed to be perpetual from the time of the anchor. For example, "every August - June" if given an anchor of the [`DateRange`] "August - June" and a [`Duration`] of "1 year".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1009,9 +999,13 @@ fn decode_date(s: &str) -> Result<DateRepr> {
 /// `tz!(+hh:mm)` or `tz!(-hh:mm)` produces [`TimeZone::Offset`] with the specified values.
 #[macro_export]
 macro_rules! tz {
-    (local) => { TimeZone::Local };
+    (local) => {
+        TimeZone::Local
+    };
 
-    (utc) => { TimeZone::Utc };
+    (utc) => {
+        TimeZone::Utc
+    };
 
     (+ $hours:literal) => {
         TimeZone::Offset {
@@ -1108,7 +1102,7 @@ macro_rules! simple_date {
     };
 }
 
-/// Creates a [`Duration`] but performs no verification that the duration is valid. 
+/// Creates a [`Duration`] but performs no verification that the duration is valid.
 ///
 /// Accepts the named fields `years`, `months`, `days`, `hours`, `minutes`, `seconds`.
 #[macro_export]
