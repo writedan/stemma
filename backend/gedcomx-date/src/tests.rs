@@ -1,64 +1,33 @@
 use crate::*;
 use pastey::paste;
-use pretty_assertions::{assert_eq};
 
 //////////// SERDE TESTS ////////////
-
-macro_rules! unwrap_with_chain {
-    ($result:expr) => {
-        match $result {
-            Ok(v) => v,
-            Err(e) => {
-                let mut msg = format!("{}", e);
-                let mut source = std::error::Error::source(&e);
-                while let Some(err) = source {
-                    msg.push_str(&format!("\n -> {}", err));
-                    source = std::error::Error::source(err);
-                }
-                panic!("{}", msg)
-            }
-        }
-    };
-}
-
-macro_rules! unwrap_decode {
-    ($encoded:expr) => {
-        match serde_plain::from_str($encoded) {
-            Ok(v) => v,
-            Err(_) => {
-                // Serde failed, now use decode_date to get the full error chain
-                unwrap_with_chain!(decode_date($encoded))
-            }
-        }
-    };
-}
 
 macro_rules! serde_tests {
     ($name:ident, $encoded:expr, $value:expr) => {
         paste! {
             #[test]
             fn [<$name _decode>]() {
-                let decoded: DateRepr = unwrap_decode!($encoded);
+                let decoded: DateRepr = serde_plain::from_str($encoded).unwrap();
                 assert_eq!($value, decoded); // assert the DateRepr is equivalent with what we expect
             }
 
             #[test]
             fn [<$name _deserialize>]() {
-                let decoded: DateRepr = unwrap_decode!($encoded);
-                let re_encoded = unwrap_with_chain!(decoded.encode());
-                assert_eq!($encoded, re_encoded); // assert the DateRepr re-encoded is equivalent to what was passed in
+                let decoded: DateRepr = serde_plain::from_str($encoded).unwrap();
+                assert_eq!($encoded, decoded.encode().unwrap()); // assert the DateRepr re-encoded is equivalent to what was passed in
             }
 
             #[test]
             fn [<$name _encode>]() {
-                let encoded2 = unwrap_with_chain!(serde_plain::to_string(&$value));
+                let encoded2 = serde_plain::to_string(&$value).unwrap();
                 assert_eq!($encoded, encoded2); // ensure the produced DateRepr is equivalent with what we expect
             }
 
             #[test]
             fn [<$name _serialize>]() {
-                let encoded2 = unwrap_with_chain!(serde_plain::to_string(&$value));
-                let decoded: DateRepr = unwrap_decode!(&encoded2);
+                let encoded2 = serde_plain::to_string(&$value).unwrap();
+                let decoded: DateRepr = serde_plain::from_str(&encoded2).unwrap();
                 assert_eq!($value, decoded); // ensure the DateRepr re-decoded is equivalent to what we passed in
             }
         }

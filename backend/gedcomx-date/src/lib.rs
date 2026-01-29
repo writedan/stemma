@@ -323,6 +323,20 @@ impl Serialize for DateRepr {
     }
 }
 
+struct ErrorWithChain<'a>(&'a DateError);
+
+impl fmt::Display for ErrorWithChain<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}", self.0)?;
+        let mut source = std::error::Error::source(self.0);
+        while let Some(err) = source {
+            write!(f, ": {}", err)?;
+            source = std::error::Error::source(err);
+        }
+        Ok(())
+    }
+}
+
 impl<'de> Deserialize<'de> for DateRepr {
     fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
     where
@@ -341,7 +355,7 @@ impl<'de> Deserialize<'de> for DateRepr {
             where
                 E: de::Error,
             {
-                decode_date(value).map_err(de::Error::custom)
+                decode_date(value).map_err(|e| de::Error::custom(ErrorWithChain(&e)))
             }
         }
 
@@ -653,7 +667,7 @@ impl Encodeable for Duration {
                         .map_err(DateError::DurationParseError)?;
 
                     match ch {
-                        'H' => duration.hours = Some(value),
+                        'h' => duration.hours = Some(value),
                         'M' => duration.minutes = Some(value),
                         'S' => duration.seconds = Some(value),
                         _ => return Err(DateError::InvalidTimeDesignator(ch)),
