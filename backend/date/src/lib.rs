@@ -889,25 +889,9 @@ pub fn decode_date(s: &str) -> Result<DateRepr> {
 
 #[macro_export]
 macro_rules! tz {
-    (local) => {
-        TimeZone::Local
-    };
+    (local) => { TimeZone::Local };
 
-    (utc) => {
-        TimeZone::Utc
-    };
-
-    (Local) => {
-        TimeZone::Local
-    };
-
-    (UTC) => {
-        TimeZone::Utc
-    };
-
-    (Z) => {
-        TimeZone::Utc
-    };
+    (utc) => { TimeZone::Utc };
 
     (+ $hours:literal) => {
         TimeZone::Offset {
