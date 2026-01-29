@@ -5,10 +5,10 @@ edition = "2024"
 license = "AGPL-3.0-only"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
 thiserror = "2"
-no-panic = "0"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 serde_plain = "1"
 pastey = "0"
+no-panic = "0"

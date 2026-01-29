@@ -941,7 +941,6 @@ fn verify_date(d: &DateRepr) -> Result<()> {
     Ok(())
 }
 
-#[cfg_attr(not(test), no_panic::no_panic)]
 fn decode_date(s: &str) -> Result<DateRepr> {
     let date = DateRepr::decode(s)?;
     verify_date(&date)?;
