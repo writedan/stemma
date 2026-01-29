@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    "app", "cypher",
-    "date",
+    "app", "cypher", "gedcomx-date",
 ]
 resolver = "3"

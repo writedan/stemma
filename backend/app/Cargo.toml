@@ -19,4 +19,4 @@ fluent-uri = { version = "0", features = ["serde"] }
 vec1 = { version = "1", features = ["serde"] }
 anyhow = "1"
 serde_plain = "1"
-date = { path = "../date" }
+gedcomx-date = { path = "../gedcomx-date" }

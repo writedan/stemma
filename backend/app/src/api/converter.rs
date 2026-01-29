@@ -5,7 +5,7 @@
 */
 use crate::AppState;
 use crate::data::*;
-use date::DateRepr;
+use gedcomx_date::DateRepr;
 use anyhow::{Context, Result, anyhow, bail};
 use fluent_uri::Uri;
 use language_tags::LanguageTag;

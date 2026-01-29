@@ -302,15 +302,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "date"
+name = "cypher"
 version = "0.1.0"
-dependencies = [
- "no-panic",
- "pastey",
- "serde",
- "serde_plain",
- "thiserror 2.0.18",
-]
 
 [[package]]
 name = "deadpool"
@@ -589,6 +582,17 @@ dependencies = [
  "pin-project-lite",
  "pin-utils",
  "slab",
+]
+
+[[package]]
+name = "gedcomx-date"
+version = "0.1.0"
+dependencies = [
+ "no-panic",
+ "pastey",
+ "serde",
+ "serde_plain",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -986,9 +990,9 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
- "date",
  "dotenv",
  "fluent-uri",
+ "gedcomx-date",
  "jsonwebtoken",
  "language-tags",
  "neo4rs",
