@@ -12,3 +12,4 @@ no-panic = "0"
 [dev-dependencies]
 serde_plain = "1"
 pastey = "0"
+pretty_assertions = "1"

@@ -227,7 +227,7 @@ pub enum DateError {
     DateParseError(String, #[source] Box<DateError>),
 
     /// Generic date validation error.
-    #[error("Failed to parse date: {0}")]
+    #[error("Failed to validate date: {0}")]
     DateValidationError(String, #[source] Box<DateError>),
 }
 
