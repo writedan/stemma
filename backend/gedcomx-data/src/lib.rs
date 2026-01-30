@@ -132,16 +132,64 @@ macro_rules! types {
         }
     };
 
-    // Non-exhaustive leaf enum
+    // Helper to extract a specific metadata field
+    (@extract_meta $field:literal [ $( $meta_key:ident = $meta_val:expr ),* ]) => {{
+        #[allow(unused)]
+        let mut val: Option<String> = None;
+        $(
+            if stringify!($meta_key) == $field {
+                val = Some($meta_val.to_string());
+            }
+        )*
+        val
+    }};
+
+    // Unified leaf enum generation (handles both exhaustive and non-exhaustive)
+    (@generate_enum $type_name:ident (exhaustive) { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ] ),* $(,)? }) => {
+        types!(@generate_enum_type $type_name (exhaustive) { $($variant_name),* });
+        types!(@generate_serialize $type_name (exhaustive) { $($variant_name),* });
+        types!(@generate_deserialize $type_name (exhaustive) { $($variant_name),* });
+        types!(@generate_definition $type_name true { $($variant_name [ $( $meta_key = $meta_val ),* ]),* });
+    };
+
     (@generate_enum $type_name:ident { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ] ),* $(,)? }) => {
+        types!(@generate_enum_type $type_name { $($variant_name),* });
+        types!(@generate_serialize $type_name { $($variant_name),* });
+        types!(@generate_deserialize $type_name { $($variant_name),* });
+        types!(@generate_definition $type_name false { $($variant_name [ $( $meta_key = $meta_val ),* ]),* });
+    };
+
+    // Generate enum type (with or without Other variant)
+    (@generate_enum_type $type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
         #[derive(Debug, Clone)]
         pub enum $type_name {
-            $(
-                $variant_name,
-            )*
+            $($variant_name,)*
+        }
+    };
+
+    (@generate_enum_type $type_name:ident { $($variant_name:ident),* }) => {
+        #[derive(Debug, Clone)]
+        pub enum $type_name {
+            $($variant_name,)*
             Other(String),
         }
+    };
 
+    // Generate Serialize impl
+    (@generate_serialize $type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
+        impl Serialize for $type_name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where S: serde::Serializer
+            {
+                let s = match self {
+                    $(Self::$variant_name => stringify!($variant_name),)*
+                };
+                serializer.serialize_str(s)
+            }
+        }
+    };
+
+    (@generate_serialize $type_name:ident { $($variant_name:ident),* }) => {
         impl Serialize for $type_name {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
             where S: serde::Serializer
@@ -153,83 +201,10 @@ macro_rules! types {
                 serializer.serialize_str(s)
             }
         }
-
-        impl<'de> Deserialize<'de> for $type_name {
-            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-            where D: serde::Deserializer<'de>
-            {
-                let s = String::deserialize(deserializer)?;
-                match s.as_str() {
-                    $(stringify!($variant_name) => Ok(Self::$variant_name),)*
-                    other => Ok(Self::Other(other.to_string())),
-                }
-            }
-        }
-
-        impl $type_name {
-            pub fn definition() -> TypeDef {
-                let mut children = HashMap::new();
-                $(
-                    children.insert(
-                        stringify!($variant_name).to_string(),
-                        TypeDef {
-                            name: stringify!($variant_name).to_string(),
-                            display: {
-                                #[allow(unused)]
-                                let mut val: Option<String> = None;
-                                $(
-                                    if stringify!($meta_key) == "display" {
-                                        val = Some($meta_val.to_string());
-                                    }
-                                )*
-                                val
-                            },
-                            description: {
-                                #[allow(unused)]
-                                let mut val: Option<String> = None;
-                                $(
-                                    if stringify!($meta_key) == "description" {
-                                        val = Some($meta_val.to_string());
-                                    }
-                                )*
-                                val
-                            },
-                            exhaustive: false,
-                            children: HashMap::new(),
-                        }
-                    );
-                )*
-                TypeDef {
-                    name: stringify!($type_name).to_string(),
-                    display: None,
-                    description: None,
-                    exhaustive: false,
-                    children,
-                }
-            }
-        }
     };
 
-    // Exhaustive leaf enum
-    (@generate_enum $type_name:ident (exhaustive) { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ] ),* $(,)? }) => {
-        #[derive(Debug, Clone)]
-        pub enum $type_name {
-            $(
-                $variant_name,
-            )*
-        }
-
-        impl Serialize for $type_name {
-            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-            where S: serde::Serializer
-            {
-                let s = match self {
-                    $(Self::$variant_name => stringify!($variant_name),)*
-                };
-                serializer.serialize_str(s)
-            }
-        }
-
+    // Generate Deserialize impl
+    (@generate_deserialize $type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
         impl<'de> Deserialize<'de> for $type_name {
             fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
             where D: serde::Deserializer<'de>
@@ -241,7 +216,24 @@ macro_rules! types {
                 }
             }
         }
+    };
 
+    (@generate_deserialize $type_name:ident { $($variant_name:ident),* }) => {
+        impl<'de> Deserialize<'de> for $type_name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where D: serde::Deserializer<'de>
+            {
+                let s = String::deserialize(deserializer)?;
+                match s.as_str() {
+                    $(stringify!($variant_name) => Ok(Self::$variant_name),)*
+                    other => Ok(Self::Other(other.to_string())),
+                }
+            }
+        }
+    };
+
+    // Generate definition impl (unified for both)
+    (@generate_definition $type_name:ident $is_exhaustive:tt { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ]),* }) => {
         impl $type_name {
             pub fn definition() -> TypeDef {
                 let mut children = HashMap::new();
@@ -250,27 +242,9 @@ macro_rules! types {
                         stringify!($variant_name).to_string(),
                         TypeDef {
                             name: stringify!($variant_name).to_string(),
-                            display: {
-                                #[allow(unused)]
-                                let mut val: Option<String> = None;
-                                $(
-                                    if stringify!($meta_key) == "display" {
-                                        val = Some($meta_val.to_string());
-                                    }
-                                )*
-                                val
-                            },
-                            description: {
-                                #[allow(unused)]
-                                let mut val: Option<String> = None;
-                                $(
-                                    if stringify!($meta_key) == "description" {
-                                        val = Some($meta_val.to_string());
-                                    }
-                                )*
-                                val
-                            },
-                            exhaustive: true,
+                            display: types!(@extract_meta "display" [ $( $meta_key = $meta_val ),* ]),
+                            description: types!(@extract_meta "description" [ $( $meta_key = $meta_val ),* ]),
+                            exhaustive: $is_exhaustive,
                             children: HashMap::new(),
                         }
                     );
@@ -279,7 +253,7 @@ macro_rules! types {
                     name: stringify!($type_name).to_string(),
                     display: None,
                     description: None,
-                    exhaustive: true,
+                    exhaustive: $is_exhaustive,
                     children,
                 }
             }
@@ -289,7 +263,7 @@ macro_rules! types {
 
 types!(
     Fact {
-        PersonFact {
+        PersonFact (exhaustive) {
             BirthFact (exhaustive) {
                 Location [display="Place", description="where"]
             }
