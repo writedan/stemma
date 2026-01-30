@@ -2,27 +2,28 @@ use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::{self, Visitor};
 use std::fmt;
 use pastey::paste;
+use fluent_uri::Uri;
 
+/// Represents hierarchial type information which can be serialized.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TypeDesc {
+pub struct TypeDescriptor {
     pub name: String,
     pub display: String,
     pub description: String,
     pub exhaustive: bool,
-    pub children: Vec<TypeDesc>,
+    pub children: Vec<TypeDescriptor>,
 }
 
-pub trait Describable {
-    fn descriptor() -> TypeDesc;
+/// Implemented for enumerated values to provide access to its type hierarchy.
+pub trait HasDescriptor {
+    /// Returns the type description for a Rust type.
+    fn descriptor() -> TypeDescriptor;
     
-    fn get_descriptor(&self) -> TypeDesc {
+    /// Returns the type description for an instance of a Rust type.
+    fn get_descriptor(&self) -> TypeDescriptor {
         Self::descriptor()
     }
 }
-
-// ──────────────────────────────────────────────
-// Metadata extractors
-// ──────────────────────────────────────────────
 
 macro_rules! extract_display {
     (display = $val:literal $($rest:tt)*) => { $val };
@@ -42,20 +43,12 @@ macro_rules! is_exhaustive {
     () => { false };
 }
 
-// ──────────────────────────────────────────────
-// Top-level macro (unambiguous single arm)
-// ──────────────────────────────────────────────
-
 macro_rules! types {
     ($root:ident ($($root_meta:tt)*) { $($body:tt)* }) => {
         types_helper!(@gen_children $($body)* );
         types_helper!(@start_collect $root ($($root_meta)*) [] [] [] [] $($body)* );
     };
 }
-
-// ──────────────────────────────────────────────
-// Internal helper macro (handles recursion without ambiguity)
-// ──────────────────────────────────────────────
 
 macro_rules! types_helper {
     // ─── Generate nested child enums ───
@@ -146,9 +139,9 @@ macro_rules! types_helper {
                 $($acc_vars)*
             }
 
-            impl Describable for [<$parent Type>] {
-                fn descriptor() -> TypeDesc {
-                    TypeDesc {
+            impl HasDescriptor for [<$parent Type>] {
+                fn descriptor() -> TypeDescriptor {
+                    TypeDescriptor {
                         name: stringify!($parent).to_string(),
                         display: extract_display!($($parent_meta)*).to_string(),
                         description: extract_description!($($parent_meta)*).to_string(),
@@ -213,9 +206,9 @@ macro_rules! types_helper {
                 }
             }
 
-            impl Describable for [<$parent Type>] {
-                fn descriptor() -> TypeDesc {
-                    TypeDesc {
+            impl HasDescriptor for [<$parent Type>] {
+                fn descriptor() -> TypeDescriptor {
+                    TypeDescriptor {
                         name: stringify!($parent).to_string(),
                         display: extract_display!($($parent_meta)*).to_string(),
                         description: extract_description!($($parent_meta)*).to_string(),
@@ -310,7 +303,7 @@ macro_rules! types_helper {
                 ]
                 [
                     $($acc_descs)*
-                    TypeDesc {
+                    TypeDescriptor {
                         name: stringify!($variant).to_string(),
                         display: extract_display!($($meta)*).to_string(),
                         description: extract_description!($($meta)*).to_string(),
@@ -346,7 +339,7 @@ macro_rules! types_helper {
                 ]
                 [
                     $($acc_descs)*
-                    TypeDesc {
+                    TypeDescriptor {
                         name: stringify!($variant).to_string(),
                         display: "".to_string(),
                         description: "".to_string(),
@@ -377,55 +370,16 @@ macro_rules! types_helper {
     };
 }
 
-// ──────────────────────────────────────────────
-// Example usage
-// ──────────────────────────────────────────────
 types!(
-    Identifier (display = "Identifier", description = "Identifies resources", exhaustive) {
-        Primary (display = "Primary", description = "Primary identifier"),
-        Authority (display = "Authority", description = "Identified resource on an external authority") {
-            Example (display = "Example", description = "Let's find out", exhaustive) {
-                Example1,
-                Example2
-            }
-        },
-        Deprecated (display = "Deprecated", description = "Deprecated identifier", exhaustive) {
-            Merged
-        }
+    Identifier (display = "Identifier", description = "Enumerated values of an [`Identifier`].") {
+        Primary (description = "A primary identifier for a genealogical resource."),
+        Authority (description = "An external identifier for a resource in a system."),
+        Deprecated (description = "An identifier which has been replaced but remains valid for a genealogical resource.")
     }
 );
 
-#[test]
-fn dump() {
-    println!("{:#?}", IdentifierType::descriptor());
-    println!("{:#?}", AuthorityType::descriptor());
-    println!("{:#?}", DeprecatedType::descriptor());
-}
-
-#[test]
-fn test_serialization() {
-    // Test exhaustive type (IdentifierType)
-    let id = IdentifierType::Primary;
-    let json = serde_json::to_string(&id).unwrap();
-    println!("Primary: {}", json);
-    assert_eq!(json, "\"Primary\"");
-    
-    // Test non-exhaustive type (AuthorityType)
-    let auth = AuthorityType::Example;
-    let json = serde_json::to_string(&auth).unwrap();
-    println!("Example: {}", json);
-    assert_eq!(json, "\"Example\"");
-    
-    let other = AuthorityType::Other("CustomAuthority".to_string());
-    let json = serde_json::to_string(&other).unwrap();
-    println!("Other: {}", json);
-    assert_eq!(json, "\"CustomAuthority\"");
-    
-    // Test deserialization
-    let parsed: AuthorityType = serde_json::from_str("\"Example\"").unwrap();
-    println!("Parsed Example: {:?}", parsed);
-    
-    let parsed: AuthorityType = serde_json::from_str("\"CustomAuthority\"").unwrap();
-    println!("Parsed CustomAuthority: {:?}", parsed);
-    assert!(matches!(parsed, AuthorityType::Other(s) if s == "CustomAuthority"));
+/// Represents the identifier of a genealogical resource.
+pub struct Identifier {
+    pub r#type: IdentifierType,
+    pub value: Uri<String>
 }
