@@ -3,12 +3,16 @@ use std::collections::HashMap;
 use pastey::paste;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TypeDef {
+pub struct TypeDesc {
     pub name: String,
-    pub display: Option<String>,
-    pub description: Option<String>,
+    pub display: String,
+    pub description: String,
     pub exhaustive: bool,
-    pub children: HashMap<String, TypeDef>,
+    pub children: HashMap<String, TypeDesc>,
+}
+
+pub trait Describable {
+    fn descriptor() -> TypeDesc;
 }
 
 // ============================================================================
@@ -18,7 +22,7 @@ macro_rules! extract_meta {
     // Extract string metadata fields
     ($field:literal [ $( $meta_item:tt )* ]) => {{
         #[allow(unused)]
-        let mut val: Option<String> = None;
+        let mut val: String = String::new();
         extract_meta!(@process val $field $( $meta_item )*);
         val
     }};
@@ -28,14 +32,14 @@ macro_rules! extract_meta {
     
     (@process $val:ident $field:literal $meta_key:ident = $meta_val:expr, $($rest:tt)*) => {
         if stringify!($meta_key) == $field {
-            $val = Some($meta_val.to_string());
+            $val = $meta_val.to_string();
         }
         extract_meta!(@process $val $field $($rest)*);
     };
     
     (@process $val:ident $field:literal $meta_key:ident = $meta_val:expr) => {
         if stringify!($meta_key) == $field {
-            $val = Some($meta_val.to_string());
+            $val = $meta_val.to_string();
         }
     };
     
@@ -160,13 +164,13 @@ macro_rules! generate_definition {
         $($variant_name:ident [ $( $meta_item:tt )* ]),* 
     }) => {
         paste! {
-            impl [<$type_name Type>] {
-                pub fn definition() -> TypeDef {
+            impl Describable for [<$type_name Type>] {
+                fn descriptor() -> TypeDesc {
                     let mut children = HashMap::new();
                     $(
                         children.insert(
                             stringify!($variant_name).to_string(),
-                            TypeDef {
+                            TypeDesc {
                                 name: stringify!($variant_name).to_string(),
                                 display: extract_meta!("display" [ $( $meta_item )* ]),
                                 description: extract_meta!("description" [ $( $meta_item )* ]),
@@ -175,7 +179,7 @@ macro_rules! generate_definition {
                             }
                         );
                     )*
-                    TypeDef {
+                    TypeDesc {
                         name: stringify!($type_name).to_string(),
                         display: extract_meta!("display" [ $( $type_meta )* ]),
                         description: extract_meta!("description" [ $( $type_meta )* ]),
@@ -269,6 +273,7 @@ macro_rules! generate_wrapper_enum {
     ($type_name:ident [ $( $type_meta:tt )* ] [$($child_name:ident),+]) => {
         paste! {
             #[derive(Debug, Clone, Serialize, Deserialize)]
+            #[non_exhaustive]
             pub enum [<$type_name Type>] {
                 $(
                     $child_name([<$child_name Type>]),
@@ -276,20 +281,20 @@ macro_rules! generate_wrapper_enum {
                 Other(String),
             }
 
-            impl [<$type_name Type>] {
-                pub fn definition() -> TypeDef {
+            impl Describable for [<$type_name Type>] {
+                fn descriptor() -> TypeDesc {
                     let mut children = HashMap::new();
                     $(
                         children.insert(
                             stringify!($child_name).to_string(),
-                            [<$child_name Type>]::definition()
+                            [<$child_name Type>]::descriptor()
                         );
                     )+
                     
                     // Detect exhaustive at runtime by checking metadata
                     let is_exhaustive = generate_wrapper_enum!(@check_exhaustive $( $type_meta )*);
                     
-                    TypeDef {
+                    TypeDesc {
                         name: stringify!($type_name).to_string(),
                         display: extract_meta!("display" [ $( $type_meta )* ]),
                         description: extract_meta!("description" [ $( $type_meta )* ]),
@@ -382,6 +387,7 @@ macro_rules! generate_top_wrapper {
     ]) => {
         paste! {
             #[derive(Debug, Clone, Serialize, Deserialize)]
+            #[non_exhaustive]
             pub enum [<$wrapper_name Type>] {
                 $(
                     $type_name([<$type_name Type>]),
@@ -389,20 +395,20 @@ macro_rules! generate_top_wrapper {
                 Other(String),
             }
 
-            impl [<$wrapper_name Type>] {
-                pub fn definition() -> TypeDef {
+            impl Describable for [<$wrapper_name Type>] {
+                fn descriptor() -> TypeDesc {
                     let mut children = HashMap::new();
                     $(
                         children.insert(
                             stringify!($type_name).to_string(),
-                            [<$type_name Type>]::definition()
+                            [<$type_name Type>]::descriptor()
                         );
                     )*
                     
                     // Detect exhaustive at runtime by checking metadata
                     let is_exhaustive = generate_top_wrapper!(@check_exhaustive $( $wrapper_meta )*);
                     
-                    TypeDef {
+                    TypeDesc {
                         name: stringify!($wrapper_name).to_string(),
                         display: extract_meta!("display" [ $( $wrapper_meta )* ]),
                         description: extract_meta!("description" [ $( $wrapper_meta )* ]),
@@ -441,7 +447,7 @@ macro_rules! types {
 // Usage example
 // ============================================================================
 types!(
-    Fact [display="Fact Type", description="Top-level fact categories"] {
+    Fact [description="Top-level fact categories"] {
         PersonFact [exhaustive, display="Person Fact", description="Facts about individuals"] {
             BirthFact [exhaustive, display="Birth Fact", description="Facts about birth"] {
                 Location [display="Place", description="where"],
@@ -457,5 +463,5 @@ types!(
 
 #[test]
 fn test() {
-    println!("{:#?}", FactType::definition());
+    println!("{:#?}", FactType::descriptor());
 }
