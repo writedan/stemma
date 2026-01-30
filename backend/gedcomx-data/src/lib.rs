@@ -14,6 +14,10 @@ pub struct TypeDesc {
 
 pub trait Describable {
     fn descriptor() -> TypeDesc;
+    
+    fn get_descriptor(&self) -> TypeDesc {
+        Self::descriptor()
+    }
 }
 
 // ──────────────────────────────────────────────
@@ -380,7 +384,10 @@ types!(
     Identifier (display = "Identifier", description = "Identifies resources", exhaustive) {
         Primary (display = "Primary", description = "Primary identifier"),
         Authority (display = "Authority", description = "Identified resource on an external authority") {
-            Example
+            Example (display = "Example", description = "Let's find out", exhaustive) {
+                Example1,
+                Example2
+            }
         },
         Deprecated (display = "Deprecated", description = "Deprecated identifier", exhaustive) {
             Merged
