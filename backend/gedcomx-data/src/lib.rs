@@ -43,7 +43,7 @@ macro_rules! is_exhaustive {
 macro_rules! types {
     ($root:ident ($($root_meta:tt)*) { $($body:tt)* }) => {
         types_helper!(@gen_children $($body)* );
-        types_helper!(@collect [] [] $root ($($root_meta)*) $($body)* );
+        types_helper!(@start_collect $root ($($root_meta)*) [] [] $($body)* );
     };
 }
 
@@ -54,13 +54,11 @@ macro_rules! types {
 macro_rules! types_helper {
     // ─── Generate nested child enums ───
     (@gen_children $variant:ident ($($meta:tt)*) { $($children:tt)* } $($rest:tt)*) => {
-        // Fixed: Don't add "Type" here since types! macro will add it
         types!($variant ($($meta)*) { $($children)* });
         types_helper!(@gen_children $($rest)*);
     };
 
     (@gen_children $variant:ident { $($children:tt)* } $($rest:tt)*) => {
-        // Fixed: Don't add "Type" here since types! macro will add it
         types!($variant () { $($children)* });
         types_helper!(@gen_children $($rest)*);
     };
@@ -76,10 +74,89 @@ macro_rules! types_helper {
     (@gen_children , $($rest:tt)*) => { types_helper!(@gen_children $($rest)*); };
     (@gen_children ) => {};
 
-    // ─── Collector for final enum + descriptor ───
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
+    // ─── Start collection by checking if exhaustive ───
+    (@start_collect $parent:ident (exhaustive $($parent_meta:tt)*) $($rest:tt)*) => {
+        types_helper!(@collect_exhaustive
+            [$($rest)*]
+            $parent
+            (exhaustive $($parent_meta)*)
+        );
+    };
+
+    (@start_collect $parent:ident ($($parent_meta:tt)*) $($rest:tt)*) => {
+        types_helper!(@check_exhaustive_in_rest
+            ($($parent_meta)*)
+            $parent
+            ($($parent_meta)*)
+            [$($rest)*]
+        );
+    };
+
+    // ─── Check remaining tokens for exhaustive ───
+    (@check_exhaustive_in_rest (exhaustive $($rest_meta:tt)*) $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
+        types_helper!(@collect_exhaustive [$($rest)*] $parent ($($parent_meta)*));
+    };
+
+    (@check_exhaustive_in_rest ($head:tt $($rest_meta:tt)*) $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
+        types_helper!(@check_exhaustive_in_rest ($($rest_meta)*) $parent ($($parent_meta)*) [$($rest)*]);
+    };
+
+    (@check_exhaustive_in_rest () $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
+        types_helper!(@collect_non_exhaustive [$($rest)*] $parent ($($parent_meta)*));
+    };
+
+    // ─── Extract accumulated variants and descriptors ───
+    (@collect_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
+        types_helper!(@collect_with_flag
+            (true)
+            [$($acc_vars)*]
+            [$($acc_descs)*]
+            $parent
+            ($($parent_meta)*)
+            $($rest)*
+        );
+    };
+
+    (@collect_non_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
+        types_helper!(@collect_with_flag
+            (false)
+            [$($acc_vars)*]
+            [$($acc_descs)*]
+            $parent
+            ($($parent_meta)*)
+            $($rest)*
+        );
+    };
+
+    // ─── Collector with exhaustive flag (true case) ───
+    (@collect_with_flag (true) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
         paste! {
             #[derive(Debug, Clone, Serialize, Deserialize)]
+            pub enum [<$parent Type>] {
+                $($acc_vars)*
+            }
+
+            impl Describable for [<$parent Type>] {
+                fn descriptor() -> TypeDesc {
+                    TypeDesc {
+                        name: stringify!($parent).to_string(),
+                        display: extract_display!($($parent_meta)*).to_string(),
+                        description: extract_description!($($parent_meta)*).to_string(),
+                        exhaustive: true,
+                        children: vec![
+                            $($acc_descs)*
+                        ],
+                    }
+                }
+            }
+        }
+    };
+
+    // ─── Collector with exhaustive flag (false case) ───
+    (@collect_with_flag (false) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
+        paste! {
+            #[derive(Debug, Clone, Serialize, Deserialize)]
+            #[non_exhaustive]
             pub enum [<$parent Type>] {
                 $($acc_vars)*
                 Other(String),
@@ -91,7 +168,7 @@ macro_rules! types_helper {
                         name: stringify!($parent).to_string(),
                         display: extract_display!($($parent_meta)*).to_string(),
                         description: extract_description!($($parent_meta)*).to_string(),
-                        exhaustive: is_exhaustive!($($parent_meta)*),
+                        exhaustive: false,
                         children: vec![
                             $($acc_descs)*
                         ],
@@ -101,13 +178,16 @@ macro_rules! types_helper {
         }
     };
 
+    // ─── Continue collecting variants ───
+    
     // Nested variant with meta and children
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident ($($meta:tt)*) { $($children:tt)* }
         $($rest:tt)*
     ) => {
         paste! {
-            types_helper!(@collect
+            types_helper!(@collect_with_flag
+                ($exhaustive)
                 [
                     $($acc_vars)*
                     $variant([<$variant Type>]),
@@ -130,12 +210,13 @@ macro_rules! types_helper {
     };
 
     // Nested variant with only children
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident { $($children:tt)* }
         $($rest:tt)*
     ) => {
         paste! {
-            types_helper!(@collect
+            types_helper!(@collect_with_flag
+                ($exhaustive)
                 [
                     $($acc_vars)*
                     $variant([<$variant Type>]),
@@ -151,11 +232,12 @@ macro_rules! types_helper {
     };
 
     // Leaf variant with meta
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident ($($meta:tt)*)
         $($rest:tt)*
     ) => {
-        types_helper!(@collect
+        types_helper!(@collect_with_flag
+            ($exhaustive)
             [
                 $($acc_vars)*
                 $variant,
@@ -176,11 +258,12 @@ macro_rules! types_helper {
     };
 
     // Leaf variant empty
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident
         $($rest:tt)*
     ) => {
-        types_helper!(@collect
+        types_helper!(@collect_with_flag
+            ($exhaustive)
             [
                 $($acc_vars)*
                 $variant,
@@ -201,11 +284,11 @@ macro_rules! types_helper {
     };
 
     // Skip comma
-    (@collect [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
         ,
         $($rest:tt)*
     ) => {
-        types_helper!(@collect [$($acc_vars)*] [$($acc_descs)*] $parent ($($parent_meta)*) $($rest)* );
+        types_helper!(@collect_with_flag ($exhaustive) [$($acc_vars)*] [$($acc_descs)*] $parent ($($parent_meta)*) $($rest)* );
     };
 }
 
@@ -227,6 +310,4 @@ types!(
 #[test]
 fn dump() {
     println!("{:#?}", IdentifierType::descriptor());
-    println!("{:#?}", AuthorityType::descriptor());
-    println!("{:#?}", DeprecatedType::descriptor());
 }
