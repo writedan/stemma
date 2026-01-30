@@ -11,3 +11,4 @@ language-tags = { version = "0", features = ["serde"] }
 fluent-uri = { version = "0", features = ["serde"] }
 vec1 = { version = "1", features = ["serde"] }
 gedcomx-date = { path = "../gedcomx-date" }
+pastey = "0"
