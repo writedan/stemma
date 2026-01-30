@@ -176,18 +176,22 @@ macro_rules! types {
                             name: stringify!($variant_name).to_string(),
                             display: {
                                 #[allow(unused)]
-                                let val: Option<String> = None;
+                                let mut val: Option<String> = None;
                                 $(
-                                    let val = Some($meta_val.to_string());
-                                )?
+                                    if stringify!($meta_key) == "display" {
+                                        val = Some($meta_val.to_string());
+                                    }
+                                )*
                                 val
                             },
                             description: {
                                 #[allow(unused)]
-                                let val: Option<String> = None;
+                                let mut val: Option<String> = None;
                                 $(
-                                    let val = Some($meta_val.to_string());
-                                )?
+                                    if stringify!($meta_key) == "description" {
+                                        val = Some($meta_val.to_string());
+                                    }
+                                )*
                                 val
                             },
                             exhaustive: false,
@@ -248,18 +252,22 @@ macro_rules! types {
                             name: stringify!($variant_name).to_string(),
                             display: {
                                 #[allow(unused)]
-                                let val: Option<String> = None;
+                                let mut val: Option<String> = None;
                                 $(
-                                    let val = Some($meta_val.to_string());
-                                )?
+                                    if stringify!($meta_key) == "display" {
+                                        val = Some($meta_val.to_string());
+                                    }
+                                )*
                                 val
                             },
                             description: {
                                 #[allow(unused)]
-                                let val: Option<String> = None;
+                                let mut val: Option<String> = None;
                                 $(
-                                    let val = Some($meta_val.to_string());
-                                )?
+                                    if stringify!($meta_key) == "description" {
+                                        val = Some($meta_val.to_string());
+                                    }
+                                )*
                                 val
                             },
                             exhaustive: true,
