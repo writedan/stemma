@@ -1,4 +1,4 @@
-#![recursion_limit="10000"]
+#![recursion_limit="256"] // necessary because types!() is recursive
 
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::{self, Visitor};
@@ -376,7 +376,7 @@ macro_rules! types_helper {
 }
 
 types!(
-    Identifier (display = "Identifier", description = "Enumerated values of an [`Identifier`].") {
+    Identifier () {
         Primary (description = "A primary identifier for a genealogical resource."),
         Authority (description = "An external identifier for a resource in a system."),
         Deprecated (description = "An identifier which has been replaced but remains valid for a genealogical resource.")
@@ -429,7 +429,7 @@ pub struct Address {
 }
 
 types!(
-    Gender (display = "Gender", description = "Enumerated values of [`Gender`].") {
+    Gender () {
         Male,
         Female,
         Intersex,
@@ -445,7 +445,7 @@ pub struct Gender {
 }
 
 types!(
-    Name (display = "Name", description = "Enumerated values of [`Name`].") {
+    Name () {
         BirthName,
         MarriedName,
         AlsoKnownAs,
@@ -457,7 +457,7 @@ types!(
 );
 
 types!(
-    NamePart (display = "Name Part") {
+    NamePart () {
         Prefix,
         Suffix,
         Given,
@@ -507,8 +507,8 @@ pub struct PlaceDescription {
 }
 
 types!(
-    Fact (display = "Fact Types") {
-        PersonFact (display = "Personal Fact Types") {
+    Fact () {
+        PersonFact () {
             Adoption,
             AdultChristening (display = "Adult Christening"),
             Amnesty,
@@ -587,8 +587,8 @@ types!(
             Visit,
             Yahrzeit
         },
-        RelationshipFact (display = "Relationship Fact Types") {
-            CoupleFact (display = "Couple Fact Types") {
+        RelationshipFact () {
+            CoupleFact () {
                 Annulment,
                 CommonLawMarriage (display = "Common Law Marriage"),
                 CivilUnion (display = "Civil Union"),
@@ -603,7 +603,7 @@ types!(
                 MarriageNotice (display = "Marriage Notice"),
                 Separation
             },
-            ParentChildFact (display = "Parent-Child Fact Types") {
+            ParentChildFact () {
                 AdoptiveParent (display = "Adoptive Parent"),
                 BiologicalParent (display = "Biological Parent"),
                 ChildOrder (display = "Child Order", description = "The number child this is for the parent."),
@@ -711,7 +711,7 @@ pub struct SourceDescription {
 }
 
 types!(
-    Resource (display = "Resource Types") {
+    Resource () {
         Collection,
         PhysicalArtifact (display = "Physical Artifact"),
         DigitalArtifact (display = "Digital Artifact")
@@ -738,7 +738,7 @@ pub struct Document {
 }
 
 types!(
-    Document (display = "Document Types") {
+    Document () {
         Abstract,
         Transcription,
         Translation,
@@ -818,7 +818,7 @@ pub struct Relationship {
 }
 
 types!(
-    Relationship (display = "Relationship Types") {
+    Relationship () {
         AncestorDescendent (display = "Ancestor/Descendent"),
         Couple,
         EnslavedBy (display = "Enslaved by"),
@@ -839,7 +839,7 @@ pub struct Event {
 }
 
 types!(
-    Event (display = "Event Types") {
+    Event () {
         Adoption,
         AdultChristening (display = "Adult Christening"),
         Annulment,
@@ -888,7 +888,7 @@ pub struct EventRole {
 }
 
 types!(
-    Role (display = "Event Role Types") {
+    Role () {
         Principal,
         Participant,
         Official,
@@ -919,5 +919,5 @@ pub struct GroupRole {
 }
 
 types!(
-    GroupRole (display = "Group Role Types") {}
+    GroupRole () {}
 );
