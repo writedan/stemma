@@ -1,4 +1,6 @@
-use serde::{Serialize, Deserialize};
+use serde::{Serialize, Deserialize, Serializer, Deserializer};
+use serde::de::{self, Visitor};
+use std::fmt;
 use pastey::paste;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,7 +45,7 @@ macro_rules! is_exhaustive {
 macro_rules! types {
     ($root:ident ($($root_meta:tt)*) { $($body:tt)* }) => {
         types_helper!(@gen_children $($body)* );
-        types_helper!(@start_collect $root ($($root_meta)*) [] [] $($body)* );
+        types_helper!(@start_collect $root ($($root_meta)*) [] [] [] [] $($body)* );
     };
 }
 
@@ -105,23 +107,27 @@ macro_rules! types_helper {
         types_helper!(@collect_non_exhaustive [$($rest)*] $parent ($($parent_meta)*));
     };
 
-    // ─── Extract accumulated variants and descriptors ───
-    (@collect_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
+    // ─── Extract accumulated data ───
+    (@collect_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
         types_helper!(@collect_with_flag
             (true)
             [$($acc_vars)*]
             [$($acc_descs)*]
+            [$($acc_ser)*]
+            [$($acc_de)*]
             $parent
             ($($parent_meta)*)
             $($rest)*
         );
     };
 
-    (@collect_non_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
+    (@collect_non_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
         types_helper!(@collect_with_flag
             (false)
             [$($acc_vars)*]
             [$($acc_descs)*]
+            [$($acc_ser)*]
+            [$($acc_de)*]
             $parent
             ($($parent_meta)*)
             $($rest)*
@@ -129,7 +135,7 @@ macro_rules! types_helper {
     };
 
     // ─── Collector with exhaustive flag (true case) ───
-    (@collect_with_flag (true) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
+    (@collect_with_flag (true) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
         paste! {
             #[derive(Debug, Clone, Serialize, Deserialize)]
             pub enum [<$parent Type>] {
@@ -153,13 +159,54 @@ macro_rules! types_helper {
     };
 
     // ─── Collector with exhaustive flag (false case) ───
-    (@collect_with_flag (false) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
+    (@collect_with_flag (false) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
         paste! {
-            #[derive(Debug, Clone, Serialize, Deserialize)]
+            #[derive(Debug, Clone)]
             #[non_exhaustive]
             pub enum [<$parent Type>] {
                 $($acc_vars)*
                 Other(String),
+            }
+
+            impl Serialize for [<$parent Type>] {
+                fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+                where
+                    S: Serializer,
+                {
+                    match self {
+                        $($acc_ser)*
+                        [<$parent Type>]::Other(s) => serializer.serialize_str(s),
+                    }
+                }
+            }
+
+            impl<'de> Deserialize<'de> for [<$parent Type>] {
+                fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+                where
+                    D: Deserializer<'de>,
+                {
+                    struct [<$parent TypeVisitor>];
+
+                    impl<'de> Visitor<'de> for [<$parent TypeVisitor>] {
+                        type Value = [<$parent Type>];
+
+                        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                            formatter.write_str(concat!("a string representing ", stringify!($parent)))
+                        }
+
+                        fn visit_str<E>(self, value: &str) -> Result<[<$parent Type>], E>
+                        where
+                            E: de::Error,
+                        {
+                            match value {
+                                $($acc_de)*
+                                other => Ok([<$parent Type>]::Other(other.to_string())),
+                            }
+                        }
+                    }
+
+                    deserializer.deserialize_str([<$parent TypeVisitor>])
+                }
             }
 
             impl Describable for [<$parent Type>] {
@@ -181,7 +228,7 @@ macro_rules! types_helper {
     // ─── Continue collecting variants ───
     
     // Nested variant with meta and children
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident ($($meta:tt)*) { $($children:tt)* }
         $($rest:tt)*
     ) => {
@@ -203,6 +250,13 @@ macro_rules! types_helper {
                         __d
                     },
                 ]
+                [
+                    $($acc_ser)*
+                    [<$parent Type>]::$variant(inner) => inner.serialize(serializer),
+                ]
+                [
+                    $($acc_de)*
+                ]
                 $parent ($($parent_meta)*)
                 $($rest)*
             );
@@ -210,7 +264,7 @@ macro_rules! types_helper {
     };
 
     // Nested variant with only children
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident { $($children:tt)* }
         $($rest:tt)*
     ) => {
@@ -225,6 +279,13 @@ macro_rules! types_helper {
                     $($acc_descs)*
                     [<$variant Type>]::descriptor(),
                 ]
+                [
+                    $($acc_ser)*
+                    [<$parent Type>]::$variant(inner) => inner.serialize(serializer),
+                ]
+                [
+                    $($acc_de)*
+                ]
                 $parent ($($parent_meta)*)
                 $($rest)*
             );
@@ -232,63 +293,83 @@ macro_rules! types_helper {
     };
 
     // Leaf variant with meta
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident ($($meta:tt)*)
         $($rest:tt)*
     ) => {
-        types_helper!(@collect_with_flag
-            ($exhaustive)
-            [
-                $($acc_vars)*
-                $variant,
-            ]
-            [
-                $($acc_descs)*
-                TypeDesc {
-                    name: stringify!($variant).to_string(),
-                    display: extract_display!($($meta)*).to_string(),
-                    description: extract_description!($($meta)*).to_string(),
-                    exhaustive: is_exhaustive!($($meta)*),
-                    children: vec![],
-                },
-            ]
-            $parent ($($parent_meta)*)
-            $($rest)*
-        );
+        paste! {
+            types_helper!(@collect_with_flag
+                ($exhaustive)
+                [
+                    $($acc_vars)*
+                    $variant,
+                ]
+                [
+                    $($acc_descs)*
+                    TypeDesc {
+                        name: stringify!($variant).to_string(),
+                        display: extract_display!($($meta)*).to_string(),
+                        description: extract_description!($($meta)*).to_string(),
+                        exhaustive: is_exhaustive!($($meta)*),
+                        children: vec![],
+                    },
+                ]
+                [
+                    $($acc_ser)*
+                    [<$parent Type>]::$variant => serializer.serialize_str(stringify!($variant)),
+                ]
+                [
+                    $($acc_de)*
+                    stringify!($variant) => Ok([<$parent Type>]::$variant),
+                ]
+                $parent ($($parent_meta)*)
+                $($rest)*
+            );
+        }
     };
 
     // Leaf variant empty
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
         $variant:ident
         $($rest:tt)*
     ) => {
-        types_helper!(@collect_with_flag
-            ($exhaustive)
-            [
-                $($acc_vars)*
-                $variant,
-            ]
-            [
-                $($acc_descs)*
-                TypeDesc {
-                    name: stringify!($variant).to_string(),
-                    display: "".to_string(),
-                    description: "".to_string(),
-                    exhaustive: false,
-                    children: vec![],
-                },
-            ]
-            $parent ($($parent_meta)*)
-            $($rest)*
-        );
+        paste! {
+            types_helper!(@collect_with_flag
+                ($exhaustive)
+                [
+                    $($acc_vars)*
+                    $variant,
+                ]
+                [
+                    $($acc_descs)*
+                    TypeDesc {
+                        name: stringify!($variant).to_string(),
+                        display: "".to_string(),
+                        description: "".to_string(),
+                        exhaustive: false,
+                        children: vec![],
+                    },
+                ]
+                [
+                    $($acc_ser)*
+                    [<$parent Type>]::$variant => serializer.serialize_str(stringify!($variant)),
+                ]
+                [
+                    $($acc_de)*
+                    stringify!($variant) => Ok([<$parent Type>]::$variant),
+                ]
+                $parent ($($parent_meta)*)
+                $($rest)*
+            );
+        }
     };
 
     // Skip comma
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] $parent:ident ($($parent_meta:tt)*)
+    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
         ,
         $($rest:tt)*
     ) => {
-        types_helper!(@collect_with_flag ($exhaustive) [$($acc_vars)*] [$($acc_descs)*] $parent ($($parent_meta)*) $($rest)* );
+        types_helper!(@collect_with_flag ($exhaustive) [$($acc_vars)*] [$($acc_descs)*] [$($acc_ser)*] [$($acc_de)*] $parent ($($parent_meta)*) $($rest)* );
     };
 }
 
@@ -310,4 +391,34 @@ types!(
 #[test]
 fn dump() {
     println!("{:#?}", IdentifierType::descriptor());
+    println!("{:#?}", AuthorityType::descriptor());
+    println!("{:#?}", DeprecatedType::descriptor());
+}
+
+#[test]
+fn test_serialization() {
+    // Test exhaustive type (IdentifierType)
+    let id = IdentifierType::Primary;
+    let json = serde_json::to_string(&id).unwrap();
+    println!("Primary: {}", json);
+    assert_eq!(json, "\"Primary\"");
+    
+    // Test non-exhaustive type (AuthorityType)
+    let auth = AuthorityType::Example;
+    let json = serde_json::to_string(&auth).unwrap();
+    println!("Example: {}", json);
+    assert_eq!(json, "\"Example\"");
+    
+    let other = AuthorityType::Other("CustomAuthority".to_string());
+    let json = serde_json::to_string(&other).unwrap();
+    println!("Other: {}", json);
+    assert_eq!(json, "\"CustomAuthority\"");
+    
+    // Test deserialization
+    let parsed: AuthorityType = serde_json::from_str("\"Example\"").unwrap();
+    println!("Parsed Example: {:?}", parsed);
+    
+    let parsed: AuthorityType = serde_json::from_str("\"CustomAuthority\"").unwrap();
+    println!("Parsed CustomAuthority: {:?}", parsed);
+    assert!(matches!(parsed, AuthorityType::Other(s) if s == "CustomAuthority"));
 }
