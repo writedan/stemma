@@ -491,15 +491,20 @@ pub struct Name {
     pub conclusion: Conclusion,
 }
 
+types!(
+    PlaceDescription () {}
+);
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceDescription {
     pub names: Vec1<TextValue>,
-    pub r#type: Option<String>,
+    pub r#type: Option<PlaceDescriptionType>,
     pub place: Option<Uri<String>>,
     pub jurisdiction: Option<Box<PlaceDescription>>,
     pub latitude: Option<f64>,
     pub longitude: Option<f64>,
+    pub address: Option<Address>,
     pub temporal_description: Option<Date>,
     pub spatial_description: Option<Uri<String>>,
     #[serde(flatten)]
