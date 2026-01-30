@@ -1,3 +1,8 @@
+/*
+ * Copyright (C) 2026 Daniel Joseph Michael Write
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
+*/
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 use pastey::paste;
@@ -15,9 +20,7 @@ pub trait Describable {
     fn descriptor() -> TypeDesc;
 }
 
-// ============================================================================
-// Macro 1: Extract metadata fields from attribute lists
-// ============================================================================
+/// Transform the attribute list into useable variables
 macro_rules! extract_meta {
     // Extract string metadata fields
     ($field:literal [ $( $meta_item:tt )* ]) => {{
@@ -51,38 +54,106 @@ macro_rules! extract_meta {
     (@process $val:ident $field:literal exhaustive) => {};
 }
 
-// ============================================================================
-// Macro 2: Generate enum type definition (with or without Other variant)
-// ============================================================================
+/// Extract description literal for doc comment
+macro_rules! extract_description_literal {
+    // Match description at the beginning
+    (description = $desc:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description after display
+    (display = $disp:literal, description = $desc:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description before display
+    (description = $desc:literal, display = $disp:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description after exhaustive
+    (exhaustive, description = $desc:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description after exhaustive and display
+    (exhaustive, display = $disp:literal, description = $desc:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description before display with exhaustive
+    (exhaustive, description = $desc:literal, display = $disp:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match display after exhaustive, then description
+    (display = $disp:literal, exhaustive, description = $desc:literal $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description after display and exhaustive (any order)
+    (display = $disp:literal, description = $desc:literal, exhaustive $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Match description, then exhaustive
+    (description = $desc:literal, exhaustive $(, $($rest:tt)*)?) => {
+        $desc
+    };
+    
+    // Continue searching - skip first item
+    ($first:tt, $($rest:tt)+) => {
+        extract_description_literal!($($rest)+)
+    };
+    
+    // Continue searching - skip first item without comma
+    ($first:tt $($rest:tt)+) => {
+        extract_description_literal!($($rest)+)
+    };
+    
+    // No description found - use empty string
+    ($($rest:tt)*) => {
+        ""
+    };
+}
+
+/// Generate enum type
 macro_rules! generate_enum_type {
-    // Exhaustive variant (no Other)
-    ($type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
+    // Exhaustive variant (no Other) - with variant metadata
+    ($type_name:ident (exhaustive) [ $( $type_meta:tt )* ] { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
+            #[doc = extract_description_literal!($( $type_meta )*)]
             #[derive(Debug, Clone)]
             pub enum [<$type_name Type>] {
-                $($variant_name,)*
+                $(
+                    #[doc = extract_description_literal!($( $variant_meta )*)]
+                    $variant_name,
+                )*
             }
         }
     };
     
-    // Non-exhaustive variant (with Other)
-    ($type_name:ident { $($variant_name:ident),* }) => {
+    // Non-exhaustive variant (with Other) - with variant metadata
+    ($type_name:ident [ $( $type_meta:tt )* ] { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
+            #[doc = extract_description_literal!($( $type_meta )*)]
             #[derive(Debug, Clone)]
+            #[non_exhaustive]
             pub enum [<$type_name Type>] {
-                $($variant_name,)*
+                $(
+                    #[doc = extract_description_literal!($( $variant_meta )*)]
+                    $variant_name,
+                )*
                 Other(String),
             }
         }
     };
 }
 
-// ============================================================================
-// Macro 3: Generate Serialize implementation
-// ============================================================================
+/// Generate a serializer for enum
 macro_rules! generate_serialize {
     // Exhaustive variant
-    ($type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
+    ($type_name:ident (exhaustive) { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
             impl Serialize for [<$type_name Type>] {
                 fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -98,7 +169,7 @@ macro_rules! generate_serialize {
     };
     
     // Non-exhaustive variant
-    ($type_name:ident { $($variant_name:ident),* }) => {
+    ($type_name:ident { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
             impl Serialize for [<$type_name Type>] {
                 fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
@@ -115,12 +186,10 @@ macro_rules! generate_serialize {
     };
 }
 
-// ============================================================================
-// Macro 4: Generate Deserialize implementation
-// ============================================================================
+/// Generate deserializer for enum
 macro_rules! generate_deserialize {
     // Exhaustive variant (returns error for unknown)
-    ($type_name:ident (exhaustive) { $($variant_name:ident),* }) => {
+    ($type_name:ident (exhaustive) { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
             impl<'de> Deserialize<'de> for [<$type_name Type>] {
                 fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -139,7 +208,7 @@ macro_rules! generate_deserialize {
     };
     
     // Non-exhaustive variant (accepts unknown as Other)
-    ($type_name:ident { $($variant_name:ident),* }) => {
+    ($type_name:ident { $($variant_name:ident [ $( $variant_meta:tt )* ]),* }) => {
         paste! {
             impl<'de> Deserialize<'de> for [<$type_name Type>] {
                 fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
@@ -156,9 +225,7 @@ macro_rules! generate_deserialize {
     };
 }
 
-// ============================================================================
-// Macro 5: Generate TypeDef definition() method
-// ============================================================================
+//// Implement Describable::descriptor
 macro_rules! generate_definition {
     ($type_name:ident $is_exhaustive:tt [ $( $type_meta:tt )* ] { 
         $($variant_name:ident [ $( $meta_item:tt )* ]),* 
@@ -192,9 +259,7 @@ macro_rules! generate_definition {
     };
 }
 
-// ============================================================================
-// Macro 6: Generate complete leaf enum (combines type, serialize, deserialize, definition)
-// ============================================================================
+/// Generate leaf enum
 macro_rules! generate_leaf_enum {
     // With metadata attributes
     ($type_name:ident [ $( $type_meta:tt )* ] { 
@@ -245,9 +310,9 @@ macro_rules! generate_leaf_enum {
     (@make_exhaustive $type_name:ident [ $( $type_meta:tt )* ] { 
         $($variant_name:ident [ $( $variant_meta:tt )* ]),* 
     }) => {
-        generate_enum_type!($type_name (exhaustive) { $($variant_name),* });
-        generate_serialize!($type_name (exhaustive) { $($variant_name),* });
-        generate_deserialize!($type_name (exhaustive) { $($variant_name),* });
+        generate_enum_type!($type_name (exhaustive) [ $( $type_meta )* ] { $($variant_name [ $( $variant_meta )* ]),* });
+        generate_serialize!($type_name (exhaustive) { $($variant_name [ $( $variant_meta )* ]),* });
+        generate_deserialize!($type_name (exhaustive) { $($variant_name [ $( $variant_meta )* ]),* });
         generate_definition!($type_name true [ $( $type_meta )* ]
             { $($variant_name [ $( $variant_meta )* ]),* }
         );
@@ -257,21 +322,20 @@ macro_rules! generate_leaf_enum {
     (@make_non_exhaustive $type_name:ident [ $( $type_meta:tt )* ] { 
         $($variant_name:ident [ $( $variant_meta:tt )* ]),* 
     }) => {
-        generate_enum_type!($type_name { $($variant_name),* });
-        generate_serialize!($type_name { $($variant_name),* });
-        generate_deserialize!($type_name { $($variant_name),* });
+        generate_enum_type!($type_name [ $( $type_meta )* ] { $($variant_name [ $( $variant_meta )* ]),* });
+        generate_serialize!($type_name { $($variant_name [ $( $variant_meta )* ]),* });
+        generate_deserialize!($type_name { $($variant_name [ $( $variant_meta )* ]),* });
         generate_definition!($type_name false [ $( $type_meta )* ]
             { $($variant_name [ $( $variant_meta )* ]),* }
         );
     };
 }
 
-// ============================================================================
-// Macro 7: Generate wrapper enum for nested types
-// ============================================================================
+/// Generate branch enum
 macro_rules! generate_wrapper_enum {
     ($type_name:ident [ $( $type_meta:tt )* ] [$($child_name:ident),+]) => {
         paste! {
+            #[doc = extract_description_literal!($( $type_meta )*)]
             #[derive(Debug, Clone, Serialize, Deserialize)]
             #[non_exhaustive]
             pub enum [<$type_name Type>] {
@@ -315,9 +379,7 @@ macro_rules! generate_wrapper_enum {
     };
 }
 
-// ============================================================================
-// Macro 8: Process individual type declarations
-// ============================================================================
+/// Processes a type declaration into enums
 macro_rules! process_type {
     // Process a type with nested children
     (@check_content $type_name:ident [ $( $type_meta:tt )* ] [$($collected:tt)*]
@@ -362,9 +424,7 @@ macro_rules! process_type {
     };
 }
 
-// ============================================================================
-// Macro 9: Process all types recursively
-// ============================================================================
+/// Recursively generates types
 macro_rules! process_all_types {
     // Process one type and continue with the rest
     (
@@ -378,14 +438,13 @@ macro_rules! process_all_types {
     () => {};
 }
 
-// ============================================================================
-// Macro 10: Generate top-level wrapper
-// ============================================================================
+/// Generates the root enum
 macro_rules! generate_top_wrapper {
     ($wrapper_name:ident [ $( $wrapper_meta:tt )* ] [
         $($type_name:ident [ $( $type_meta:tt )* ] { $($variants:tt)* }),* $(,)?
     ]) => {
         paste! {
+            #[doc = extract_description_literal!($( $wrapper_meta )*)]
             #[derive(Debug, Clone, Serialize, Deserialize)]
             #[non_exhaustive]
             pub enum [<$wrapper_name Type>] {
@@ -429,9 +488,7 @@ macro_rules! generate_top_wrapper {
     };
 }
 
-// ============================================================================
-// Macro 11: Main types! macro (orchestrates everything)
-// ============================================================================
+/// Orchestration
 macro_rules! types {
     (
         $wrapper_name:ident [ $( $wrapper_meta:tt )* ] {
@@ -443,9 +500,6 @@ macro_rules! types {
     };
 }
 
-// ============================================================================
-// Usage example
-// ============================================================================
 types!(
     Fact [description="Top-level fact categories"] {
         PersonFact [exhaustive, display="Person Fact", description="Facts about individuals"] {
@@ -456,7 +510,7 @@ types!(
         },
         CoupleFact [display="Couple Fact", description="Facts about couples"] {
             Marriage [display="Marriage", description="Marriage of a couple"],
-            Divorce [display="Divorce", description="Divorce of a couple"]
+            Divorce [display="Divorce", description="Divorce of a couple"],
         }
     }
 );
