@@ -1,551 +1,195 @@
-pub /*
+/*
  * Copyright (C) 2026 Daniel Joseph Michael Write
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
+
+//! This library provides implementations for a variant of the [GEDCOM X Conceptual Model](https://github.com/FamilySearch/gedcomx/blob/master/specifications/conceptual-model-specification.md). Changes have been noted where they occur. 
+//!
+//! The original specification is copyright under the [Creative Commons Attribution-ShareAlike license](https://creativecommons.org/licenses/by-sa/3.0/). Some of its terminology has been lifted verbatim into this documentation; others have been modified either to fit Rust convention or to represent the variant of the model here implemented.
+
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
-use serde::{Deserialize, Serialize};
 use vec1::Vec1;
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Identifier {
-    pub r#type: Option<IdentifierType>,
-    pub value: Uri<String>,
+use serde::{Serialize, Deserialize, Serializer, Deserializer};
+use serde::de::{Error as DeError};
+
+macro_rules! types {
+    // Entry point
+    (
+        $wrapper_name:ident {
+            $($body:tt)*
+        }
+    ) => {
+        types!(@process_all $($body)*);
+        types!(@generate_wrapper $wrapper_name [$($body)*]);
+    };
+
+    // Process each type definition (could be a leaf or have nested children)
+    (@process_all 
+        $type_name:ident $(($exhaustive:ident))? { $($content:tt)* } $(, $($rest:tt)*)?
+    ) => {
+        types!(@process_one $type_name $(($exhaustive))? { $($content)* });
+        $(types!(@process_all $($rest)*);)?
+    };
+
+    // Base case: nothing left to process
+    (@process_all) => {};
+
+    // Process a single type - check if it has nested types or variants
+    (@process_one $type_name:ident $(($exhaustive:ident))? { $($content:tt)* }) => {
+        types!(@check_content $type_name $(($exhaustive))? [] { $($content)* });
+    };
+
+    // Check if content contains nested types (identifier followed by optional (exhaustive) and {})
+    // If we find a nested type, recursively process
+    (@check_content $type_name:ident $(($exhaustive:ident))? [$($collected:tt)*]
+        { $nested_name:ident $(($nested_exhaustive:ident))? { $($nested_content:tt)* } $(, $($rest:tt)*)? }
+    ) => {
+        // This is a wrapper type with nested children
+        types!(@process_one $nested_name $(($nested_exhaustive))? { $($nested_content)* });
+        types!(@check_content $type_name $(($exhaustive))? 
+            [$($collected)* $nested_name,] 
+            { $($($rest)*)? }
+        );
+    };
+
+    // Check if content is a leaf variant (identifier followed by [...])
+    (@check_content $type_name:ident $(($exhaustive:ident))? [$($collected:tt)*]
+        { $variant_name:ident [ $($variant_content:tt)* ] $(, $($rest:tt)*)? }
+    ) => {
+        // Continue collecting variants
+        types!(@check_content $type_name $(($exhaustive))? 
+            [$($collected)* $variant_name [ $($variant_content)* ],]
+            { $($($rest)*)? }
+        );
+    };
+
+    // Done checking content - determine if it's a wrapper or enum
+    (@check_content $type_name:ident $(($exhaustive:ident))? 
+        [$($child_names:ident,)+] 
+        { }
+    ) => {
+        // Has child type names - generate wrapper
+        types!(@generate_wrapper_enum $type_name [$($child_names),+]);
+    };
+
+    (@check_content $type_name:ident $(($exhaustive:ident))? 
+        [$($variants:tt)*] 
+        { }
+    ) => {
+        // Has variant definitions - generate leaf enum
+        types!(@generate_enum $type_name $(($exhaustive))? { $($variants)* });
+    };
+
+    // Generate wrapper enum for types with nested children
+    (@generate_wrapper_enum $type_name:ident [$($child_name:ident),+]) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        pub enum $type_name {
+            $(
+                $child_name($child_name),
+            )+
+            Other(String),
+        }
+    };
+
+    // Generate the top-level wrapper enum
+    (@generate_wrapper $wrapper_name:ident [
+        $($type_name:ident $(($exhaustive:ident))? { $($variants:tt)* }),* $(,)?
+    ]) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        pub enum $wrapper_name {
+            $(
+                $type_name($type_name),
+            )*
+            Other(String),
+        }
+    };
+
+    // Generate exhaustive leaf enum
+    (@generate_enum $type_name:ident (exhaustive) { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ] ),* $(,)? }) => {
+        #[derive(Debug, Clone)]
+        pub enum $type_name {
+            $(
+                $variant_name { $( $meta_key: &'static str, )* },
+            )*
+        }
+
+        impl Serialize for $type_name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: Serializer
+            {
+                let s = match self {
+                    $(Self::$variant_name { .. } => stringify!($variant_name),)*
+                };
+                serializer.serialize_str(s)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $type_name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>
+            {
+                let s = String::deserialize(deserializer)?;
+                match s.as_str() {
+                    $(stringify!($variant_name) => Ok(Self::$variant_name { $( $meta_key: $meta_val, )* }),)*
+                    other => Err(D::Error::custom(format!("Unknown {} variant: {}", stringify!($type_name), other))),
+                }
+            }
+        }
+    };
+
+    // Generate non-exhaustive leaf enum
+    (@generate_enum $type_name:ident { $($variant_name:ident [ $( $meta_key:ident = $meta_val:expr ),* ] ),* $(,)? }) => {
+        #[derive(Debug, Clone)]
+        pub enum $type_name {
+            $(
+                $variant_name { $( $meta_key: &'static str, )* },
+            )*
+            Other(String),
+        }
+
+        impl Serialize for $type_name {
+            fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+            where
+                S: Serializer
+            {
+                let s = match self {
+                    $(Self::$variant_name { .. } => stringify!($variant_name),)*
+                    Self::Other(s) => s.as_str(),
+                };
+                serializer.serialize_str(s)
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $type_name {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: Deserializer<'de>
+            {
+                let s = String::deserialize(deserializer)?;
+                match s.as_str() {
+                    $(stringify!($variant_name) => Ok(Self::$variant_name { $( $meta_key: $meta_val, )* }),)*
+                    other => Ok(Self::Other(other.to_string())),
+                }
+            }
+        }
+    };
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum IdentifierType {
-    Primary,
-    Authority,
-    Deprecated,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct TextValue {
-    pub lang: Option<LanguageTag>,
-    pub value: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Qualifier {
-    pub name: String,
-    pub value: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct OnlineAccount {
-    pub service_homepage: Uri<String>,
-    pub account_name: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Address {
-    pub value: Option<String>,
-    pub city: Option<String>,
-    pub country: Option<String>,
-    pub postal_code: Option<String>,
-    pub state_or_province: Option<String>,
-    pub street: Option<String>,
-    pub street2: Option<String>,
-    pub street3: Option<String>,
-    pub street4: Option<String>,
-    pub street5: Option<String>,
-    pub street6: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum GenderType {
-    Male,
-    Female,
-    Intersex,
-    Unknown,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Gender {
-    pub r#type: GenderType,
-    pub conclusion: Box<Conclusion>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum NameType {
-    BirthName,
-    MarriedName,
-    AlsoKnownAs,
-    Nickname,
-    AdoptiveName,
-    FormalName,
-    ReligiousName,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum NamePartType {
-    Prefix,
-    Suffix,
-    Given,
-    Surname,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct NamePart {
-    pub r#type: Option<NamePartType>,
-    pub value: String,
-    pub qualifiers: Vec<Qualifier>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct NameForm {
-    pub lang: Option<LanguageTag>,
-    pub full_text: Option<String>,
-    pub parts: Vec<NamePart>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Name {
-    pub r#type: Option<NameType>,
-    pub name_forms: Vec1<NameForm>,
-    pub date: Option<Date>,
-    #[serde(flatten)]
-    pub conclusion: Conclusion,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaceDescription {
-    pub names: Vec1<TextValue>,
-    pub r#type: Option<String>,
-    pub place: Option<Uri<String>>,
-    pub jurisdiction: Option<Box<PlaceDescription>>,
-    pub latitude: Option<f64>,
-    pub longitude: Option<f64>,
-    pub temporal_description: Option<Date>,
-    pub spatial_description: Option<Uri<String>>,
-    #[serde(flatten)]
-    pub subject: Subject,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum FactType {
-    // PERSON FACT TYPES
-    Adoption,
-    AdultChristening,
-    Amnesty,
-    AncestralHall,
-    AncestralPoem,
-    Apprenticeship,
-    Arrest,
-    Award,
-    Baptism,
-    BarMitvzah,
-    BatMitzzah,
-    Birth,
-    BirthNotice,
-    Blessing,
-    Branch,
-    Burial,
-    Caste,
-    Census,
-    Christening,
-    Circumcision,
-    Clan,
-    Confirmation,
-    Court,
-    Cremation,
-    Death,
-    Education,
-    EducationEnrollment,
-    Emigration,
-    Enslavement,
-    Ethnicity,
-    Excommunication,
-    FirstCommunion,
-    Funeral,
-    GenderChange,
-    GenerationNumber,
-    Graduation,
-    Heimat,
-    Immigration,
-    Imprisonment,
-    Inquest,
-    LandTransaction,
-    Language,
-    Living,
-    MaritalStatus,
-    Medical,
-    MilitaryAward,
-    MilitaryDischarge,
-    MilitaryDraftRegistration,
-    MilitaryInduction,
-    MilitaryService,
-    Mission,
-    MoveFrom,
-    MoveTo,
-    MultipleBirth,
-    NationalId,
-    Nationality,
-    Naturalization,
-    /// Number of Children may also apply to a couple relationship.
-    NumberOfChildren,
-    NumberOfMarriages,
-    Obituary,
-    OfficialPosition,
-    Occupation,
-    Ordination,
-    Pardon,
-    PhysicalDescription,
-    Probate,
-    Property,
-    Race,
-    Religion,
-    Residence,
-    Retirement,
-    Stillbirth,
-    TaxAssessment,
-    Tribe,
-    Will,
-    Visit,
-    Yahrzeit,
-    // COUPLE RELATIONSHIP FACT TYPES
-    Annulment,
-    CommonLawMarriage,
-    CivilUnion,
-    Divorce,
-    DivorceFiling,
-    DomesticPartnership,
-    Engagement,
-    Marriage,
-    MarriageBanns,
-    MarriageContract,
-    MarriageLicense,
-    MarriageNotice,
-    Separation,
-    // PARENT-CHILD RELATIONSHIP FACT TYPES
-    AdoptiveParent,
-    BiologicalParent,
-    ChildOrder,
-    EnteringHeir,
-    ExitingHeir,
-    FosterParent,
-    GuardianParent,
-    StepParent,
-    SociologicalParent,
-    SurrogateParent,
-    // UNIVERSAL
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Fact {
-    pub r#type: FactType,
-    pub date: Option<Date>,
-    pub place: Option<PlaceReference>,
-    pub value: Option<String>,
-    pub qualifiers: Vec<Qualifier>,
-    #[serde(flatten)]
-    pub conclusion: Conclusion,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Person {
-    pub private: Option<bool>,
-    pub sex: Option<Gender>,
-    pub names: Vec<Name>,
-    pub facts: Vec<Fact>,
-    pub subject: Box<Subject>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Agent {
-    pub id: Option<String>,
-    pub identifiers: Vec1<Identifier>,
-    pub names: Vec<TextValue>,
-    pub homepage: Option<Uri<String>>,
-    pub openid: Option<Uri<String>>,
-    pub accounts: Vec<OnlineAccount>,
-    pub emails: Vec<Uri<String>>,
-    pub phones: Vec<Uri<String>>,
-    pub addresses: Vec<Address>,
-    pub person: Option<Box<Person>>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Date {
-    pub original: Option<String>,
-    pub formal: Option<gedcomx_date::DateRepr>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Conclusion {
-    pub id: Option<String>,
-    pub lang: Option<LanguageTag>,
-    pub sources: Vec<SourceReference>,
-    pub analysis: Option<Box<Document>>,
-    pub notes: Vec<Note>,
-    pub confidence: Option<Confidence>,
-    pub attribution: Option<Attribution>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceReference {
-    pub description: Box<SourceDescription>,
-    pub attribution: Option<Attribution>,
-    pub qualifiers: Vec<Qualifier>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceDescription {
-    pub id: Option<String>,
-    pub resource_type: Option<ResourceType>,
-    pub citations: Vec1<SourceCitation>,
-    pub media_type: Option<String>,
-    pub about: Option<Uri<String>>,
-    pub mediator: Option<Agent>,
-    pub publisher: Option<Agent>,
-    pub authors: Vec<Agent>,
-    pub sources: Vec<SourceReference>,
-    pub analysis: Option<Document>,
-    pub component_of: Option<SourceReference>,
-    pub titles: Vec<TextValue>,
-    pub notes: Vec<Note>,
-    pub attribution: Option<Attribution>,
-    pub rights: Vec<Uri<String>>,
-    pub coverage: Option<Coverage>,
-    pub descriptions: Vec<TextValue>,
-    pub identifiers: Vec1<Identifier>,
-    pub created: Option<isize>,
-    pub modified: Option<isize>,
-    pub published: Option<isize>,
-    pub repository: Option<Agent>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum ResourceType {
-    Collection,
-    PhysicalArtifact,
-    DigitalArtifact,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceCitation {
-    pub lang: Option<LanguageTag>,
-    pub value: String,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Document {
-    #[serde(flatten)]
-    pub conclusion: Conclusion,
-    pub r#type: Option<DocumentType>,
-    pub extracted: Option<bool>,
-    pub text_type: Option<String>,
-    pub text: String,
-    pub attribution: Option<Attribution>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum DocumentType {
-    Abstract,
-    Transcription,
-    Translation,
-    Analysis,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Note {
-    pub lang: Option<LanguageTag>,
-    pub subject: Option<String>,
-    pub text: String,
-    pub attribution: Option<Attribution>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Attribution {
-    pub contributor: Option<Agent>,
-    pub modified: Option<isize>,
-    pub change_message: Option<String>,
-    pub creator: Option<Agent>,
-    pub created: Option<isize>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Coverage {
-    pub spatial: Option<PlaceReference>,
-    pub temporal: Option<Date>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaceReference {
-    pub original: Option<String>,
-    pub description: Option<PlaceDescription>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum Confidence {
-    High,
-    Medium,
-    Low,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Subject {
-    pub conclusion: Box<Conclusion>,
-    pub extracted: Option<bool>,
-    pub evidence: Vec<EvidenceReference>,
-    pub media: Vec<SourceReference>,
-    pub identifiers: Vec1<Identifier>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct EvidenceReference {
-    #[serde(flatten)]
-    pub resource: Subject,
-    pub attribution: Option<Attribution>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Relationship {
-    pub r#type: RelationshipType,
-    pub inferred: Option<bool>,
-    pub person1: Person,
-    pub person2: Person,
-    pub facts: Vec<Fact>,
-    #[serde(flatten)]
-    pub subject: Subject,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum RelationshipType {
-    AncestorDescendent,
-    Couple,
-    EnslavedBy,
-    Godparent,
-    ParentChild,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Event {
-    #[serde(flatten)]
-    pub subject: Subject,
-    pub r#type: Option<EventType>,
-    pub date: Option<Date>,
-    pub place: Option<PlaceReference>,
-    pub roles: Vec<EventRole>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum EventType {
-    Adoption,
-    AdultChristening,
-    Annulment,
-    Baptism,
-    BarMitvzah,
-    BatMitzzah,
-    Birth,
-    Blessing,
-    Burial,
-    Census,
-    Christening,
-    Circumcision,
-    Confirmation,
-    Cremation,
-    Death,
-    Divorce,
-    DivorceFiling,
-    Education,
-    Engagement,
-    Emigration,
-    Excommunication,
-    FirstCommunion,
-    Funeral,
-    Immigration,
-    LandTransaction,
-    Marriage,
-    MilitaryAward,
-    MilitaryDischarge,
-    Mission,
-    MoveFrom,
-    MoveTo,
-    Naturalization,
-    Ordination,
-    Retirement,
-    Other(String),
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct EventRole {
-    #[serde(flatten)]
-    pub conclusion: Conclusion,
-    pub person: Person,
-    pub r#type: Option<RoleType>,
-    pub details: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum RoleType {
-    Principal,
-    Participant,
-    Official,
-    Witness,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Group {
-    #[serde(flatten)]
-    pub subject: Subject,
-    pub names: Vec1<TextValue>,
-    pub date: Option<Date>,
-    pub place: Option<PlaceReference>,
-    pub roles: Vec<GroupRole>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct GroupRole {
-    #[serde(flatten)]
-    pub conclusion: Conclusion,
-    pub person: Person,
-    pub r#type: Option<GroupRoleType>,
-    pub date: Option<Date>,
-    pub details: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum GroupRoleType {
-    Other(String),
-}
+types!(
+    Fact {
+        PersonFact {
+            BirthFact {
+                Location [display="Place", description="where"]
+            }
+        },
+        CoupleFact {
+            Marriage [display="Marriage", description="Marriage of a couple"],
+            Divorce [display="Divorce", description="Divorce of a couple"]
+        }
+    }
+);
