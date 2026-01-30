@@ -17,7 +17,6 @@ use serde_json::json;
 use std::sync::Arc;
 
 mod api;
-mod data;
 
 static JWT_SECRET: &[u8] = b"dev-secret-change-me";
 

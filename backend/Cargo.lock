@@ -585,6 +585,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "gedcomx-data"
+version = "0.1.0"
+dependencies = [
+ "fluent-uri",
+ "gedcomx-date",
+ "language-tags",
+ "serde",
+ "uuid",
+ "vec1",
+]
+
+[[package]]
 name = "gedcomx-date"
 version = "0.1.0"
 dependencies = [
@@ -992,6 +1004,7 @@ dependencies = [
  "chrono",
  "dotenv",
  "fluent-uri",
+ "gedcomx-data",
  "gedcomx-date",
  "jsonwebtoken",
  "language-tags",
