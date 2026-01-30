@@ -137,7 +137,7 @@ macro_rules! types {
         #[derive(Debug, Clone)]
         pub enum $type_name {
             $(
-                $variant_name { $( $meta_key: &'static str, )* },
+                $variant_name,
             )*
             Other(String),
         }
@@ -147,7 +147,7 @@ macro_rules! types {
             where S: serde::Serializer
             {
                 let s = match self {
-                    $(Self::$variant_name { .. } => stringify!($variant_name),)*
+                    $(Self::$variant_name => stringify!($variant_name),)*
                     Self::Other(s) => s.as_str(),
                 };
                 serializer.serialize_str(s)
@@ -160,7 +160,7 @@ macro_rules! types {
             {
                 let s = String::deserialize(deserializer)?;
                 match s.as_str() {
-                    $(stringify!($variant_name) => Ok(Self::$variant_name { $( $meta_key: $meta_val, )* }),)*
+                    $(stringify!($variant_name) => Ok(Self::$variant_name),)*
                     other => Ok(Self::Other(other.to_string())),
                 }
             }
@@ -211,7 +211,7 @@ macro_rules! types {
         #[derive(Debug, Clone)]
         pub enum $type_name {
             $(
-                $variant_name { $( $meta_key: &'static str, )* },
+                $variant_name,
             )*
         }
 
@@ -220,7 +220,7 @@ macro_rules! types {
             where S: serde::Serializer
             {
                 let s = match self {
-                    $(Self::$variant_name { .. } => stringify!($variant_name),)*
+                    $(Self::$variant_name => stringify!($variant_name),)*
                 };
                 serializer.serialize_str(s)
             }
@@ -232,7 +232,7 @@ macro_rules! types {
             {
                 let s = String::deserialize(deserializer)?;
                 match s.as_str() {
-                    $(stringify!($variant_name) => Ok(Self::$variant_name { $( $meta_key: $meta_val, )* }),)*
+                    $(stringify!($variant_name) => Ok(Self::$variant_name),)*
                     other => Err(serde::de::Error::custom(format!("Unknown {} variant: {}", stringify!($type_name), other))),
                 }
             }
