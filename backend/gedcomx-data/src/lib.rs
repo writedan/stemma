@@ -1,6 +1,4 @@
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
-use serde::de::{self, Visitor};
-use std::fmt;
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
@@ -491,7 +489,7 @@ macro_rules! types {
 }
 
 types!(
-    Identifier () {
+    Identifier (display = "Identifier Types") {
         Primary (display = "test", description = "A primary identifier for a genealogical resource."),
         Authority (description = "An identifier for a resource in an external system."),
         Deprecated (description = "An identifier which has been replaced but remains valid for a genealogical resource.")
@@ -506,6 +504,7 @@ pub struct Identifier {
     pub value: Uri<String>
 }
 
+/// Represents a literal text value with cultural context.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TextValue {
@@ -514,41 +513,46 @@ pub struct TextValue {
 }
 
 types!(
-    Qualifier () {
-        SourceReferenceQualifier () {
-            CharacterRegion,
-            RectangleRegion,
-            TimeRegion,
-            Page
+    Qualifier (display = "Qualifiers") {
+        // Exhaustive because each requires a custom format to be accepted by the application. There is no way to allow the user to define how to accept additional qualifiers here.
+        SourceReferenceQualifier (display = "Source Reference Qualifiers", exhaustive) {
+            CharacterRegion (display = "Character Region", description = "A region of text in a digital document."),
+            RectangleRegion (display = "Rectangle Region", description = "A rectangular region of a digital image."),
+            TimeRegion (display = "Time Region", description = "An interval of time in a digital audio or video recording."),
+            Page (description = "A single page in a document, referencing the absolute page number, disregarding any custom pagination in the document.")
         },
-        FactQualifier () {
-            Age,
-            Cause,
-            Religion,
-            Transport,
-            NonConsensual
+        // Exhaustive because each requires a different sort of value: age is a number, cause is a ConstrainedValue, religion is a ConstrainedValue, transport might be a ConstrainedValue, and NonConsenual is a flag.
+        FactQualifier (display = "Fact Qualifiers", exhaustive) {
+            Age (description = "The age of the person at the event described by the fact."),
+            Cause (description = "The cause of a fact, for example a cause of death."),
+            Religion (description = "The religion associated with this fact, especially for baptism, confirmation, etc."),
+            Transport (description = "The type of transportation associated with a fact which describes a move."),
+            NonConsensual (name = "Non-consensual", description = "An indicator that the event occurred non-consensually, for example under enslavement.")
         },
-        NamePartQualifier () {
-            Title,
-            Primary,
-            Secondary,
-            Middle,
-            Familiar,
-            Religious,
-            Family,
-            Maiden,
-            Patronymic,
-            Matronymic,
-            Geographic,
-            Occupational,
-            Characteristic,
-            Postnom,
-            Particle,
-            RootName
+        // Non-exhaustive because it does not matter to the application as, besides RootName, each is a flag. User-defined qualifiers obviously can only add additional flags.
+        NamePartQualifier (display = "Name Part Qualifiers") {
+            Title (description = "A designator for honorifics (Dr., Rev., His Majesty), ranks (Colonel, President, Governor, Senator), positions (Chief, King), and other titles (PhD, MD)."),
+            Primary (description = "A designator for the name of most prominence among names of that type."),
+            Secondary (description = "A designator for the names of non-primary importance among names of that type."),
+            Middle (description = "A designator for a middle name in cultures which utilize the concept."),
+            Familiar (description = "A designator for a familiar name or nick name."),
+            Religious (description = "A designator for a name given for religious purposes."),
+            Family (description = "A designator for a name associated with a particular family, clan, tribe, etc."),
+            Maiden (description = "A designator given for a woman's original surname after adopting a new surname upon marriage."),
+            Patronymic (description = "A designator for a name derived from that of the father or other paternal ancestor."),
+            Matronymic (description = "A designator for a name derived from that of the mother or other maternal ancestor."),
+            Geographic (description = "A designator for a name derived from associated geography."),
+            Occupational (description = "A designator for a name derived from one's occupation."),
+            Characteristic (description = "A designator for a name derived from a characteristic."),
+            Postnom (description = "A name mandated by law for populations from Congo Free State / Belgian Congo / Congo / Democratic Republic of Congo (formerly Zaire)."),
+            Particle (description = "A grammatical designation for articles (a, the, dem, las, el, etc.), prepositions (of, from, aus, zu, op, etc.), initials, annotations (e.g. twin, wife of, infant, unknown), comparators (e.g. Junior, Senior, younger, little), ordinals (e.g. III, eighth), descendancy words (e.g. ben, ibn, bat, bin, bint, bar), and conjunctions (e.g. and, or, nee, ou, y, o, ne, &)."),
+            RootName (display = "Root Name", description = "The \"root\" of a name part as distinguished from prefixes or suffixes. For example, the root of the Polish name \"Wilkówna\" is \"Wilk\". Note that the [`Qualifier`] value **must** be set to this root.")
         }
     }
 );
 
+/// Represents additional data, annotations, or tags to other data.
+///
 /// Generic parameter `T` **must** be in the [`QualifierType`] hierarchy.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -557,6 +561,7 @@ pub struct Qualifier<T> {
     pub value: Option<String>,
 }
 
+/// Represents an account on an online service.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct OnlineAccount {
@@ -564,6 +569,7 @@ pub struct OnlineAccount {
     pub account_name: String,
 }
 
+/// Represents a street or postal address.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Address {
@@ -589,6 +595,7 @@ types!(
     }
 );
 
+/// Represents the gender of a person.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Gender {
@@ -597,19 +604,19 @@ pub struct Gender {
 }
 
 types!(
-    Name () {
-        BirthName,
-        MarriedName,
-        AlsoKnownAs,
+    Name (display = "Name Types") {
+        BirthName (display = "Birth Name", description = "A name given at birth."),
+        MarriedName (display = "Married Name", description = "A name adopted at marriage."),
+        AlsoKnownAs (display = "Also Known As"),
         Nickname,
-        AdoptiveName,
-        FormalName,
-        ReligiousName
+        AdoptiveName (display = "Adoptive Name", description = "Name given at adoption."),
+        FormalName (display = "Formal Name", description = "A formal or governmental name, as distinguished from a name more commonly used."),
+        ReligiousName (display = "Religious Name", description = "A name given at a religious rite or ceremony.")
     }
 );
 
 types!(
-    NamePart () {
+    NamePart (display = "Name Part Types") {
         Prefix,
         Suffix,
         Given,
@@ -617,6 +624,7 @@ types!(
     }
 );
 
+/// Models a portion of a full name.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NamePart {
@@ -625,6 +633,7 @@ pub struct NamePart {
     pub qualifiers: Vec<Qualifier<NamePartQualifierType>>,
 }
 
+/// Represents a representation of a full name within a given cultural context.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NameForm {
@@ -633,6 +642,7 @@ pub struct NameForm {
     pub parts: Vec<NamePart>,
 }
 
+/// Represents a single variant of a person's name made up of [`NameForm`]s which represent the same name in different contexts.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Name {
@@ -644,9 +654,10 @@ pub struct Name {
 }
 
 types!(
-    PlaceDescription () {}
+    PlaceDescription (display = "Place Description Types") {}
 );
 
+/// Describes a place in a given snapshot of time.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceDescription {
@@ -664,13 +675,13 @@ pub struct PlaceDescription {
 }
 
 types!(
-    Fact () {
-        PersonFact () {
+    Fact (display = "Fact Types") {
+        PersonFact (display = "Personal Fact Types") {
             Adoption,
             AdultChristening (display = "Adult Christening"),
             Amnesty,
-            AncestralHall (display = "Ancestral Hall"),
-            AncestralPoem (display = "Ancestral Poem"),
+            AncestralHall (display = "Ancestral Hall", description = "An ancestral hall refers to a location where the early ancestors of a person originated."),
+            AncestralPoem (display = "Ancestral Poem", description = "An ancestral poem comprises the \"generation characters\" which are shared between members of the same generation."),
             Apprenticeship,
             Arrest,
             Award,
@@ -776,6 +787,8 @@ types!(
     }
 );
 
+/// Represents something which is held to be true about a particular [`Subject`].
+///
 /// Generic parameter `T` **must** be in the [`FactType`] hierarchy.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -789,6 +802,7 @@ pub struct Fact<T> {
     pub conclusion: Conclusion,
 }
 
+/// Describes a particular person.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Person {
@@ -799,6 +813,7 @@ pub struct Person {
     pub subject: Box<Subject>,
 }
 
+/// Represents a person or organization which curates genealogical data.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
@@ -814,13 +829,17 @@ pub struct Agent {
     pub person: Option<Box<Person>>,
 }
 
+/// Represents a genealogical date.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Date {
+    /// How this date appears in the original source or claim.
     pub original: Option<String>,
+    /// A normalization of this date according to the GEDCOM X Date Model. See [`gedcomx_date`] for details.
     pub formal: Option<DateRepr>,
 }
 
+/// Represents any information interpreted from sources.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Conclusion {
@@ -833,6 +852,7 @@ pub struct Conclusion {
     pub attribution: Option<Attribution>,
 }
 
+/// Defines a reference to a [`SourceDescription`].
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceReference {
@@ -841,6 +861,7 @@ pub struct SourceReference {
     pub qualifiers: Vec<Qualifier<SourceReferenceQualifierType>>,
 }
 
+/// Represents a source of genealogical information.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDescription {
@@ -869,20 +890,23 @@ pub struct SourceDescription {
 }
 
 types!(
-    Resource () {
-        Collection,
+    Resource (display = "Resource Types") {
+        Collection (description = "A collection of genealogical resources. A collection may contain physical artifacts (such as a collection of books in a library), records (such as the 1940 U.S. Census), or digital artifacts (such as an online genealogical application)."),
         PhysicalArtifact (display = "Physical Artifact"),
         DigitalArtifact (display = "Digital Artifact")
     }
 );
 
+/// Represents a source citation.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceCitation {
     pub lang: Option<LanguageTag>,
+    /// A full bibliographic citation.
     pub value: String,
 }
 
+/// Models data which represents genealogical documents.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Document {
@@ -896,14 +920,15 @@ pub struct Document {
 }
 
 types!(
-    Document () {
-        Abstract,
-        Transcription,
-        Translation,
-        Analysis
+    Document (display = "Document Types") {
+        Abstract (description = "An abstract or summary of a document."),
+        Transcription (description = "A transcription of a non-textual source."),
+        Translation (description = "A translation of another document."),
+        Analysis (description = "An analysis performed by a genealogical researcher.")
     }
 );
 
+/// Defines a note left by an [`Agent`].
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
@@ -913,6 +938,7 @@ pub struct Note {
     pub attribution: Option<Attribution>,
 }
 
+/// Models the data necessary to identify who made a contribution and their reasons to genealogical research.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Attribution {
@@ -923,6 +949,7 @@ pub struct Attribution {
     pub created: Option<isize>,
 }
 
+/// Models the temporal or spatial coverage of a resource.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Coverage {
@@ -930,39 +957,47 @@ pub struct Coverage {
     pub temporal: Option<Date>,
 }
 
+/// Defines a reference to a [`PlaceDescription`].
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PlaceReference {
+    /// How this data appears in the original source or claim.
     pub original: Option<String>,
+    /// The normalization of that data.
     pub description: Option<PlaceDescription>,
 }
 
 types!(
-    Confidence () {
+    Confidence (display = "Confidence Levels") {
         High,
         Medium,
         Low
     }
 );
 
+/// Represents a genealogical subject, such as a research [`Agent`], a [`Person`], or a [`PlaceDescription`].
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Subject {
     pub conclusion: Box<Conclusion>,
     pub extracted: Option<bool>,
-    pub evidence: Vec<EvidenceReference>,
-    pub media: Vec<SourceReference>,
+    // pub evidence: Vec<EvidenceReference>,
+    pub /*media*/ evidence: Vec<SourceReference>,
     pub identifiers: Vec1<Identifier>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct EvidenceReference {
-    #[serde(flatten)]
-    pub resource: Subject,
-    pub attribution: Option<Attribution>,
-}
+// /// Defines a reference to data being used to derive the given instance of [`Subject`].
+// #[derive(Serialize, Deserialize, Debug, Clone)]
+// #[serde(rename_all = "camelCase")]
+// pub struct EvidenceReference {
+//     #[serde(flatten)]
+//     pub resource: Subject,
+//     pub attribution: Option<Attribution>,
+// }
 
+/// Describes a relationship between two people.
+///
+/// Note that every relationship besides `Couple` runs from `person1` to `person2`. `Couple` is unique is being bidirectional.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Relationship {
@@ -976,15 +1011,16 @@ pub struct Relationship {
 }
 
 types!(
-    Relationship () {
-        AncestorDescendent (display = "Ancestor/Descendent"),
+    Relationship (display = "Relationship Types") {
+        AncestorDescendent (display = "Ancestor of"),
         Couple,
         EnslavedBy (display = "Enslaved by"),
         Godparent (display = "Godparent of"),
-        ParentChild (display = "Parent/Child")
+        ParentChild (display = "Parent of")
     }
 );
 
+/// Describes a historical event.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
@@ -1035,18 +1071,19 @@ types!(
     }
 );
 
+/// Describes the role played by a [`Person`] in an [`Event`].
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EventRole {
     #[serde(flatten)]
     pub conclusion: Conclusion,
     pub person: Person,
-    pub r#type: Option<RoleType>,
+    pub r#type: Option<EventRoleType>,
     pub details: Option<String>,
 }
 
 types!(
-    Role () {
+    EventRole (display = "Event Role Types") {
         Principal,
         Participant,
         Official,
@@ -1054,6 +1091,7 @@ types!(
     }
 );
 
+/// Describes a group of persons which may be an institution, military unit, plantation, etc.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Group {
@@ -1065,6 +1103,7 @@ pub struct Group {
     pub roles: Vec<GroupRole>,
 }
 
+/// Describes the role a person played in a [`Group`] and over what time.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct GroupRole {
@@ -1077,5 +1116,5 @@ pub struct GroupRole {
 }
 
 types!(
-    GroupRole () {}
+    GroupRole (display = "Group Role Types") {}
 );
