@@ -7,3 +7,4 @@
 * * Type is made obligatory. To be seriously stored in a database it must have a type and I cannot imagine any scenario where a relationship is known between two people but not of what nature.
 * * An inferred flag is added to support cases where an application is able to infer a relationship absent user interaction.
 * `PlaceDescription` is given an `Address`.
+* Completely removed `EvidenceReference` unntil and unless its utility can be demonstrated.
