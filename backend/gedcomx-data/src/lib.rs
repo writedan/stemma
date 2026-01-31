@@ -30,355 +30,424 @@ pub trait HasDescriptor {
     }
 }
 
-macro_rules! extract_display {
-    (display = $val:literal $($rest:tt)*) => { $val };
-    ($head:tt $($rest:tt)*) => { extract_display!($($rest)*) };
-    () => { "" };
-}
+#[crabtime::function]
+fn crab_types(
+    pattern!($name:ident, $opts:tt, $children:tt): _
+) {
+    #[derive(Debug, Clone)]
+    struct TypeOptions {
+        display: Option<String>,
+        description: Option<String>,
+        exhaustive: bool,
+    }
 
-macro_rules! extract_description {
-    (description = $val:literal $($rest:tt)*) => { $val };
-    ($head:tt $($rest:tt)*) => { extract_description!($($rest)*) };
-    () => { "" };
-}
+    #[derive(Debug, Clone)]
+    struct TypeDesc {
+        name: String,
+        options: TypeOptions,
+        children: Vec<TypeDesc>,
+    }
 
-macro_rules! is_exhaustive {
-    (exhaustive $($rest:tt)*) => { true };
-    ($head:tt $($rest:tt)*) => { is_exhaustive!($($rest)*) };
-    () => { false };
+    /// Parse bracketed options like `[exhaustive, display = "Test", description = "foo"]`
+    /// Now properly handles commas inside quoted strings
+    fn parse_bracketed_opts(opts_str: &str) -> TypeOptions {
+        let trimmed = opts_str.trim();
+        let inner = trimmed
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(trimmed);
+
+        let mut display = None;
+        let mut description = None;
+        let mut exhaustive = false;
+
+        // Split by commas, but respect quotes
+        let parts = split_respecting_quotes(inner, ',');
+
+        for opt in parts {
+            let opt = opt.trim();
+            if opt.is_empty() { continue; }
+
+            if opt == "exhaustive" {
+                exhaustive = true;
+            } else if let Some(val) = opt.strip_prefix("display =") {
+                display = Some(val.trim().trim_matches('"').to_string());
+            } else if let Some(val) = opt.strip_prefix("description =") {
+                description = Some(val.trim().trim_matches('"').to_string());
+            }
+        }
+
+        TypeOptions { display, description, exhaustive }
+    }
+
+    /// Split a string by delimiter, but respect quoted strings
+    fn split_respecting_quotes(s: &str, delimiter: char) -> Vec<String> {
+        let mut result = vec![];
+        let mut current = String::new();
+        let mut in_quotes = false;
+        let mut chars = s.chars().peekable();
+
+        while let Some(c) = chars.next() {
+            if c == '"' {
+                in_quotes = !in_quotes;
+                current.push(c);
+            } else if c == delimiter && !in_quotes {
+                if !current.trim().is_empty() {
+                    result.push(current.clone());
+                }
+                current.clear();
+            } else {
+                current.push(c);
+            }
+        }
+
+        if !current.trim().is_empty() {
+            result.push(current);
+        }
+
+        result
+    }
+
+    /// Recursively parse children token string into TypeDesc tree
+    fn parse_children(children_str: &str) -> Vec<TypeDesc> {
+        let children_tokens = children_str
+            .trim()
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(children_str);
+
+        if children_tokens.is_empty() {
+            return vec![];
+        }
+
+        // First, remove comments from the input
+        let mut cleaned = String::new();
+        let mut chars = children_tokens.chars().peekable();
+        
+        while let Some(c) = chars.next() {
+            if c == '/' {
+                if let Some(&'/') = chars.peek() {
+                    // Found //, skip until end of line
+                    chars.next(); // consume second /
+                    while let Some(nc) = chars.next() {
+                        if nc == '\n' {
+                            cleaned.push('\n'); // preserve newline
+                            break;
+                        }
+                    }
+                    continue;
+                }
+            }
+            cleaned.push(c);
+        }
+
+        let mut result = vec![];
+        let mut current = String::new();
+        let mut parens = 0;
+        let mut braces = 0;
+        let mut in_quotes = false;
+
+        // Split tokens at commas, ignoring commas inside () or {} or ""
+        for c in cleaned.chars() {
+            match c {
+                '"' => {
+                    in_quotes = !in_quotes;
+                    current.push(c);
+                }
+                '(' => { 
+                    parens += 1; 
+                    current.push(c); 
+                }
+                ')' => { 
+                    parens -= 1; 
+                    current.push(c); 
+                }
+                '{' => { 
+                    braces += 1; 
+                    current.push(c); 
+                }
+                '}' => { 
+                    braces -= 1; 
+                    current.push(c); 
+                }
+                ',' => {
+                    if parens == 0 && braces == 0 && !in_quotes {
+                        let token = current.trim();
+                        if !token.is_empty() {
+                            result.push(token.to_string());
+                        }
+                        current.clear();
+                    } else {
+                        current.push(c);
+                    }
+                }
+                _ => current.push(c),
+            }
+        }
+
+        if !current.trim().is_empty() {
+            result.push(current.trim().to_string());
+        }
+
+        // Parse each child token
+        result.into_iter().map(|token| {
+            let token = token.trim();
+
+            // Name is everything before '(' or '{'
+            let name_end = token.find('(')
+                .or_else(|| token.find('{'))
+                .unwrap_or(token.len());
+            let name = token[..name_end].trim().to_string();
+
+            // Options inside parentheses
+            let options = if let Some(start) = token.find('(') {
+                if let Some(end) = token.rfind(')') {
+                    parse_bracketed_opts(&token[start + 1..end])
+                } else {
+                    TypeOptions { display: None, description: None, exhaustive: false }
+                }
+            } else {
+                TypeOptions { display: None, description: None, exhaustive: false }
+            };
+
+            // Nested children inside braces
+            let children = if let Some(start) = token.find('{') {
+                if let Some(end) = token.rfind('}') {
+                    parse_children(&token[start + 1..end])
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            };
+
+            TypeDesc { name, options, children }
+        }).collect()
+    }
+
+    // Parse parent
+    let parent_name = stringify!($name);
+    let parent_options = parse_bracketed_opts(&stringify!($opts));
+    let children = parse_children(&stringify!($children));
+
+    let parent = TypeDesc {
+        name: parent_name.to_string(),
+        options: parent_options,
+        children,
+    };
+
+    fn generate_enums(desc: &TypeDesc, is_root: bool) -> String {
+        let mut output = String::new();
+
+        // 1️⃣ Generate enums for all children first (bottom-up)
+        for child in &desc.children {
+            output.push_str(&generate_enums(child, false));
+        }
+
+        // 2️⃣ Skip leaves (no children) for enum generation, but NOT if this is a root type
+        // Root types are explicitly defined with types!() macro, even if they have no children
+        if desc.children.is_empty() && !is_root {
+            return output;
+        }
+
+        // 3️⃣ Generate enum for this node
+        let enum_name = format!("{}Type", desc.name);
+
+        let description = desc.options.description.as_deref().unwrap_or("");
+        let display = desc.options.display.as_deref().unwrap_or("");
+        let exhaustive = desc.options.exhaustive;
+        let mut derives = vec!["Clone", "Debug"];
+        if exhaustive {
+            derives.push("Serialize");
+            derives.push("Deserialize");
+        }
+        let derives = derives.join(",");
+
+        let variants_code = if exhaustive {
+            // Exhaustive: variants without Other
+            if desc.children.is_empty() {
+                // Empty exhaustive enum - this might be an error case, but generate empty enum
+                String::new()
+            } else {
+                desc.children.iter().map(|child| {
+                    let doc = child.options.description.as_deref().unwrap_or("");
+                    let doc_comment = if doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!("/// {}\n        ", doc)
+                    };
+                    if child.children.is_empty() {
+                        format!("{}{}", doc_comment, child.name)
+                    } else {
+                        let child_type_name = format!("{}Type", child.name);
+                        format!("{}{}({})", doc_comment, child.name, child_type_name)
+                    }
+                }).collect::<Vec<_>>().join(",\n        ")
+            }
+        } else {
+            // Non-exhaustive: add Other(String) at the end
+            if desc.children.is_empty() {
+                // Empty type - just Other variant
+                "/// Catch-all variant for user-defined values.\n        Other(String)".to_string()
+            } else {
+                let mut variant_strings = desc.children.iter().map(|child| {
+                    let doc = child.options.description.as_deref().unwrap_or("");
+                    let doc_comment = if doc.is_empty() {
+                        String::new()
+                    } else {
+                        format!("/// {}\n        ", doc)
+                    };
+                    if child.children.is_empty() {
+                        format!("{}{}", doc_comment, child.name)
+                    } else {
+                        let child_type_name = format!("{}Type", child.name);
+                        format!("{}{}({})", doc_comment, child.name, child_type_name)
+                    }
+                }).collect::<Vec<_>>();
+
+                variant_strings.push("/// Catch-all variant for user-defined values.\n        Other(String)".to_string());
+                variant_strings.join(",\n        ")
+            }
+        };
+
+        // 4️⃣ Generate child descriptors recursively
+        let child_descriptors: Vec<String> = desc.children.iter().map(|child| {
+            if child.children.is_empty() {
+                // Leaf → just describe the leaf
+                let display_escaped = child.options.display.as_deref().unwrap_or("").replace("\\", "\\\\").replace("\"", "\\\"");
+                let description_escaped = child.options.description.as_deref().unwrap_or("").replace("\\", "\\\\").replace("\"", "\\\"");
+                format!(
+                    "TypeDescriptor {{ name: \"{}\".to_string(), display: \"{}\".to_string(), description: \"{}\".to_string(), exhaustive: {}, children: vec![] }}",
+                    child.name,
+                    display_escaped,
+                    description_escaped,
+                    child.options.exhaustive
+                )
+            } else {
+                // Nested child → call descriptor recursively
+                let child_type_name = format!("{}Type", child.name);
+                format!("{}::descriptor()", child_type_name)
+            }
+        }).collect();
+
+        let children_str = child_descriptors.join(", ");
+
+        let description_escaped = description.replace("\\", "\\\\").replace("\"", "\\\"");
+        let display_escaped = display.replace("\\", "\\\\").replace("\"", "\\\"");
+
+        output.push_str(&format!(
+            r#"
+                /// {description}
+                #[derive({derives})]
+                pub enum {enum_name} {{
+        {variants_code}
+    }}
+
+                impl HasDescriptor for {enum_name} {{
+                    fn descriptor() -> TypeDescriptor {{
+                        TypeDescriptor {{
+                            name: "{enum_name}".to_string(),
+                            display: "{display_escaped}".to_string(),
+                            description: "{description_escaped}".to_string(),
+                            exhaustive: {exhaustive},
+                            children: vec![{children_str}]
+                        }}
+                    }}
+                }}
+            "#,
+            description = description,
+            derives = derives,
+            enum_name = enum_name,
+            variants_code = variants_code,
+            display_escaped = display_escaped,
+            description_escaped = description_escaped,
+            exhaustive = exhaustive,
+            children_str = children_str,
+        ));
+
+        // Add custom Serialize/Deserialize impls for non-exhaustive enums
+        if !exhaustive {
+            // Build match arms - need to handle both simple and tuple variants
+            let known_matches = desc.children.iter()
+                .map(|child| {
+                    if child.children.is_empty() {
+                        format!(r#""{}" => Ok({enum_name}::{}),"#, child.name, child.name, enum_name=enum_name)
+                    } else {
+                        // For nested types, we can't deserialize them from a simple string
+                        // This is actually a problem - we need nested deserialization
+                        format!(r#""{}" => Err(serde::de::Error::custom("Nested type deserialization not supported via string")),"#, child.name)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n                                        ");
+
+            output.push_str(&format!(
+                r#"
+                    impl serde::Serialize for {enum_name} {{
+                        fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+                        where S: serde::Serializer {{
+                            match self {{
+                                {enum_name}::Other(s) => serializer.serialize_str(s),
+                                _ => {{
+                                    // For debug representation, format the variant
+                                    let debug_str = format!("{{:?}}", self);
+                                    serializer.serialize_str(&debug_str)
+                                }}
+                            }}
+                        }}
+                    }}
+
+                    impl<'de> serde::Deserialize<'de> for {enum_name} {{
+                        fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+                        where D: serde::Deserializer<'de> {{
+                            struct EnumVisitor;
+                            impl<'de> serde::de::Visitor<'de> for EnumVisitor {{
+                                type Value = {enum_name};
+
+                                fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {{
+                                    formatter.write_str("a string or known variant")
+                                }}
+
+                                fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
+                                where E: serde::de::Error {{
+                                    match v {{
+                                        {known_matches}
+                                        other => Ok({enum_name}::Other(other.to_string())),
+                                    }}
+                                }}
+                            }}
+                            deserializer.deserialize_str(EnumVisitor)
+                        }}
+                    }}
+            "#,
+                enum_name = enum_name,
+                known_matches = known_matches
+            ));
+        }
+
+        // Return generated code
+        output
+    }
+
+    let enum_code = generate_enums(&parent, true);
+
+    crabtime::output! {
+        {{enum_code}}
+    }
 }
 
 macro_rules! types {
-    ($root:ident ($($root_meta:tt)*) { $($body:tt)* }) => {
-        types_helper!(@gen_children $($body)* );
-        types_helper!(@start_collect $root ($($root_meta)*) [] [] [] [] $($body)* );
-    };
-}
-
-macro_rules! types_helper {
-    // ─── Generate nested child enums ───
-    (@gen_children $variant:ident ($($meta:tt)*) { $($children:tt)* } $($rest:tt)*) => {
-        types!($variant ($($meta)*) { $($children)* });
-        types_helper!(@gen_children $($rest)*);
-    };
-
-    (@gen_children $variant:ident { $($children:tt)* } $($rest:tt)*) => {
-        types!($variant () { $($children)* });
-        types_helper!(@gen_children $($rest)*);
-    };
-
-    (@gen_children $variant:ident ($($meta:tt)*) $($rest:tt)*) => {
-        types_helper!(@gen_children $($rest)*);
-    };
-
-    (@gen_children $variant:ident $($rest:tt)*) => {
-        types_helper!(@gen_children $($rest)*);
-    };
-
-    (@gen_children , $($rest:tt)*) => { types_helper!(@gen_children $($rest)*); };
-    (@gen_children ) => {};
-
-    // ─── Start collection by checking if exhaustive ───
-    (@start_collect $parent:ident (exhaustive $($parent_meta:tt)*) $($rest:tt)*) => {
-        types_helper!(@collect_exhaustive
-            [$($rest)*]
-            $parent
-            (exhaustive $($parent_meta)*)
-        );
-    };
-
-    (@start_collect $parent:ident ($($parent_meta:tt)*) $($rest:tt)*) => {
-        types_helper!(@check_exhaustive_in_rest
-            ($($parent_meta)*)
-            $parent
-            ($($parent_meta)*)
-            [$($rest)*]
-        );
-    };
-
-    // ─── Check remaining tokens for exhaustive ───
-    (@check_exhaustive_in_rest (exhaustive $($rest_meta:tt)*) $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
-        types_helper!(@collect_exhaustive [$($rest)*] $parent ($($parent_meta)*));
-    };
-
-    (@check_exhaustive_in_rest ($head:tt $($rest_meta:tt)*) $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
-        types_helper!(@check_exhaustive_in_rest ($($rest_meta)*) $parent ($($parent_meta)*) [$($rest)*]);
-    };
-
-    (@check_exhaustive_in_rest () $parent:ident ($($parent_meta:tt)*) [$($rest:tt)*]) => {
-        types_helper!(@collect_non_exhaustive [$($rest)*] $parent ($($parent_meta)*));
-    };
-
-    // ─── Extract accumulated data ───
-    (@collect_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
-        types_helper!(@collect_with_flag
-            (true)
-            [$($acc_vars)*]
-            [$($acc_descs)*]
-            [$($acc_ser)*]
-            [$($acc_de)*]
-            $parent
-            ($($parent_meta)*)
-            $($rest)*
-        );
-    };
-
-    (@collect_non_exhaustive [[$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $($rest:tt)*] $parent:ident ($($parent_meta:tt)*)) => {
-        types_helper!(@collect_with_flag
-            (false)
-            [$($acc_vars)*]
-            [$($acc_descs)*]
-            [$($acc_ser)*]
-            [$($acc_de)*]
-            $parent
-            ($($parent_meta)*)
-            $($rest)*
-        );
-    };
-
-    // ─── Collector with exhaustive flag (true case) ───
-    (@collect_with_flag (true) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
-        paste! {
-            #[derive(Debug, Clone, Serialize, Deserialize)]
-            pub enum [<$parent Type>] {
-                $($acc_vars)*
-            }
-
-            impl HasDescriptor for [<$parent Type>] {
-                fn descriptor() -> TypeDescriptor {
-                    TypeDescriptor {
-                        name: stringify!($parent).to_string(),
-                        display: extract_display!($($parent_meta)*).to_string(),
-                        description: extract_description!($($parent_meta)*).to_string(),
-                        exhaustive: true,
-                        children: vec![
-                            $($acc_descs)*
-                        ],
-                    }
-                }
-            }
-        }
-    };
-
-    // ─── Collector with exhaustive flag (false case) ───
-    (@collect_with_flag (false) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*) ) => {
-        paste! {
-            #[derive(Debug, Clone)]
-            #[non_exhaustive]
-            pub enum [<$parent Type>] {
-                $($acc_vars)*
-                Other(String),
-            }
-
-            impl Serialize for [<$parent Type>] {
-                fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-                where
-                    S: Serializer,
-                {
-                    match self {
-                        $($acc_ser)*
-                        [<$parent Type>]::Other(s) => serializer.serialize_str(s),
-                    }
-                }
-            }
-
-            impl<'de> Deserialize<'de> for [<$parent Type>] {
-                fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-                where
-                    D: Deserializer<'de>,
-                {
-                    struct [<$parent TypeVisitor>];
-
-                    impl<'de> Visitor<'de> for [<$parent TypeVisitor>] {
-                        type Value = [<$parent Type>];
-
-                        fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                            formatter.write_str(concat!("a string representing ", stringify!($parent)))
-                        }
-
-                        fn visit_str<E>(self, value: &str) -> Result<[<$parent Type>], E>
-                        where
-                            E: de::Error,
-                        {
-                            match value {
-                                $($acc_de)*
-                                other => Ok([<$parent Type>]::Other(other.to_string())),
-                            }
-                        }
-                    }
-
-                    deserializer.deserialize_str([<$parent TypeVisitor>])
-                }
-            }
-
-            impl HasDescriptor for [<$parent Type>] {
-                fn descriptor() -> TypeDescriptor {
-                    TypeDescriptor {
-                        name: stringify!($parent).to_string(),
-                        display: extract_display!($($parent_meta)*).to_string(),
-                        description: extract_description!($($parent_meta)*).to_string(),
-                        exhaustive: false,
-                        children: vec![
-                            $($acc_descs)*
-                        ],
-                    }
-                }
-            }
-        }
-    };
-
-    // ─── Continue collecting variants ───
-    
-    // Nested variant with meta and children
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
-        $variant:ident ($($meta:tt)*) { $($children:tt)* }
-        $($rest:tt)*
-    ) => {
-        paste! {
-            types_helper!(@collect_with_flag
-                ($exhaustive)
-                [
-                    $($acc_vars)*
-                    $variant([<$variant Type>]),
-                ]
-                [
-                    $($acc_descs)*
-                    {
-                        let mut __d = [<$variant Type>]::descriptor();
-                        __d.name = stringify!($variant).to_string();
-                        __d.display = extract_display!($($meta)*).to_string();
-                        __d.description = extract_description!($($meta)*).to_string();
-                        __d.exhaustive = is_exhaustive!($($meta)*);
-                        __d
-                    },
-                ]
-                [
-                    $($acc_ser)*
-                    [<$parent Type>]::$variant(inner) => inner.serialize(serializer),
-                ]
-                [
-                    $($acc_de)*
-                ]
-                $parent ($($parent_meta)*)
-                $($rest)*
-            );
-        }
-    };
-
-    // Nested variant with only children
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
-        $variant:ident { $($children:tt)* }
-        $($rest:tt)*
-    ) => {
-        paste! {
-            types_helper!(@collect_with_flag
-                ($exhaustive)
-                [
-                    $($acc_vars)*
-                    $variant([<$variant Type>]),
-                ]
-                [
-                    $($acc_descs)*
-                    [<$variant Type>]::descriptor(),
-                ]
-                [
-                    $($acc_ser)*
-                    [<$parent Type>]::$variant(inner) => inner.serialize(serializer),
-                ]
-                [
-                    $($acc_de)*
-                ]
-                $parent ($($parent_meta)*)
-                $($rest)*
-            );
-        }
-    };
-
-    // Leaf variant with meta
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
-        $variant:ident ($($meta:tt)*)
-        $($rest:tt)*
-    ) => {
-        paste! {
-            types_helper!(@collect_with_flag
-                ($exhaustive)
-                [
-                    $($acc_vars)*
-                    $variant,
-                ]
-                [
-                    $($acc_descs)*
-                    TypeDescriptor {
-                        name: stringify!($variant).to_string(),
-                        display: extract_display!($($meta)*).to_string(),
-                        description: extract_description!($($meta)*).to_string(),
-                        exhaustive: is_exhaustive!($($meta)*),
-                        children: vec![],
-                    },
-                ]
-                [
-                    $($acc_ser)*
-                    [<$parent Type>]::$variant => serializer.serialize_str(stringify!($variant)),
-                ]
-                [
-                    $($acc_de)*
-                    stringify!($variant) => Ok([<$parent Type>]::$variant),
-                ]
-                $parent ($($parent_meta)*)
-                $($rest)*
-            );
-        }
-    };
-
-    // Leaf variant empty
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
-        $variant:ident
-        $($rest:tt)*
-    ) => {
-        paste! {
-            types_helper!(@collect_with_flag
-                ($exhaustive)
-                [
-                    $($acc_vars)*
-                    $variant,
-                ]
-                [
-                    $($acc_descs)*
-                    TypeDescriptor {
-                        name: stringify!($variant).to_string(),
-                        display: "".to_string(),
-                        description: "".to_string(),
-                        exhaustive: false,
-                        children: vec![],
-                    },
-                ]
-                [
-                    $($acc_ser)*
-                    [<$parent Type>]::$variant => serializer.serialize_str(stringify!($variant)),
-                ]
-                [
-                    $($acc_de)*
-                    stringify!($variant) => Ok([<$parent Type>]::$variant),
-                ]
-                $parent ($($parent_meta)*)
-                $($rest)*
-            );
-        }
-    };
-
-    // Skip comma
-    (@collect_with_flag ($exhaustive:tt) [$($acc_vars:tt)*] [$($acc_descs:tt)*] [$($acc_ser:tt)*] [$($acc_de:tt)*] $parent:ident ($($parent_meta:tt)*)
-        ,
-        $($rest:tt)*
-    ) => {
-        types_helper!(@collect_with_flag ($exhaustive) [$($acc_vars)*] [$($acc_descs)*] [$($acc_ser)*] [$($acc_de)*] $parent ($($parent_meta)*) $($rest)* );
+    // Node with children
+    ($name:ident ($($opts:tt)*) { $( $child:ident $( ( $($copts:tt)* ) )? $( { $($grand:tt)* } )? ),* $(,)? }) => {
+        // Pass full child info as children
+        crab_types!($name, [$($opts)*], [ $( $child $( ( $($copts)* ) )? $( { $($grand)* } )? ),* ]);
     };
 }
 
 types!(
     Identifier () {
-        Primary (description = "A primary identifier for a genealogical resource."),
-        Authority (description = "An external identifier for a resource in a system."),
+        Primary (display = "test", description = "A primary identifier for a genealogical resource."),
+        Authority (description = "An identifier for a resource in an external system."),
         Deprecated (description = "An identifier which has been replaced but remains valid for a genealogical resource.")
     }
 );
@@ -556,7 +625,7 @@ types!(
             Inquest,
             LandTranscation (display = "Land Transaction"),
             Language,
-            Living (description = "The manner in which one \"earns his living\""),
+            Living (description = "The manner in which a person earns a living."),
             MaritalStatus (display = "Marital Status"),
             Medical,
             MilitaryAward (display = "Military Award"),
