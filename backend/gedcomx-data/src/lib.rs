@@ -1,7 +1,6 @@
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::{self, Visitor};
 use std::fmt;
-use pastey::paste;
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
@@ -44,6 +43,7 @@ fn crab_types(
         name: String,
         options: TypeOptions,
         children: Vec<TypeDesc>,
+        has_braces: bool, // Track whether this was declared with {} or not
     }
 
     /// Parse bracketed options like `[exhaustive, display = "Test", description = "foo"]`
@@ -69,9 +69,23 @@ fn crab_types(
             if opt == "exhaustive" {
                 exhaustive = true;
             } else if let Some(val) = opt.strip_prefix("display =") {
-                display = Some(val.trim().trim_matches('"').to_string());
+                let trimmed = val.trim();
+                // Remove surrounding quotes if present
+                let unquoted = if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+                    &trimmed[1..trimmed.len()-1]
+                } else {
+                    trimmed
+                };
+                display = Some(unquoted.to_string());
             } else if let Some(val) = opt.strip_prefix("description =") {
-                description = Some(val.trim().trim_matches('"').to_string());
+                let trimmed = val.trim();
+                // Remove surrounding quotes if present  
+                let unquoted = if trimmed.starts_with('"') && trimmed.ends_with('"') && trimmed.len() >= 2 {
+                    &trimmed[1..trimmed.len()-1]
+                } else {
+                    trimmed
+                };
+                description = Some(unquoted.to_string());
             }
         }
 
@@ -197,9 +211,32 @@ fn crab_types(
                 .unwrap_or(token.len());
             let name = token[..name_end].trim().to_string();
 
-            // Options inside parentheses
+            // Check if this token has braces (even if empty)
+            let has_braces = token.contains('{');
+
+            // Options inside parentheses - need to find MATCHING closing paren
             let options = if let Some(start) = token.find('(') {
-                if let Some(end) = token.rfind(')') {
+                // Find the matching ')' by counting parens, respecting quotes
+                let mut paren_count = 0;
+                let mut in_quotes = false;
+                let mut end_pos = None;
+                
+                for (i, c) in token[start..].char_indices() {
+                    match c {
+                        '"' => in_quotes = !in_quotes,
+                        '(' if !in_quotes => paren_count += 1,
+                        ')' if !in_quotes => {
+                            paren_count -= 1;
+                            if paren_count == 0 {
+                                end_pos = Some(start + i);
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                
+                if let Some(end) = end_pos {
                     parse_bracketed_opts(&token[start + 1..end])
                 } else {
                     TypeOptions { display: None, description: None, exhaustive: false }
@@ -219,7 +256,7 @@ fn crab_types(
                 vec![]
             };
 
-            TypeDesc { name, options, children }
+            TypeDesc { name, options, children, has_braces }
         }).collect()
     }
 
@@ -232,6 +269,7 @@ fn crab_types(
         name: parent_name.to_string(),
         options: parent_options,
         children,
+        has_braces: true, // Root always has braces
     };
 
     fn generate_enums(desc: &TypeDesc, is_root: bool) -> String {
@@ -242,10 +280,16 @@ fn crab_types(
             output.push_str(&generate_enums(child, false));
         }
 
-        // 2️⃣ Skip leaves (no children) for enum generation, but NOT if this is a root type
-        // Root types are explicitly defined with types!() macro, even if they have no children
-        if desc.children.is_empty() && !is_root {
-            return output;
+        // 2️⃣ Determine if this node should generate an enum
+        // - TRUE LEAVES (no braces): Don't generate enum (e.g., CharacterRegion)
+        // - EMPTY BRANCHES (empty braces {}): Generate empty enum with just Other (e.g., Degree {})
+        // - NON-EMPTY BRANCHES: Generate enum with children
+        // - ROOT TYPES: Always generate (even if no children)
+        
+        let is_true_leaf = desc.children.is_empty() && !desc.has_braces && !is_root;
+        
+        if is_true_leaf {
+            return output; // Skip true leaves
         }
 
         // 3️⃣ Generate enum for this node
@@ -274,12 +318,14 @@ fn crab_types(
                     } else {
                         format!("/// {}\n        ", doc)
                     };
-                    if child.children.is_empty() {
-                        format!("{}{}", doc_comment, child.name)
-                    } else {
+                    // Only include child type if it has braces (is a branch, not a leaf)
+                    let variant = if child.has_braces {
                         let child_type_name = format!("{}Type", child.name);
-                        format!("{}{}({})", doc_comment, child.name, child_type_name)
-                    }
+                        format!("{}({})", child.name, child_type_name)
+                    } else {
+                        child.name.clone()
+                    };
+                    format!("{}{}", doc_comment, variant)
                 }).collect::<Vec<_>>().join(",\n        ")
             }
         } else {
@@ -295,12 +341,14 @@ fn crab_types(
                     } else {
                         format!("/// {}\n        ", doc)
                     };
-                    if child.children.is_empty() {
-                        format!("{}{}", doc_comment, child.name)
-                    } else {
+                    // Only include child type if it has braces (is a branch, not a leaf)
+                    let variant = if child.has_braces {
                         let child_type_name = format!("{}Type", child.name);
-                        format!("{}{}({})", doc_comment, child.name, child_type_name)
-                    }
+                        format!("{}({})", child.name, child_type_name)
+                    } else {
+                        child.name.clone()
+                    };
+                    format!("{}{}", doc_comment, variant)
                 }).collect::<Vec<_>>();
 
                 variant_strings.push("/// Catch-all variant for user-defined values.\n        Other(String)".to_string());
@@ -310,8 +358,8 @@ fn crab_types(
 
         // 4️⃣ Generate child descriptors recursively
         let child_descriptors: Vec<String> = desc.children.iter().map(|child| {
-            if child.children.is_empty() {
-                // Leaf → just describe the leaf
+            if !child.has_braces {
+                // True leaf → just describe the leaf
                 let display_escaped = child.options.display.as_deref().unwrap_or("").replace("\\", "\\\\").replace("\"", "\\\"");
                 let description_escaped = child.options.description.as_deref().unwrap_or("").replace("\\", "\\\\").replace("\"", "\\\"");
                 format!(
@@ -322,7 +370,7 @@ fn crab_types(
                     child.options.exhaustive
                 )
             } else {
-                // Nested child → call descriptor recursively
+                // Branch (even if empty) → call descriptor recursively
                 let child_type_name = format!("{}Type", child.name);
                 format!("{}::descriptor()", child_type_name)
             }
@@ -368,7 +416,7 @@ fn crab_types(
             // Build match arms - need to handle both simple and tuple variants
             let known_matches = desc.children.iter()
                 .map(|child| {
-                    if child.children.is_empty() {
+                    if !child.has_braces {
                         format!(r#""{}" => Ok({enum_name}::{}),"#, child.name, child.name, enum_name=enum_name)
                     } else {
                         // For nested types, we can't deserialize them from a simple string
@@ -383,7 +431,7 @@ fn crab_types(
                 r#"
                     impl serde::Serialize for {enum_name} {{
                         fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-                        where S: serde::Serializer {{
+                        where S: Serializer {{
                             match self {{
                                 {enum_name}::Other(s) => serializer.serialize_str(s),
                                 _ => {{
@@ -397,7 +445,7 @@ fn crab_types(
 
                     impl<'de> serde::Deserialize<'de> for {enum_name} {{
                         fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-                        where D: serde::Deserializer<'de> {{
+                        where D: Deserializer<'de> {{
                             struct EnumVisitor;
                             impl<'de> serde::de::Visitor<'de> for EnumVisitor {{
                                 type Value = {enum_name};
@@ -671,8 +719,8 @@ types!(
             Mission,
             MoveFrom (display = "Move From"),
             MoveTo (display = "Move To"),
-            MultipleBirth (description = "Denotes this person was a twin, triple, etc.", display = "Multiple Birth"),
-            NationalId (description = "For example, a Social Security Number.", display = "National ID"),
+            MultipleBirth (display = "Multiple Birth", description = "Denotes this person was a twin, triple, etc."),
+            NationalId (display = "National ID", description = "For example, a Social Security Number."),
             Nationality,
             Naturalization,
             NumberOfChildren (display = "Number of Children"),
@@ -715,7 +763,7 @@ types!(
             ParentChildFact () {
                 AdoptiveParent (display = "Adoptive Parent"),
                 BiologicalParent (display = "Biological Parent"),
-                ChildOrder (description = "The number child this is for the parent.", display = "Child Order"),
+                ChildOrder (display = "Child Order", description = "The number child this is for the parent."),
                 EnteringHeir (display = "Entering Heir"),
                 ExitingHeir (display = "Exiting Heir"),
                 FosterParent (display = "Foster Parent"),
