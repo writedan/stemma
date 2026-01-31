@@ -1,5 +1,3 @@
-#![recursion_limit="256"] // necessary because types!() is recursive
-
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use serde::de::{self, Visitor};
 use std::fmt;
@@ -467,10 +465,47 @@ pub struct TextValue {
     pub value: String,
 }
 
+types!(
+    Qualifier () {
+        SourceReferenceQualifier () {
+            CharacterRegion,
+            RectangleRegion,
+            TimeRegion,
+            Page
+        },
+        FactQualifier () {
+            Age,
+            Cause,
+            Religion,
+            Transport,
+            NonConsensual
+        },
+        NamePartQualifier () {
+            Title,
+            Primary,
+            Secondary,
+            Middle,
+            Familiar,
+            Religious,
+            Family,
+            Maiden,
+            Patronymic,
+            Matronymic,
+            Geographic,
+            Occupational,
+            Characteristic,
+            Postnom,
+            Particle,
+            RootName
+        }
+    }
+);
+
+/// Generic parameter `T` **must** be in the [`QualifierType`] hierarchy.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct Qualifier {
-    pub name: String,
+pub struct Qualifier<T> {
+    pub r#type: T,
     pub value: Option<String>,
 }
 
@@ -539,7 +574,7 @@ types!(
 pub struct NamePart {
     pub r#type: Option<NamePartType>,
     pub value: String,
-    pub qualifiers: Vec<Qualifier>,
+    pub qualifiers: Vec<Qualifier<NamePartQualifierType>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -693,6 +728,7 @@ types!(
     }
 );
 
+/// Generic parameter `T` **must** be in the [`FactType`] hierarchy.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Fact<T> {
@@ -700,7 +736,7 @@ pub struct Fact<T> {
     pub date: Option<Date>,
     pub place: Option<PlaceReference>,
     pub value: Option<String>,
-    pub qualifiers: Vec<Qualifier>,
+    pub qualifiers: Vec<Qualifier<FactQualifierType>>,
     #[serde(flatten)]
     pub conclusion: Conclusion,
 }
@@ -754,7 +790,7 @@ pub struct Conclusion {
 pub struct SourceReference {
     pub description: Box<SourceDescription>,
     pub attribution: Option<Attribution>,
-    pub qualifiers: Vec<Qualifier>,
+    pub qualifiers: Vec<Qualifier<SourceReferenceQualifierType>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
