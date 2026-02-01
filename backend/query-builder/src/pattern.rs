@@ -298,7 +298,7 @@ impl Query {
     }
 
     #[cfg(feature = "cypher")]
-    pub fn to_cypher_query(&self) -> String {
+    pub fn as_cypher(&self) -> String {
         crate::cypher::to_cypher(self)
     }
 }
