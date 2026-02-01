@@ -3,7 +3,7 @@ use std::fmt::Write;
 use std::collections::HashMap;
 
 /// Converts a Query into a Cypher string
-pub fn to_cypher(query: &Query) -> String {
+pub(crate) fn to_cypher(query: &Query) -> String {
     let mut s = String::new();
 
     for clause in &query.clauses {
