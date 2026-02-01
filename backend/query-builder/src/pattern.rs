@@ -166,10 +166,6 @@ pub enum Expression {
     Function { name: String, args: Vec<Expression> },
 }
 
-// ============================================================================
-// WITH / SET / RETURN
-// ============================================================================
-
 #[derive(Debug, Clone)]
 pub struct WithClause {
     pub items: Vec<WithItem>,
@@ -263,7 +259,6 @@ impl Query {
         self
     }
 
-    /// Add a parameter to the query
     pub fn param(mut self, name: &str, value: PropertyValue) -> Self {
         self.parameters.insert(name.to_string(), value);
         self

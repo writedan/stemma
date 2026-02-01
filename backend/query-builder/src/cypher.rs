@@ -1,8 +1,7 @@
-use crate::*;
+use crate::pattern::*;
 use std::fmt::Write;
 use std::collections::HashMap;
 
-/// Converts a Query into a Cypher string
 pub(crate) fn to_cypher(query: &Query) -> String {
     let mut s = String::new();
 
@@ -19,10 +18,6 @@ pub(crate) fn to_cypher(query: &Query) -> String {
 
     s.trim().to_string()
 }
-
-// -----------------------------------------------------------------------------
-// MATCH BLOCK
-// -----------------------------------------------------------------------------
 
 fn render_match_block(block: &MatchBlock) -> String {
     let mut s = block.patterns.iter()
@@ -57,7 +52,6 @@ fn render_node_pattern(node: &NodePattern) -> String {
     s
 }
 
-// Full relation pattern for MATCH clause: includes nodes
 fn render_relation_pattern_full(rel: &RelationPattern) -> String {
     let mut s = String::new();
     s.push('(');
@@ -78,7 +72,6 @@ fn render_relation_pattern_full(rel: &RelationPattern) -> String {
     s
 }
 
-// Relation pattern for paths: only renders the relation itself (nodes rendered separately)
 fn render_relation_pattern(rel: &RelationPattern) -> String {
     let mut s = String::new();
     s.push_str(match rel.direction { Direction::Outgoing => "-", Direction::Incoming => "<-", Direction::Either => "-" });
@@ -107,10 +100,6 @@ fn render_path_pattern(path: &PathPattern) -> String {
 
     s
 }
-
-// -----------------------------------------------------------------------------
-// EXPRESSIONS
-// -----------------------------------------------------------------------------
 
 fn render_expression(expr: &Expression) -> String {
     match expr {
@@ -165,10 +154,6 @@ fn render_literal(l: &PropertyValueOrParam) -> String {
     }
 }
 
-// -----------------------------------------------------------------------------
-// PROPERTIES
-// -----------------------------------------------------------------------------
-
 fn render_properties(props: &HashMap<String, PropertyValueOrParam>) -> String {
     let pairs = props.iter()
         .map(|(k, v)| format!("{}: {}", k, render_literal(v)))
@@ -176,10 +161,6 @@ fn render_properties(props: &HashMap<String, PropertyValueOrParam>) -> String {
         .join(", ");
     format!("{{{}}}", pairs)
 }
-
-// -----------------------------------------------------------------------------
-// RETURN / WITH / SET
-// -----------------------------------------------------------------------------
 
 fn render_return_clause(ret: &ReturnClause) -> String {
     let mut s = ret.items.iter()
