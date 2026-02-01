@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+/// Container for the different values a property may have.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertyValue {
     String(String),
@@ -13,6 +14,9 @@ pub enum PropertyValue {
     Null,
 }
 
+/// Container for expressing either a literal [`PropertyValue`] or a parameter which the database will transform into a value.
+///
+/// This is not a variant of `PropertyValue` since we will only expect resolved values at the runtime stage.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertyValueOrParam {
     Literal(PropertyValue),
@@ -55,6 +59,7 @@ impl From<PropertyValue> for PropertyValueOrParam {
     }
 }
 
+/// A [`Query`] part containing some [`MatchPattern`]s which are constrained by [`WhereClause`]s.
 #[derive(Debug, Clone)]
 pub struct MatchBlock {
     pub patterns: Vec<MatchPattern>,
@@ -62,8 +67,13 @@ pub struct MatchBlock {
 }
 
 impl MatchBlock {
-    pub fn new(patterns: Vec<MatchPattern>) -> Self {
-        Self { patterns, where_clause: None }
+    pub fn new() -> Self {
+        Self { patterns: Vec::new(), where_clause: None }
+    }
+
+    pub fn r#match(mut self, pattern: MatchPattern) -> Self {
+        self.patterns.push(pattern);
+        self
     }
 
     pub fn where_clause(mut self, expr: Expression) -> Self {
@@ -72,6 +82,7 @@ impl MatchBlock {
     }
 }
 
+/// A pattern which a [`Query`] can match on.
 #[derive(Debug, Clone)]
 pub enum MatchPattern {
     Node(NodePattern),
@@ -79,6 +90,7 @@ pub enum MatchPattern {
     Path(PathPattern),
 }
 
+/// The parts of a [`Node`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct NodePattern {
     pub variable: Option<String>,
@@ -86,6 +98,7 @@ pub struct NodePattern {
     pub properties: HashMap<String, PropertyValueOrParam>,
 }
 
+/// The parts of a [`Relation`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct RelationPattern {
     pub variable: Option<String>,
@@ -97,12 +110,14 @@ pub struct RelationPattern {
     pub length: Option<RelationLength>,
 }
 
+/// The parts of a [`Path`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct PathPattern {
     pub variable: Option<String>,
     pub segments: Vec<PathSegmentPattern>,
 }
 
+/// The parts of a [`PathSegment`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct PathSegmentPattern {
     pub from: NodePattern,
@@ -110,13 +125,18 @@ pub struct PathSegmentPattern {
     pub to: NodePattern,
 }
 
+/// The direction by which the two [`Node`]s are related in a [`RelationPattern`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
+    /// Flows to -> from
     Outgoing,
+    /// Flows to <- from
     Incoming,
+    /// Flows to <-> from
     Either,
 }
 
+/// The number of hops between two [`Node`]s in a [`RelationPattern`].
 #[derive(Debug, Clone)]
 pub struct RelationLength {
     pub min: Option<usize>,
@@ -127,8 +147,21 @@ impl RelationLength {
     pub fn any() -> Self {
         Self { min: None, max: None }
     }
+
+    pub fn max(max: usize) -> Self {
+        Self { min: None, max: Some(max) }
+    }
+
+    pub fn min(min: usize) -> Self {
+        Self { min: Some(min), max: None }
+    }
+
+    pub fn len(min: usize, max: usize) -> Self {
+        Self { min: Some(min), max: Some(max) }
+    }
 }
 
+/// Any sort of expression which may be included in a [`Query`].
 #[derive(Debug, Clone)]
 pub enum Expression {
     Variable(String),

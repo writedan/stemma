@@ -1,8 +1,6 @@
-use std::collections::HashMap;
+pub mod pattern;
+pub mod runtime;
 
-mod pattern;
-mod runtime;
-mod macros;
 #[cfg(feature = "cypher")]
 mod cypher;
 #[cfg(test)]
