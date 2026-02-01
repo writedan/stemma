@@ -342,4 +342,9 @@ impl Query {
         self.parameters.insert(name.to_string(), value);
         self
     }
+
+    #[cfg(feature = "cypher")]
+    pub fn to_cypher_query(&self) -> String {
+        crate::cypher::to_cypher(self)
+    }
 }
