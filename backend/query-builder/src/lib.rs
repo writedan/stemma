@@ -1,18 +1,20 @@
 use std::collections::HashMap;
 
 mod macros;
+#[cfg(feature = "cypher")]
+mod cypher;
 #[cfg(test)]
 mod tests;
 
 // ============================================================================
-// Runtime Graph Types (ALL FIELDS REQUIRED)
+// Runtime Graph Types
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: NodeId,
     pub label: String,
-    pub properties: HashMap<String, PropertyValue>,
+    pub properties: HashMap<String, PropertyValueOrParam>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -24,7 +26,7 @@ pub struct Relation {
     pub label: String,
     pub from: NodeId,
     pub to: NodeId,
-    pub properties: HashMap<String, PropertyValue>,
+    pub properties: HashMap<String, PropertyValueOrParam>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -43,7 +45,7 @@ pub struct PathSegment {
 }
 
 // ============================================================================
-// Property Values
+// Property Values & Parameters
 // ============================================================================
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,45 +61,58 @@ pub enum PropertyValue {
     Null,
 }
 
-impl From<&str> for PropertyValue {
+/// Can be a literal or a parameter reference
+#[derive(Debug, Clone, PartialEq)]
+pub enum PropertyValueOrParam {
+    Literal(PropertyValue),
+    Parameter(String),
+}
+
+impl From<&str> for PropertyValueOrParam {
     fn from(v: &str) -> Self {
-        Self::String(v.to_string())
+        Self::Literal(PropertyValue::String(v.to_string()))
     }
 }
 
-impl From<String> for PropertyValue {
+impl From<String> for PropertyValueOrParam {
     fn from(v: String) -> Self {
-        Self::String(v)
+        Self::Literal(PropertyValue::String(v))
     }
 }
 
-impl From<i64> for PropertyValue {
+impl From<i64> for PropertyValueOrParam {
     fn from(v: i64) -> Self {
-        Self::Integer(v)
+        Self::Literal(PropertyValue::Integer(v))
     }
 }
 
-impl From<f64> for PropertyValue {
+impl From<f64> for PropertyValueOrParam {
     fn from(v: f64) -> Self {
-        Self::Float(v)
+        Self::Literal(PropertyValue::Float(v))
     }
 }
 
-impl From<bool> for PropertyValue {
+impl From<bool> for PropertyValueOrParam {
     fn from(v: bool) -> Self {
-        Self::Boolean(v)
+        Self::Literal(PropertyValue::Boolean(v))
+    }
+}
+
+impl From<PropertyValue> for PropertyValueOrParam {
+    fn from(v: PropertyValue) -> Self {
+        Self::Literal(v)
     }
 }
 
 // ============================================================================
-// MATCH-TIME PATTERNS (NOTHING REQUIRED)
+// MATCH PATTERNS
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub struct NodePattern {
     pub variable: Option<String>,
     pub label: Option<String>,
-    pub properties: HashMap<String, PropertyValue>,
+    pub properties: HashMap<String, PropertyValueOrParam>,
 }
 
 #[derive(Debug, Clone)]
@@ -107,7 +122,7 @@ pub struct RelationPattern {
     pub from: Option<String>,
     pub to: Option<String>,
     pub direction: Direction,
-    pub properties: HashMap<String, PropertyValue>,
+    pub properties: HashMap<String, PropertyValueOrParam>,
     pub length: Option<RelationLength>,
 }
 
@@ -144,7 +159,16 @@ impl RelationLength {
 }
 
 // ============================================================================
-// Query Structure
+// WHERE CLAUSE
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct WhereClause {
+    pub expression: Expression,
+}
+
+// ============================================================================
+// QUERY STRUCTURE
 // ============================================================================
 
 #[derive(Debug, Clone)]
@@ -162,10 +186,26 @@ pub enum QueryClause {
     Return(ReturnClause),
 }
 
+// ============================================================================
+// MATCH BLOCK
+// ============================================================================
+
 #[derive(Debug, Clone)]
 pub struct MatchBlock {
     pub patterns: Vec<MatchPattern>,
     pub where_clause: Option<WhereClause>,
+}
+
+impl MatchBlock {
+    pub fn new(patterns: Vec<MatchPattern>) -> Self {
+        Self { patterns, where_clause: None }
+    }
+
+    /// Attach a WHERE clause
+    pub fn where_clause(mut self, expr: Expression) -> Self {
+        self.where_clause = Some(WhereClause { expression: expr });
+        self
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -176,27 +216,21 @@ pub enum MatchPattern {
 }
 
 // ============================================================================
-// EXPRESSIONS (FULL CYPHER CORE)
+// EXPRESSIONS
 // ============================================================================
 
 #[derive(Debug, Clone)]
 pub enum Expression {
-    // Values
     Variable(String),
-    Property {
-        variable: String,
-        property: String,
-    },
-    Literal(PropertyValue),
+    Property { variable: String, property: String },
+    Literal(PropertyValueOrParam),
     Parameter(String),
 
-    // Arithmetic
     Add(Box<Expression>, Box<Expression>),
     Sub(Box<Expression>, Box<Expression>),
     Mul(Box<Expression>, Box<Expression>),
     Div(Box<Expression>, Box<Expression>),
 
-    // Comparison
     Eq(Box<Expression>, Box<Expression>),
     Neq(Box<Expression>, Box<Expression>),
     Lt(Box<Expression>, Box<Expression>),
@@ -204,56 +238,27 @@ pub enum Expression {
     Gt(Box<Expression>, Box<Expression>),
     Gte(Box<Expression>, Box<Expression>),
 
-    // Boolean
     And(Box<Expression>, Box<Expression>),
     Or(Box<Expression>, Box<Expression>),
     Not(Box<Expression>),
 
-    // Collections
-    Nodes(Box<Expression>),          // nodes(p)
-    Length(Box<Expression>),         // length(p)
+    Nodes(Box<Expression>),
+    Length(Box<Expression>),
 
-    // Quantified predicates
-    All {
-        variable: String,
-        collection: Box<Expression>,
-        predicate: Box<Expression>,
-    },
-    Any {
-        variable: String,
-        collection: Box<Expression>,
-        predicate: Box<Expression>,
-    },
-    Single {
-        variable: String,
-        collection: Box<Expression>,
-        predicate: Box<Expression>,
-    },
-    None {
-        variable: String,
-        collection: Box<Expression>,
-        predicate: Box<Expression>,
-    },
+    All { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
+    Any { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
+    Single { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
+    None { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
 
-    // Aggregates
     Count(Box<Expression>),
     Collect(Box<Expression>),
 
-    // Function call (escape hatch)
-    Function {
-        name: String,
-        args: Vec<Expression>,
-    },
+    Function { name: String, args: Vec<Expression> },
 }
 
 // ============================================================================
-// WHERE / WITH / SET / RETURN
+// WITH / SET / RETURN
 // ============================================================================
-
-#[derive(Debug, Clone)]
-pub struct WhereClause {
-    pub expression: Expression,
-}
 
 #[derive(Debug, Clone)]
 pub struct WithClause {
@@ -275,15 +280,8 @@ pub struct SetClause {
 
 #[derive(Debug, Clone)]
 pub enum SetOperation {
-    Property {
-        variable: String,
-        property: String,
-        value: Expression,
-    },
-    Label {
-        variable: String,
-        label: String,
-    },
+    Property { variable: String, property: String, value: Expression },
+    Label { variable: String, label: String },
 }
 
 #[derive(Debug, Clone)]
@@ -311,32 +309,37 @@ pub struct OrderBy {
 
 impl Query {
     pub fn new() -> Self {
-        Self {
-            clauses: Vec::new(),
-            parameters: HashMap::new(),
-        }
+        Self { clauses: Vec::new(), parameters: HashMap::new() }
     }
 
-    pub fn r#match(mut self, patterns: Vec<MatchPattern>) -> Self {
-        self.clauses.push(QueryClause::Match(MatchBlock {
-            patterns,
-            where_clause: None,
-        }));
+    pub fn r#match(mut self, block: MatchBlock) -> Self {
+        self.clauses.push(QueryClause::Match(block));
         self
     }
 
-    pub fn where_clause(mut self, expr: Expression) -> Self {
-        match self.clauses.last_mut() {
-            Some(QueryClause::Match(b)) | Some(QueryClause::OptionalMatch(b)) => {
-                b.where_clause = Some(WhereClause { expression: expr });
-            }
-            _ => panic!("WHERE must follow MATCH"),
-        }
+    pub fn optional_match(mut self, block: MatchBlock) -> Self {
+        self.clauses.push(QueryClause::OptionalMatch(block));
+        self
+    }
+
+    pub fn with(mut self, clause: WithClause) -> Self {
+        self.clauses.push(QueryClause::With(clause));
+        self
+    }
+
+    pub fn set(mut self, clause: SetClause) -> Self {
+        self.clauses.push(QueryClause::Set(clause));
         self
     }
 
     pub fn r#return(mut self, clause: ReturnClause) -> Self {
         self.clauses.push(QueryClause::Return(clause));
+        self
+    }
+
+    /// Add a parameter to the query
+    pub fn param(mut self, name: &str, value: PropertyValue) -> Self {
+        self.parameters.insert(name.to_string(), value);
         self
     }
 }
