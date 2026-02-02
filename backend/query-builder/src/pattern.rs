@@ -1,6 +1,10 @@
 use std::collections::HashMap;
 
-/// Container for the different values a property may have.
+/* ============================
+ * Property values
+ * ============================
+ */
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertyValue {
     String(String),
@@ -14,9 +18,6 @@ pub enum PropertyValue {
     Null,
 }
 
-/// Container for expressing either a literal [`PropertyValue`] or a parameter which the database will transform into a value.
-///
-/// This is not a variant of `PropertyValue` since we will only expect resolved values at the runtime stage.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PropertyValueOrParam {
     Literal(PropertyValue),
@@ -59,38 +60,122 @@ impl From<PropertyValue> for PropertyValueOrParam {
     }
 }
 
-/// A [`Query`] part containing some [`MatchPattern`]s which are constrained by [`WhereClause`]s.
+/* ============================
+ * Query (PUBLIC API)
+ * ============================
+ */
+
 #[derive(Debug, Clone)]
-pub struct MatchBlock {
-    pub patterns: Vec<MatchPattern>,
-    pub where_clause: Option<WhereClause>,
+pub struct Query {
+    steps: Vec<QueryStep>,
+    parameters: HashMap<String, PropertyValue>,
 }
 
-impl MatchBlock {
+impl Query {
     pub fn new() -> Self {
-        Self { patterns: Vec::new(), where_clause: None }
+        Self {
+            steps: Vec::new(),
+            parameters: HashMap::new(),
+        }
     }
 
-    pub fn r#match(mut self, pattern: MatchPattern) -> Self {
-        self.patterns.push(pattern);
+    pub fn expand(mut self, step: ExpandStep) -> Self {
+        self.steps.push(QueryStep::Expand(step));
         self
     }
 
-    pub fn where_clause(mut self, expr: Expression) -> Self {
-        self.where_clause = Some(WhereClause { expression: expr });
+    pub fn filter(mut self, expr: Expression) -> Self {
+        self.steps.push(QueryStep::Filter(expr));
         self
+    }
+
+    pub fn project(mut self, projection: Projection) -> Self {
+        self.steps.push(QueryStep::Project(projection));
+        self
+    }
+
+    pub fn set(mut self, clause: SetClause) -> Self {
+        self.steps.push(QueryStep::Set(clause));
+        self
+    }
+
+    pub fn param(mut self, name: &str, value: PropertyValue) -> Self {
+        self.parameters.insert(name.to_string(), value);
+        self
+    }
+
+    pub(crate) fn lower(&self) -> LogicalPlan {
+        let mut plan = LogicalPlan::Start;
+
+        for step in &self.steps {
+            plan = match step {
+                QueryStep::Expand(step) => LogicalPlan::Expand {
+                    input: Box::new(plan),
+                    pattern: step.pattern.clone(),
+                    optional: step.optional,
+                },
+
+                QueryStep::Filter(expr) => LogicalPlan::Filter {
+                    input: Box::new(plan),
+                    predicate: expr.clone(),
+                },
+
+                QueryStep::Project(proj) => LogicalPlan::Project {
+                    input: Box::new(plan),
+                    projection: proj.clone(),
+                },
+
+                QueryStep::Set(set) => LogicalPlan::Set {
+                    input: Box::new(plan),
+                    operations: set.operations.clone(),
+                },
+            };
+        }
+
+        plan
+    }
+
+    pub(crate) fn parameters(&self) -> &HashMap<String, PropertyValue> {
+        &self.parameters
     }
 }
 
-/// A pattern which a [`Query`] can match on.
+/* ============================
+ * Query steps (semantic, not Cypher)
+ * ============================
+ */
+
 #[derive(Debug, Clone)]
-pub enum MatchPattern {
-    Node(NodePattern),
-    Relation(RelationPattern),
-    Path(PathPattern),
+enum QueryStep {
+    Expand(ExpandStep),
+    Filter(Expression),
+    Project(Projection),
+    Set(SetClause),
 }
 
-/// The parts of a [`Node`] which can be matched on.
+/* ============================
+ * Expansion (MATCH / OPTIONAL MATCH)
+ * ============================
+ */
+
+#[derive(Debug, Clone)]
+pub struct ExpandStep {
+    pub pattern: Pattern,
+    pub optional: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Pattern {
+    pub nodes: Vec<NodePattern>,
+    pub relations: Vec<RelationPattern>,
+    pub paths: Vec<PathPattern>,
+}
+
+/* ============================
+ * Patterns
+ * ============================
+ */
+
 #[derive(Debug, Clone)]
 pub struct NodePattern {
     pub variable: Option<String>,
@@ -98,7 +183,6 @@ pub struct NodePattern {
     pub properties: HashMap<String, PropertyValueOrParam>,
 }
 
-/// The parts of a [`Relation`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct RelationPattern {
     pub variable: Option<String>,
@@ -110,14 +194,12 @@ pub struct RelationPattern {
     pub length: Option<RelationLength>,
 }
 
-/// The parts of a [`Path`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct PathPattern {
     pub variable: Option<String>,
     pub segments: Vec<PathSegmentPattern>,
 }
 
-/// The parts of a [`PathSegment`] which can be matched on.
 #[derive(Debug, Clone)]
 pub struct PathSegmentPattern {
     pub from: NodePattern,
@@ -125,43 +207,42 @@ pub struct PathSegmentPattern {
     pub to: NodePattern,
 }
 
-/// The direction by which the two [`Node`]s are related in a [`RelationPattern`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    /// Flows to -> from
     Outgoing,
-    /// Flows to <- from
     Incoming,
-    /// Flows to <-> from
     Either,
 }
 
-/// The number of hops between two [`Node`]s in a [`RelationPattern`].
 #[derive(Debug, Clone)]
 pub struct RelationLength {
     pub min: Option<usize>,
     pub max: Option<usize>,
 }
 
-impl RelationLength {
-    pub fn any() -> Self {
-        Self { min: None, max: None }
-    }
+/* ============================
+ * Projection (WITH / RETURN)
+ * ============================
+ */
 
-    pub fn max(max: usize) -> Self {
-        Self { min: None, max: Some(max) }
-    }
-
-    pub fn min(min: usize) -> Self {
-        Self { min: Some(min), max: None }
-    }
-
-    pub fn len(min: usize, max: usize) -> Self {
-        Self { min: Some(min), max: Some(max) }
-    }
+#[derive(Debug, Clone)]
+pub struct Projection {
+    pub items: Vec<ProjectionItem>,
+    pub distinct: bool,
+    pub order_by: Vec<OrderBy>,
 }
 
-/// Any sort of expression which may be included in a [`Query`].
+#[derive(Debug, Clone)]
+pub struct ProjectionItem {
+    pub expression: Expression,
+    pub alias: Option<String>,
+}
+
+/* ============================
+ * Expressions (semantic IR)
+ * ============================
+ */
+
 #[derive(Debug, Clone)]
 pub enum Expression {
     Variable(String),
@@ -188,29 +269,40 @@ pub enum Expression {
     Nodes(Box<Expression>),
     Length(Box<Expression>),
 
-    All { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
-    Any { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
-    Single { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
-    None { variable: String, collection: Box<Expression>, predicate: Box<Expression> },
+    All {
+        variable: String,
+        collection: Box<Expression>,
+        predicate: Box<Expression>,
+    },
+    Any {
+        variable: String,
+        collection: Box<Expression>,
+        predicate: Box<Expression>,
+    },
+    Single {
+        variable: String,
+        collection: Box<Expression>,
+        predicate: Box<Expression>,
+    },
+    None {
+        variable: String,
+        collection: Box<Expression>,
+        predicate: Box<Expression>,
+    },
 
     Count(Box<Expression>),
     Collect(Box<Expression>),
 
-    Function { name: String, args: Vec<Expression> },
+    Function {
+        name: String,
+        args: Vec<Expression>,
+    },
 }
 
-#[derive(Debug, Clone)]
-pub struct WithClause {
-    pub items: Vec<WithItem>,
-    pub where_clause: Option<WhereClause>,
-    pub distinct: bool,
-}
-
-#[derive(Debug, Clone)]
-pub struct WithItem {
-    pub expression: Expression,
-    pub alias: String,
-}
+/* ============================
+ * Mutations
+ * ============================
+ */
 
 #[derive(Debug, Clone)]
 pub struct SetClause {
@@ -219,22 +311,21 @@ pub struct SetClause {
 
 #[derive(Debug, Clone)]
 pub enum SetOperation {
-    Property { variable: String, property: String, value: Expression },
-    Label { variable: String, label: String },
+    Property {
+        variable: String,
+        property: String,
+        value: Expression,
+    },
+    Label {
+        variable: String,
+        label: String,
+    },
 }
 
-#[derive(Debug, Clone)]
-pub struct ReturnClause {
-    pub items: Vec<ReturnItem>,
-    pub distinct: bool,
-    pub order_by: Vec<OrderBy>,
-}
-
-#[derive(Debug, Clone)]
-pub struct ReturnItem {
-    pub expression: Expression,
-    pub alias: Option<String>,
-}
+/* ============================
+ * Ordering
+ * ============================
+ */
 
 #[derive(Debug, Clone)]
 pub struct OrderBy {
@@ -242,63 +333,33 @@ pub struct OrderBy {
     pub ascending: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct WhereClause {
-    pub expression: Expression,
-}
+/* ============================
+ * INTERNAL: Logical Plan
+ * ============================
+ */
 
 #[derive(Debug, Clone)]
-pub struct Query {
-    pub clauses: Vec<QueryClause>,
-    pub parameters: HashMap<String, PropertyValue>,
-}
+pub(crate) enum LogicalPlan {
+    Start,
 
-#[derive(Debug, Clone)]
-pub enum QueryClause {
-    Match(MatchBlock),
-    OptionalMatch(MatchBlock),
-    With(WithClause),
-    Set(SetClause),
-    Return(ReturnClause),
-}
+    Expand {
+        input: Box<LogicalPlan>,
+        pattern: Pattern,
+        optional: bool,
+    },
 
-impl Query {
-    pub fn new() -> Self {
-        Self { clauses: Vec::new(), parameters: HashMap::new() }
-    }
+    Filter {
+        input: Box<LogicalPlan>,
+        predicate: Expression,
+    },
 
-    pub fn r#match(mut self, block: MatchBlock) -> Self {
-        self.clauses.push(QueryClause::Match(block));
-        self
-    }
+    Project {
+        input: Box<LogicalPlan>,
+        projection: Projection,
+    },
 
-    pub fn optional_match(mut self, block: MatchBlock) -> Self {
-        self.clauses.push(QueryClause::OptionalMatch(block));
-        self
-    }
-
-    pub fn with(mut self, clause: WithClause) -> Self {
-        self.clauses.push(QueryClause::With(clause));
-        self
-    }
-
-    pub fn set(mut self, clause: SetClause) -> Self {
-        self.clauses.push(QueryClause::Set(clause));
-        self
-    }
-
-    pub fn r#return(mut self, clause: ReturnClause) -> Self {
-        self.clauses.push(QueryClause::Return(clause));
-        self
-    }
-
-    pub fn param(mut self, name: &str, value: PropertyValue) -> Self {
-        self.parameters.insert(name.to_string(), value);
-        self
-    }
-
-    #[cfg(feature = "cypher")]
-    pub fn as_cypher(&self) -> String {
-        crate::cypher::to_cypher(self)
-    }
+    Set {
+        input: Box<LogicalPlan>,
+        operations: Vec<SetOperation>,
+    },
 }
