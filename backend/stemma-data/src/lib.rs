@@ -96,15 +96,30 @@ pub struct Source {
 #[serde(rename_all = "camelCase")]
 pub struct SourceCitation {
     pub source: Source,
+    pub identifiers: Vec1<Identifier>,
+    pub attribution: Attribution,
+    /// The regions of the [`Media`] particularly included in this citation. Leave empty if the entire source is cited.
+    ///
+    /// Qualifiers refer to the [`MediaType::Original`] media and should not be included if intended to reference regions of included media.
+    pub qualifiers: Vec<SourceReferenceQualifiers>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Conclusion {
+    pub confidence: ConfidenceLevel,
+    pub evidence: Vec<SourceCitation>,
+    pub notes: Vec<Note>,
+    pub attribution: Attribution,
     /// An analysis of the source comporting to the Genealogical Proof Standard connecting a claim to documentation.
     /// 
     /// Must be of the type [`MediaType::Abstract`]. Should not encode any other documents.
     pub analysis: Option<MediaReference>,
-    pub attribution: Attribution,
-    /// The regions of the [`Media`] particularly included in this citation.
-    ///
-    /// Qualifiers refer to the [`MediaType::Original`] media and should not be included if intended to reference regions of included media.
-    pub qualifiers: Vec<SourceReferenceQualifiers>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub enum ConfidenceLevel {
+    High, Medium, Low
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
