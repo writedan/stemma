@@ -12,6 +12,16 @@ use stemma_date::DateRepr;
 
 type timestamp = isize;
 
+//////// SECOND-ORDER COMPONENTS ////////
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TextValue {
+    pub lang: LanguageTag,
+    pub value: String
+}
+
+/// A URI which uniquely identifies a particular genealogical resource.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Identifier {
@@ -21,100 +31,77 @@ pub struct Identifier {
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum IdentifierType {
-    Primary, Deprecated
+    /// A primary [`Identifier`] which is valid and currently in use.
+    Primary, 
+    /// A deprecated [`Identifier`] which is no longer in use or has been superceded but which remains valid.
+    Deprecated,
+    /// An identifier which points to a resource on an external system.
+    Authority
 }
 
-/// A form of media which has been uploaded into the application.
+/// An uploaded document, image, audio, or audiovisual entity.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaItem {
+    pub lang: LanguageTag,
+    pub mime: String,
+    pub data: Vec<u8>,
+    pub attribution: Attribution
+}
+
+/// A collection of [`MediaItem`]s which are versions of the same resource.
+///
+/// For example, an audio recording should have a [`MediaItem`] with a MIME type of `audio/mpeg` which is marked as [`MediaType::Original`] and then might also have a transcription, which is a text document marked as [`MediaType::Transcription`].
+///
+/// In the case where no [`MediaItem`]s can be produced it is vital that the `about`, `mediator`, `publisher`, and `authors` fields are given. These will be used to generate a citation.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Media {
-    pub r#type: MediaType,
-    pub mime: String,
-    pub lang: LanguageTag,
+    pub identifiers: Vec1<Identifier>,
+    /// A title for this media as used within the application.
+    pub title: String,
+    pub notes: Vec<Note>,
     pub attribution: Attribution,
-    pub data: Vec<u8>
+    /// The [`MediaItem`]s contained in this media annotated with their [`MediaType`].
+    ///
+    /// Please refer there for details on how this is to be interpreted.
+    pub media: Vec<(MediaType, MediaItem)>,
+    /// A URI for accessing the media. 
+    pub about: Option<Uri<String>>, 
+    /// The entity which mediates access to the resource. 
+    pub mediator: Option<Agent>, 
+    /// The entity which makes available the resource. 
+    pub publisher: Option<Agent>, 
+    /// The entities which authored the resource. 
+    pub authors: Vec<Agent>, 
+    /// A URI describing the rights or license of the resource. 
+    pub rights: Option<Uri<String>>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum MediaType {
-    /// A short summary of another [`Media`] instance.
-    Abstract,
-    /// A transcription of another audio [`Media`] instance.
-    Transcription,
-    /// A translation of another audio or textual [`Media`] instance from one language into another.
-    Translation,
-    /// The original form of a [`Media`] instance.
+    /// The original form of a resource. Any reference to parts of [`Media`] are done in regards to this original.
     ///
-    /// When several [`Media`] instances are grouped in one [`MediaReference`] only one at most may be designated original.
-    ///
-    /// Not every type of media may be conducive to a digital representation or perhaps does not exist digitally. However, just because the media cannot be directly represented does not mean the other types do not apply.
+    /// Only one [`MediaItem`] marked as original may be included in [`Media`].
     Original,
-    /// A generic representation of otherwise unrepresentable media such as physical artifacts.
-    ///
-    /// This may be, in the same example, images of the artifact, or a 3D model thereof; or a DNA sequence, or anything else which encodes an otherwise ineffable reality.
-    Representation
+    /// A summary of a resource, which must be text-based.
+    Abstract,
+    /// A transcription of an audio resource, which must be text-based.
+    Transcription,
+    /// A translation of a resource.
+    Translation,
 }
 
-/// A collection of [`Media`] representing the same original.
-///
-/// If no media is actually available on a system then it must at least include information on where to locate it.
+/// Information which has been derived or interpreted from sources.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct MediaReference {
-    pub identifiers: Vec1<Identifier>,
-    pub title: String,
+pub struct Claim {
+    /// The [`RegionQualifier`] refers to the [`MediaType::Original`] [`MediaItem`], if present. If not, it refers to that of the original media which is unavailable.
+    pub sources: Vec<(RegionQualifier, Media)>,
+    pub analysis: Option<Media>,
     pub notes: Vec<Note>,
-    pub media: Vec<Media>,
-    pub attribution: Attribution,
-    /// A URI for the resource.
-    pub about: Option<Uri<String>>,
-    /// The entity which mediates access to the resource.
-    pub mediator: Option<Agent>,
-    /// The entity which makes available the resource.
-    pub publisher: Option<Agent>,
-    /// The entities which authored the resource.
-    pub authors: Vec<Agent>,
-    /// A URI describing the rights or license of the resource.
-    pub rights: Option<Uri<String>>,
-}
-
-/// The full source of a genealogical conclusion.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Source {
-    /// A reference to the [`Media`] which backs this source.
-    pub media: MediaReference,
-    /// The spatial or temporal range covered by this source.
-    ///
-    /// For example, a journal may cover a set of dates; a recording might showcase a location.
-    pub coverage: Option<Coverage>,
-    pub attribution: Attribution,
-}
-
-/// A particular part of a [`Source`] being cited towards a genealogical conclusion.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct SourceCitation {
-    pub source: Source,
-    pub identifiers: Vec1<Identifier>,
-    pub attribution: Attribution,
-    /// The regions of the [`Media`] particularly included in this citation. Leave empty if the entire source is cited.
-    ///
-    /// Qualifiers refer to the [`MediaType::Original`] media and should not be included if intended to reference regions of included media.
-    pub qualifiers: Vec<SourceReferenceQualifiers>,
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Conclusion {
     pub confidence: ConfidenceLevel,
-    pub evidence: Vec<SourceCitation>,
-    pub notes: Vec<Note>,
-    pub attribution: Attribution,
-    /// An analysis of the source comporting to the Genealogical Proof Standard connecting a claim to documentation.
-    /// 
-    /// Must be of the type [`MediaType::Abstract`]. Should not encode any other documents.
-    pub analysis: Option<MediaReference>,
+    pub attribution: Attribution
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -123,54 +110,84 @@ pub enum ConfidenceLevel {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub enum SourceReferenceQualifiers {
-    /// A region of text in a digital document running from `a` to `b` where `a` is the index of the start character and `b` is the index of the end character.
+pub enum RegionQualifier {
+    /// A region of text in a digital document beginning from a character index `a` through a character index `b`.
     CharacterRegion(usize, usize),
-    /// A rectangular region defined as the area between `(x_1, y_1)` and `(x_2, y_2)`.
+    /// A rectangular region of a digital image in the bounding box `(x_1, y_1)` through `(x_2, y_2)`.
     RectangleRegion {
         point1: (usize, usize),
         point2: (usize, usize)
     },
-    /// A region of time where `a` is the start time in miliseconds and `b` is the end time in miliseconds.
+    /// A region of time in an audio or audiovisiual recording beginning from a millisecond index `a` through a millisecond index `b`.
     TimeRegion(usize, usize),
-    /// A region of pages in a multi-page document.
-    PageRegion(usize, usize)
+    /// A region of pages in a multi-page document beginning from page `a` and going through page `b`. Pages are 1-indexed from the beginning of the document and do not account for any custom numbering in the document.
+    PageRegion(usize, usize),
+    /// The entire document.
+    Whole
 }
 
+/// Metadata pertaining to the maintainer and original contributor of genealogical data.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Attribution {
-    pub contributor: Agent,
-    pub last_modified: timestamp,
+    pub contributor: Option<Agent>,
+    pub last_modified: Option<timestamp>,
     pub change_message: Option<String>,
-    pub creator: Agent,
-    pub created: timestamp
+    pub creator: Option<Agent>,
+    pub created: Option<timestamp>
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Note {
-    pub lang: Option<LanguageTag>,
-    pub subject: Option<String>,
+    pub title: Option<String>,
     pub text: String,
     pub attribution: Attribution
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
-pub struct Coverage {
-    // TODO implement Coverage
+pub struct Date {
+    /// The date as it appears in a source.
+    pub original: TextValue,
+    /// The standardized representation of that date.
+    pub formal: DateRepr
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineAccount {
+    pub service_homepage: Uri<String>,
+    pub account_name: String
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Address {
+    pub street: Option<String>,
+    pub street2: Option<String>,
+    pub street3: Option<String>,
+    pub street4: Option<String>,
+    pub street5: Option<String>,
+    pub street6: Option<String>,
+    pub city: Option<String>,
+    pub country: Option<String>,
+    pub postal_code: Option<String>,
+    pub province: Option<String>
+}
+
+//////// FIRST-ORDER DATA ////////
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Agent {
-    // TODO fill out agent
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct TextValue {
-    pub lang: LanguageTag,
-    pub value: String
+    pub identifiers: Vec1<Identifier>,
+    pub names: Vec<TextValue>,
+    pub homepage: Option<Uri<String>>,
+    pub openid: Option<Uri<String>>,
+    pub accounts: Vec<OnlineAccount>,
+    pub emails: Vec<Uri<String>>,
+    pub phones: Vec<Uri<String>>,
+    pub addresses: Vec<Address>,
+    pub person: Option<Person>
 }
