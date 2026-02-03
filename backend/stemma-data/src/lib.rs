@@ -4,6 +4,8 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
+#![recursion_limit = "10000"]
+
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
@@ -11,6 +13,175 @@ use vec1::Vec1;
 use stemma_date::DateRepr;
 
 type timestamp = isize;
+
+//////// TYPE DESCRIPTION-GENERATION ////////
+
+/// Hierarchial type description metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeDescriptor {
+    pub name: String,
+    pub display: String,
+    pub description: String,
+    pub exhaustive: bool,
+    pub children: Vec<TypeDescriptor>,
+}
+
+/// Accessor for [`TypeDescriptor`] given a type or instance of a type.
+pub trait HasDescriptor {
+    /// Returns the type description for a Rust type.
+    fn descriptor() -> TypeDescriptor;
+    
+    /// Returns the type description for an instance of a Rust type.
+    fn get_descriptor(&self) -> TypeDescriptor {
+        Self::descriptor()
+    }
+}
+
+macro_rules! types {
+    // Entry
+    (
+        $name:ident
+        $(($($meta:tt)*))?
+        {
+            $($body:tt)*
+        }
+    ) => {
+        {
+            println!("Enum-like: {}", stringify!($name));
+
+            $(
+                types!(@parse_meta $($meta)*);
+            )?
+
+            types!(@variants $name ; $($body)*);
+        }
+    };
+
+    // Metadata parsers
+    (@parse_meta display = $disp:literal , description = $desc:literal , exhaustive) => {
+        println!("  → display:     {}", $disp);
+        println!("  → description: {}", $desc);
+        println!("  → exhaustive:  true");
+    };
+    (@parse_meta display = $disp:literal , description = $desc:literal) => {
+        println!("  → display:     {}", $disp);
+        println!("  → description: {}", $desc);
+    };
+    (@parse_meta exhaustive) => {
+        println!("  → exhaustive:  true");
+    };
+    (@parse_meta display = $disp:literal) => {
+        println!("  → display:     {}", $disp);
+    };
+    (@parse_meta) => {};
+
+    // 1. variant (meta) = [fields] 
+    (@variants $enum_name:ident ;
+        $variant:ident ($($meta:tt)*) = [ $($fields:tt)* ]
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nVariant: {}", stringify!($variant));
+        types!(@parse_meta $($meta)*);
+        types!(@fields $($fields)*);
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    // 2. variant (meta) { nested }
+    (@variants $enum_name:ident ;
+        $variant:ident ($($meta:tt)*) {
+            $($inner:tt)*
+        }
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nGroup variant (with meta): {}", stringify!($variant));
+        types!(@parse_meta $($meta)*);
+        println!("  → contains nested variants:");
+        types!(@variants $enum_name ; $($inner)*);
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    // 3. variant (meta)  
+    (@variants $enum_name:ident ;
+        $variant:ident ($($meta:tt)*)
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nVariant: {}", stringify!($variant));
+        types!(@parse_meta $($meta)*);
+        println!("  → (unit variant)");
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    // 4. variant = [fields]
+    (@variants $enum_name:ident ;
+        $variant:ident = [ $($fields:tt)* ]
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nVariant: {}", stringify!($variant));
+        types!(@fields $($fields)*);
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    // 5. variant { nested }
+    (@variants $enum_name:ident ;
+        $variant:ident {
+            $($inner:tt)*
+        }
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nGroup variant: {}", stringify!($variant));
+        println!("  → contains nested variants:");
+        types!(@variants $enum_name ; $($inner)*);
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    // 6. bare variant 
+    (@variants $enum_name:ident ;
+        $variant:ident
+        $(,)?
+        $($rest:tt)*
+    ) => {
+        println!("\nVariant: {}", stringify!($variant));
+        println!("  → (unit variant)");
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    (@variants $enum_name:ident ; ) => {};
+
+    // Allow trailing comma by recursing
+    (@variants $enum_name:ident ; , $($rest:tt)*) => {
+        types!(@variants $enum_name ; $($rest)*);
+    };
+
+    (@fields ) => {};
+    (@fields $fname:ident : $ftype:ty $(,)? ) => {
+        println!("  field: {} : {}", stringify!($fname), stringify!($ftype));
+    };
+    (@fields $fname:ident : $ftype:ty , $($more:tt)* ) => {
+        println!("  field: {} : {}", stringify!($fname), stringify!($ftype));
+        types!(@fields $($more)*);
+    };
+}
+
+#[test]
+fn main() {
+    types!(
+        Example (display = "...", description = "...", exhaustive) {
+            A (display = "Example A", description = "Description for A") = [field1: i32, field2: String]
+            B {
+                C = [x: f64]
+                D {
+                    F = [limit: (usize, usize)]
+                }
+            }
+            E (exhaustive)
+        }
+    );
+}
 
 //////// SECOND-ORDER COMPONENTS ////////
 
@@ -92,18 +263,6 @@ pub enum MediaType {
     Translation,
 }
 
-/// Information which has been derived or interpreted from sources.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Claim {
-    /// The [`RegionQualifier`] refers to the [`MediaType::Original`] [`MediaItem`], if present. If not, it refers to that of the original media which is unavailable.
-    pub sources: Vec<(RegionQualifier, Media)>,
-    pub analysis: Option<Media>,
-    pub notes: Vec<Note>,
-    pub confidence: ConfidenceLevel,
-    pub attribution: Attribution
-}
-
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum ConfidenceLevel {
     High, Medium, Low
@@ -176,6 +335,30 @@ pub struct Address {
     pub province: Option<String>
 }
 
+//////// GENEALOGICAL DATA ////////
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Subject {
+    /// Media resources for this subject besides sources.
+    pub media: Vec<(RegionQualifier, Media)>,
+    pub identifiers: Vec1<Identifier>,
+    #[serde(flatten)]
+    pub conclusion: Claim
+}
+
+/// Information which has been derived or interpreted from sources.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Claim {
+    /// The [`RegionQualifier`] refers to the [`MediaType::Original`] [`MediaItem`], if present. If not, it refers to that of the original media which is unavailable.
+    pub sources: Vec<(RegionQualifier, Media)>,
+    pub analysis: Option<Media>,
+    pub notes: Vec<Note>,
+    pub confidence: ConfidenceLevel,
+    pub attribution: Attribution
+}
+
 //////// FIRST-ORDER DATA ////////
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -191,3 +374,7 @@ pub struct Agent {
     pub addresses: Vec<Address>,
     pub person: Option<Person>
 }
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Person {}
