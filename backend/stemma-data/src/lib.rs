@@ -8,7 +8,7 @@ use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
-use gedcomx_date::DateRepr;
+use stemma_date::DateRepr;
 
 type timestamp = isize;
 

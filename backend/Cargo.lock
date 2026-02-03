@@ -609,30 +609,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gedcomx-data"
-version = "0.1.0"
-dependencies = [
- "crabtime",
- "fluent-uri",
- "gedcomx-date",
- "language-tags",
- "serde",
- "uuid",
- "vec1",
-]
-
-[[package]]
-name = "gedcomx-date"
-version = "0.1.0"
-dependencies = [
- "no-panic",
- "pastey",
- "serde",
- "serde_plain",
- "thiserror 2.0.18",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1035,28 +1011,6 @@ name = "memchr"
 version = "2.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f52b00d39961fc5b2736ea853c9cc86238e165017a493d1d5c8eac6bdc4cc273"
-
-[[package]]
-name = "middleware"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "chrono",
- "dotenv",
- "fluent-uri",
- "gedcomx-data",
- "gedcomx-date",
- "jsonwebtoken",
- "language-tags",
- "neo4rs",
- "serde",
- "serde_json",
- "serde_plain",
- "tokio",
- "uuid",
- "vec1",
-]
 
 [[package]]
 name = "mime"
@@ -1891,6 +1845,52 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stemma-data"
+version = "0.1.0"
+dependencies = [
+ "crabtime",
+ "fluent-uri",
+ "language-tags",
+ "serde",
+ "stemma-date",
+ "uuid",
+ "vec1",
+]
+
+[[package]]
+name = "stemma-date"
+version = "0.1.0"
+dependencies = [
+ "no-panic",
+ "pastey",
+ "serde",
+ "serde_plain",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "stemma-server"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "chrono",
+ "dotenv",
+ "fluent-uri",
+ "jsonwebtoken",
+ "language-tags",
+ "neo4rs",
+ "serde",
+ "serde_json",
+ "serde_plain",
+ "stemma-data",
+ "stemma-date",
+ "tokio",
+ "uuid",
+ "vec1",
+]
 
 [[package]]
 name = "subtle"

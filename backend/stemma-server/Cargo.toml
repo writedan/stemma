@@ -1,5 +1,5 @@
 [package]
-name = "middleware"
+name = "stemma-server"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
@@ -19,5 +19,5 @@ fluent-uri = { version = "0", features = ["serde"] }
 vec1 = { version = "1", features = ["serde"] }
 anyhow = "1"
 serde_plain = "1"
-gedcomx-date = { path = "../gedcomx-date" }
-gedcomx-data = { path = "../gedcomx-data" }
+stemma-date = { path = "../stemma-date" }
+stemma-data = { path = "../stemma-data" }

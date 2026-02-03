@@ -1,5 +1,5 @@
 [package]
-name = "gedcomx-data"
+name = "stemma-data"
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
@@ -10,5 +10,5 @@ uuid = { version = "1", features = ["v4", "serde"] }
 language-tags = { version = "0", features = ["serde"] }
 fluent-uri = { version = "0", features = ["serde"] }
 vec1 = { version = "1", features = ["serde"] }
-gedcomx-date = { path = "../gedcomx-date" }
+stemma-date = { path = "../stemma-date" }
 crabtime = "1"
