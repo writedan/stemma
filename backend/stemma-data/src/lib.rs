@@ -4,14 +4,14 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-mod macros;
+mod types;
 
 use serde::{Serialize, Deserialize, Serializer, Deserializer};
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
 use stemma_date::DateRepr;
-use crate::macros::*;
+use crate::types::*;
 
 type timestamp = isize;
 
