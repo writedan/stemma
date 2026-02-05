@@ -1,5 +1,28 @@
 use crate::*;
 
+//////// TYPE GENERATION ////////
+
+/// Hierarchial type description metadata.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TypeDescriptor {
+    pub name: String,
+    pub display: String,
+    pub description: String,
+    pub exhaustive: bool,
+    pub children: Vec<TypeDescriptor>,
+}
+
+/// Accessor for [`TypeDescriptor`] given a type or instance of a type.
+pub trait HasDescriptor {
+    /// Returns the type description for a Rust type.
+    fn descriptor() -> TypeDescriptor;
+    
+    /// Returns the type description for an instance of a Rust type.
+    fn get_descriptor(&self) -> TypeDescriptor {
+        Self::descriptor()
+    }
+}
+
 #[macro_export]
 macro_rules! types {
     (

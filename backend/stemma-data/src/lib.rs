@@ -11,33 +11,11 @@ use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
 use stemma_date::DateRepr;
+use crate::macros::*;
 
 type timestamp = isize;
 
-//////// TYPE DESCRIPTION-GENERATION ////////
-
-/// Hierarchial type description metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TypeDescriptor {
-    pub name: String,
-    pub display: String,
-    pub description: String,
-    pub exhaustive: bool,
-    pub children: Vec<TypeDescriptor>,
-}
-
-/// Accessor for [`TypeDescriptor`] given a type or instance of a type.
-pub trait HasDescriptor {
-    /// Returns the type description for a Rust type.
-    fn descriptor() -> TypeDescriptor;
-    
-    /// Returns the type description for an instance of a Rust type.
-    fn get_descriptor(&self) -> TypeDescriptor {
-        Self::descriptor()
-    }
-}
-
-// //////// SECOND-ORDER COMPONENTS ////////
+//////// SECOND-ORDER COMPONENTS ////////
 
 /// A reference to some other datatype which will be converted to an [`Identifier`] on serialization.
 #[derive(Serialize, Deserialize, Debug, Clone)]
