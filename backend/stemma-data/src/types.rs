@@ -36,6 +36,7 @@ macro_rules! types {
     };
 }
 
+#[macro_export]
 #[crabtime::function]
 fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> String {
     #[derive(Debug)]
@@ -320,6 +321,10 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                         variant_defs.push(format!("{}({}Type)", name, name));
                     }
                 }
+            }
+
+            if !exhaustive {
+                variant_defs.push("Other {name: String, value: String}".to_string());
             }
             
             let variants_str = variant_defs.join(",\n    ");
