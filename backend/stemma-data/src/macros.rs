@@ -69,6 +69,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
         let mut tokens = Vec::new();
         let mut current = String::new();
         let mut in_string = false;
+        let mut paren_depth = 0;
         let mut chars = input.chars().peekable();
         
         while let Some(ch) = chars.next() {
@@ -77,14 +78,43 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                     in_string = !in_string;
                     current.push(ch);
                 }
-                '(' | ')' | '{' | '}' | '[' | ']' | ',' | '=' | ':' if !in_string => {
+                '(' if !in_string => {
+                    // Check if the previous token was a colon (meaning this is a type annotation)
+                    let prev_is_colon = !tokens.is_empty() && tokens.last() == Some(&":".to_string());
+                    
+                    // If we're in a tuple type or this starts a type annotation, include the paren
+                    if paren_depth > 0 || prev_is_colon {
+                        paren_depth += 1;
+                        current.push(ch);
+                    } else {
+                        // This is a metadata or grouping paren
+                        if !current.trim().is_empty() {
+                            tokens.push(current.trim().to_string());
+                            current.clear();
+                        }
+                        tokens.push(ch.to_string());
+                    }
+                }
+                ')' if !in_string => {
+                    if paren_depth > 0 {
+                        paren_depth -= 1;
+                        current.push(ch);
+                    } else {
+                        if !current.trim().is_empty() {
+                            tokens.push(current.trim().to_string());
+                            current.clear();
+                        }
+                        tokens.push(ch.to_string());
+                    }
+                }
+                '{' | '}' | '[' | ']' | ',' | '=' | ':' if !in_string && paren_depth == 0 => {
                     if !current.trim().is_empty() {
                         tokens.push(current.trim().to_string());
                         current.clear();
                     }
                     tokens.push(ch.to_string());
                 }
-                c if c.is_whitespace() && !in_string => {
+                c if c.is_whitespace() && !in_string && paren_depth == 0 => {
                     if !current.trim().is_empty() {
                         tokens.push(current.trim().to_string());
                         current.clear();
@@ -143,6 +173,11 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
         parse_field_tokens: &dyn Fn(&[String], &mut usize) -> Vec<(&'static str, &'static str)>
     ) {
         while *i < tokens.len() {
+            // Stop if we hit a closing brace
+            if tokens[*i] == "}" {
+                break;
+            }
+            
             if tokens[*i] == "," {
                 *i += 1;
                 continue;
@@ -235,29 +270,89 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
     }
 
     fn type_gen(info: EnumInfo) -> String {
+        let mut output = String::new();
+        
+        // Helper to generate a single enum
+        fn generate_single_enum(
+            type_name: &str,
+            variants: &[VariantInfo],
+            display: &str,
+            description: &str,
+            exhaustive: bool
+        ) -> String {
+            // Generate variant definitions
+            let mut variant_defs = Vec::new();
+            for variant in variants {
+                match variant {
+                    VariantInfo::Variant { name, fields, .. } => {
+                        if fields.is_empty() {
+                            variant_defs.push(format!("{}", name));
+                        } else {
+                            let field_list: Vec<String> = fields.iter()
+                                .map(|(fname, ftype)| format!("{}: {}", fname, ftype))
+                                .collect();
+                            variant_defs.push(format!("{} {{ {} }}", name, field_list.join(", ")));
+                        }
+                    }
+                    VariantInfo::GroupVariant { name, .. } => {
+                        variant_defs.push(format!("{}({}Type)", name, name));
+                    }
+                }
+            }
+            
+            let variants_str = variant_defs.join(",\n    ");
+            
+            format!(r#"
+pub enum {} {{
+    {}
+}}
+
+impl HasDescriptor for {} {{
+    fn descriptor() -> TypeDescriptor {{
+        TypeDescriptor {{
+            name: "{}".to_string(),
+            display: "{}".to_string(),
+            description: "{}".to_string(),
+            exhaustive: {},
+            children: Vec::new()
+        }}
+    }}
+}}
+"#, type_name, variants_str, type_name, type_name.trim_end_matches("Type"), display, description, exhaustive)
+        }
+        
+        // Generate nested enums first (depth-first)
+        fn generate_nested_enums(variants: &[VariantInfo], output: &mut String) {
+            for variant in variants {
+                if let VariantInfo::GroupVariant { name, meta, sub_variants } = variant {
+                    // Recursively generate nested enums
+                    generate_nested_enums(sub_variants, output);
+                    
+                    // Generate this group's enum
+                    let type_name = format!("{}Type", name);
+                    let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
+                    let display = meta_map.get("display").unwrap_or(&"");
+                    let description = meta_map.get("description").unwrap_or(&"");
+                    let exhaustive = meta_map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
+                    
+                    output.push_str(&generate_single_enum(&type_name, sub_variants, display, description, exhaustive));
+                }
+            }
+        }
+        
+        // Generate nested enums first
+        generate_nested_enums(&info.variants, &mut output);
+        
+        // Generate the main enum
         let map: std::collections::HashMap<&str, &str> = info.meta.into_iter().collect();
-        
-        let display = map.get("display").unwrap_or(&"").to_string();
-        let description = map.get("description").unwrap_or(&"").to_string();
+        let display = map.get("display").unwrap_or(&"");
+        let description = map.get("description").unwrap_or(&"");
         let exhaustive = map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
-
-        let name = info.name;
+        let type_name = format!("{}Type", info.name);
         
-        format!(r#"
-            pub enum {}Type {{}}
-
-            impl HasDescriptor for {}Type {{
-                fn descriptor() -> TypeDescriptor {{
-                    TypeDescriptor {{
-                        name: "{}".to_string(),
-                        display: "{}".to_string(),
-                        description: "{}".to_string(),
-                        exhaustive: {},
-                        children: Vec::new()
-                    }}
-                }}
-            }}
-        "#, name, name, name, display, description, exhaustive)
+        output.push_str(&generate_single_enum(&type_name, &info.variants, display, description, exhaustive));
+        
+        output
     }
 
     let name = stringify!($name);
@@ -273,9 +368,14 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
         variants,
     };
 
+    println!("=== PARSED ENUM INFO ===");
     println!("{:#?}", enum_info);
+    println!("========================");
     
     let output = type_gen(enum_info);
+    println!("=== GENERATED OUTPUT ===");
+    println!("{}", output);
+    println!("========================");
     output
 }
 
