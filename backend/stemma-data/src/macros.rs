@@ -272,7 +272,6 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
     fn type_gen(info: EnumInfo) -> String {
         let mut output = String::new();
         
-        // Helper to generate a single enum
         fn generate_single_enum(
             type_name: &str,
             variants: &[VariantInfo],
@@ -280,7 +279,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
             description: &str,
             exhaustive: bool
         ) -> String {
-            // Generate variant definitions
+            // Generate variant definitions for the enum
             let mut variant_defs = Vec::new();
             for variant in variants {
                 match variant {
@@ -302,6 +301,53 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
             
             let variants_str = variant_defs.join(",\n    ");
             
+            // Generate children TypeDescriptors
+            let mut children_code = Vec::new();
+            for variant in variants {
+                match variant {
+                    VariantInfo::Variant { name, meta, .. } => {
+                        let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
+                        let var_display = meta_map.get("display").unwrap_or(&"");
+                        let var_description = meta_map.get("description").unwrap_or(&"");
+                        
+                        children_code.push(format!(
+                            r#"TypeDescriptor {{
+                name: "{}".to_string(),
+                display: "{}".to_string(),
+                description: "{}".to_string(),
+                exhaustive: true,
+                children: Vec::new()
+            }}"#,
+                            name, var_display, var_description
+                        ));
+                    }
+                    VariantInfo::GroupVariant { name, meta, .. } => {
+                        let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
+                        let var_display = meta_map.get("display").unwrap_or(&"");
+                        let var_description = meta_map.get("description").unwrap_or(&"");
+                        let var_exhaustive = meta_map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
+                        
+                        // GroupVariants reference their nested type's descriptor
+                        children_code.push(format!(
+                            r#"TypeDescriptor {{
+                name: "{}".to_string(),
+                display: "{}".to_string(),
+                description: "{}".to_string(),
+                exhaustive: {},
+                children: {}Type::descriptor().children
+            }}"#,
+                            name, var_display, var_description, var_exhaustive, name
+                        ));
+                    }
+                }
+            }
+            
+            let children_str = if children_code.is_empty() {
+                "Vec::new()".to_string()
+            } else {
+                format!("vec![\n            {}\n        ]", children_code.join(",\n            "))
+            };
+            
             format!(r#"
 pub enum {} {{
     {}
@@ -314,11 +360,11 @@ impl HasDescriptor for {} {{
             display: "{}".to_string(),
             description: "{}".to_string(),
             exhaustive: {},
-            children: Vec::new()
+            children: {}
         }}
     }}
 }}
-"#, type_name, variants_str, type_name, type_name.trim_end_matches("Type"), display, description, exhaustive)
+"#, type_name, variants_str, type_name, type_name.trim_end_matches("Type"), display, description, exhaustive, children_str)
         }
         
         // Generate nested enums first (depth-first)
@@ -368,31 +414,36 @@ impl HasDescriptor for {} {{
         variants,
     };
 
-    println!("=== PARSED ENUM INFO ===");
-    println!("{:#?}", enum_info);
-    println!("========================");
+    eprintln!("=== PARSED ENUM INFO ===");
+    eprintln!("{:#?}", enum_info);
+    eprintln!("========================");
     
     let output = type_gen(enum_info);
-    println!("=== GENERATED OUTPUT ===");
-    println!("{}", output);
-    println!("========================");
+    eprintln!("=== GENERATED OUTPUT ===");
+    eprintln!("{}", output);
+    eprintln!("========================");
     output
 }
 
-types!(
-    Example (display = "...", description = "...", exhaustive) {
-        A (display = "Example A", description = "Description for A") = [field1: i32, field2: String]
-        B {
-            C = [x: f64]
-            D {
-                F = [limit: (usize, usize)]
-            }
-        }
-        E (exhaustive)
-    }
-);
+#[cfg(test)]
+mod test {
+    use super::*;
 
-#[test]
-fn main() {
-    println!("{:#?}", ExampleType::descriptor());
+    types!(
+        Example (display = "...", description = "...", exhaustive) {
+            A (display = "Example A", description = "Description for A") = [field1: i32, field2: String]
+            B {
+                C = [x: f64]
+                D {
+                    F = [limit: (usize, usize)]
+                }
+            }
+            E (exhaustive)
+        }
+    );
+
+    #[test]
+    fn main() {
+        println!("{:#?}", ExampleType::descriptor());
+    }
 }
