@@ -1,0 +1,298 @@
+use crate::*;
+
+#[macro_export]
+macro_rules! types {
+    (
+        $name:ident
+        $(($($meta:tt)*))?
+        {
+            $($body:tt)*
+        }
+    ) => {
+        type_generator!($name, [$($($meta)*)?], [$($body)*]);
+    };
+}
+
+#[crabtime::function]
+fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> String {
+    #[derive(Debug)]
+    struct EnumInfo {
+        name: &'static str,
+        meta: Vec<(&'static str, &'static str)>,
+        variants: Vec<VariantInfo>,
+    }
+
+    #[derive(Debug)]
+    enum VariantInfo {
+        Variant {
+            name: &'static str,
+            meta: Vec<(&'static str, &'static str)>,
+            fields: Vec<(&'static str, &'static str)>,
+        },
+        GroupVariant {
+            name: &'static str,
+            meta: Vec<(&'static str, &'static str)>,
+            sub_variants: Vec<VariantInfo>,
+        },
+    }
+
+    fn parse_meta(input: &str) -> Vec<(&'static str, &'static str)> {
+        let mut result = Vec::new();
+        let input = input.trim();
+        
+        if input.is_empty() {
+            return result;
+        }
+        
+        let parts: Vec<&str> = input.split(',').map(|s| s.trim()).collect();
+        
+        for part in parts {
+            if part == "exhaustive" {
+                result.push((
+                    Box::leak("exhaustive".to_string().into_boxed_str()) as &'static str,
+                    Box::leak("true".to_string().into_boxed_str()) as &'static str,
+                ));
+            } else if let Some(eq_pos) = part.find('=') {
+                let key = part[..eq_pos].trim();
+                let value = part[eq_pos + 1..].trim().trim_matches('"');
+                result.push((
+                    Box::leak(key.to_string().into_boxed_str()) as &'static str,
+                    Box::leak(value.to_string().into_boxed_str()) as &'static str,
+                ));
+            }
+        }
+        
+        result
+    }
+
+    fn tokenize(input: &str) -> Vec<String> {
+        let mut tokens = Vec::new();
+        let mut current = String::new();
+        let mut in_string = false;
+        let mut chars = input.chars().peekable();
+        
+        while let Some(ch) = chars.next() {
+            match ch {
+                '"' => {
+                    in_string = !in_string;
+                    current.push(ch);
+                }
+                '(' | ')' | '{' | '}' | '[' | ']' | ',' | '=' | ':' if !in_string => {
+                    if !current.trim().is_empty() {
+                        tokens.push(current.trim().to_string());
+                        current.clear();
+                    }
+                    tokens.push(ch.to_string());
+                }
+                c if c.is_whitespace() && !in_string => {
+                    if !current.trim().is_empty() {
+                        tokens.push(current.trim().to_string());
+                        current.clear();
+                    }
+                }
+                _ => {
+                    current.push(ch);
+                }
+            }
+        }
+        
+        if !current.trim().is_empty() {
+            tokens.push(current.trim().to_string());
+        }
+        
+        tokens
+    }
+
+    fn parse_field_tokens(tokens: &[String], i: &mut usize) -> Vec<(&'static str, &'static str)> {
+        let mut fields = Vec::new();
+        
+        while *i < tokens.len() && tokens[*i] != "]" {
+            if tokens[*i] == "," {
+                *i += 1;
+                continue;
+            }
+            
+            let field_name = tokens[*i].clone();
+            *i += 1;
+            
+            if *i < tokens.len() && tokens[*i] == ":" {
+                *i += 1;
+                if *i < tokens.len() {
+                    let field_type = tokens[*i].clone();
+                    *i += 1;
+                    fields.push((
+                        Box::leak(field_name.into_boxed_str()) as &'static str,
+                        Box::leak(field_type.into_boxed_str()) as &'static str,
+                    ));
+                }
+            }
+        }
+        
+        if *i < tokens.len() && tokens[*i] == "]" {
+            *i += 1;
+        }
+        
+        fields
+    }
+
+    fn parse_variant_tokens(
+        tokens: &[String], 
+        i: &mut usize, 
+        variants: &mut Vec<VariantInfo>, 
+        parse_meta: &dyn Fn(&str) -> Vec<(&'static str, &'static str)>, 
+        parse_field_tokens: &dyn Fn(&[String], &mut usize) -> Vec<(&'static str, &'static str)>
+    ) {
+        while *i < tokens.len() {
+            if tokens[*i] == "," {
+                *i += 1;
+                continue;
+            }
+            
+            let variant_name = tokens[*i].clone();
+            if variant_name.is_empty() {
+                *i += 1;
+                continue;
+            }
+            
+            *i += 1;
+            
+            let meta = if *i < tokens.len() && tokens[*i] == "(" {
+                *i += 1;
+                let mut meta_str = String::new();
+                let mut depth = 1;
+                while *i < tokens.len() && depth > 0 {
+                    if tokens[*i] == "(" {
+                        depth += 1;
+                    } else if tokens[*i] == ")" {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    if !meta_str.is_empty() {
+                        meta_str.push(' ');
+                    }
+                    meta_str.push_str(&tokens[*i]);
+                    *i += 1;
+                }
+                if *i < tokens.len() && tokens[*i] == ")" {
+                    *i += 1;
+                }
+                parse_meta(&meta_str)
+            } else {
+                vec![]
+            };
+            
+            if *i < tokens.len() && tokens[*i] == "=" {
+                *i += 1;
+                if *i < tokens.len() && tokens[*i] == "[" {
+                    *i += 1;
+                    let fields = parse_field_tokens(tokens, i);
+                    variants.push(VariantInfo::Variant {
+                        name: Box::leak(variant_name.into_boxed_str()) as &'static str,
+                        meta,
+                        fields,
+                    });
+                }
+            } else if *i < tokens.len() && tokens[*i] == "{" {
+                *i += 1;
+                let mut sub_variants = Vec::new();
+                parse_variant_tokens(tokens, i, &mut sub_variants, parse_meta, parse_field_tokens);
+                if *i < tokens.len() && tokens[*i] == "}" {
+                    *i += 1;
+                }
+                variants.push(VariantInfo::GroupVariant {
+                    name: Box::leak(variant_name.into_boxed_str()) as &'static str,
+                    meta,
+                    sub_variants,
+                });
+            } else {
+                variants.push(VariantInfo::Variant {
+                    name: Box::leak(variant_name.into_boxed_str()) as &'static str,
+                    meta,
+                    fields: vec![],
+                });
+            }
+        }
+    }
+
+    fn parse_variants(
+        input: &str, 
+        parse_meta: &dyn Fn(&str) -> Vec<(&'static str, &'static str)>, 
+        parse_field_tokens: &dyn Fn(&[String], &mut usize) -> Vec<(&'static str, &'static str)>
+    ) -> Vec<VariantInfo> {
+        let mut variants = Vec::new();
+        let input = input.trim();
+        
+        if input.is_empty() {
+            return variants;
+        }
+        
+        let tokens = tokenize(input);
+        parse_variant_tokens(&tokens, &mut 0, &mut variants, parse_meta, parse_field_tokens);
+        
+        variants
+    }
+
+    fn type_gen(info: EnumInfo) -> String {
+        let map: std::collections::HashMap<&str, &str> = info.meta.into_iter().collect();
+        
+        let display = map.get("display").unwrap_or(&"").to_string();
+        let description = map.get("description").unwrap_or(&"").to_string();
+        let exhaustive = map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
+
+        let name = info.name;
+        
+        format!(r#"
+            pub enum {}Type {{}}
+
+            impl HasDescriptor for {}Type {{
+                fn descriptor() -> TypeDescriptor {{
+                    TypeDescriptor {{
+                        name: "{}".to_string(),
+                        display: "{}".to_string(),
+                        description: "{}".to_string(),
+                        exhaustive: {},
+                        children: Vec::new()
+                    }}
+                }}
+            }}
+        "#, name, name, name, display, description, exhaustive)
+    }
+
+    let name = stringify!($name);
+    let meta_str = stringify!($($meta)*);
+    let body_str = stringify!($($body)*);
+    
+    let meta = parse_meta(meta_str);
+    let variants = parse_variants(body_str, &parse_meta, &parse_field_tokens);
+    
+    let enum_info = EnumInfo {
+        name,
+        meta,
+        variants,
+    };
+
+    println!("{:#?}", enum_info);
+    
+    let output = type_gen(enum_info);
+    output
+}
+
+types!(
+    Example (display = "...", description = "...", exhaustive) {
+        A (display = "Example A", description = "Description for A") = [field1: i32, field2: String]
+        B {
+            C = [x: f64]
+            D {
+                F = [limit: (usize, usize)]
+            }
+        }
+        E (exhaustive)
+    }
+);
+
+#[test]
+fn main() {
+    println!("{:#?}", ExampleType::descriptor());
+}
