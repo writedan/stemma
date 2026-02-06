@@ -304,12 +304,23 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
     fn type_gen(info: EnumInfo) -> String {
         let mut output = String::new();
         
+        // Collect all parent trait names in the hierarchy
+        fn collect_parent_traits(variants: &[VariantInfo], parents: &mut Vec<String>) {
+            for variant in variants {
+                if let VariantInfo::GroupVariant { name, sub_variants, .. } = variant {
+                    parents.push(format!("{name}TypeTrait"));
+                    collect_parent_traits(sub_variants, parents);
+                }
+            }
+        }
+        
         fn generate_single_enum(
             type_name: &str,
             variants: &[VariantInfo],
             display: &str,
             description: &str,
-            exhaustive: bool
+            exhaustive: bool,
+            parent_traits: &[String]
         ) -> String {
             // Generate variant definitions for the enum
             let mut variant_defs = Vec::new();
@@ -320,33 +331,33 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                         let var_description = meta_map.get("description").unwrap_or(&"");
                         
                         let doc_attr = if !var_description.is_empty() {
-                            format!("#[doc = \"{}\"]\n    ", var_description)
+                            format!("#[doc = \"{var_description}\"]\n    ")
                         } else {
                             String::new()
                         };
                         
                         let variant_def = if fields.is_empty() {
-                            format!("{}", name)
+                            format!("{name}")
                         } else {
                             let field_list: Vec<String> = fields.iter()
-                                .map(|(fname, ftype)| format!("{}: {}", fname, ftype))
+                                .map(|(fname, ftype)| format!("{fname}: {ftype}"))
                                 .collect();
-                            format!("{} {{ {} }}", name, field_list.join(", "))
+                            format!("{name} {{ {} }}", field_list.join(", "))
                         };
                         
-                        variant_defs.push(format!("{}{}", doc_attr, variant_def));
+                        variant_defs.push(format!("{doc_attr}{variant_def}"));
                     }
                     VariantInfo::GroupVariant { name, meta, .. } => {
                         let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
                         let var_description = meta_map.get("description").unwrap_or(&"");
                         
                         let doc_attr = if !var_description.is_empty() {
-                            format!("#[doc = \"{}\"]\n    ", var_description)
+                            format!("#[doc = \"{var_description}\"]\n    ")
                         } else {
                             String::new()
                         };
                         
-                        variant_defs.push(format!("{}{}({}Type)", doc_attr, name, name));
+                        variant_defs.push(format!("{doc_attr}{name}({name}Type)"));
                     }
                 }
             }
@@ -373,11 +384,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                             let field_descriptors: Vec<String> = fields.iter()
                                 .map(|(fname, ftype)| {
                                     format!(
-                                        r#"FieldDescriptor {{
-                    name: "{}".to_string(),
-                    field_type: "{}".to_string()
-                }}"#,
-                                        fname, ftype
+                                        "FieldDescriptor {{\n                    name: \"{fname}\".to_string(),\n                    field_type: \"{ftype}\".to_string()\n                }}"
                                     )
                                 })
                                 .collect();
@@ -385,15 +392,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                         };
                         
                         children_code.push(format!(
-                            r#"TypeDescriptor {{
-                name: "{}".to_string(),
-                display: "{}".to_string(),
-                description: "{}".to_string(),
-                exhaustive: true,
-                fields: {},
-                children: Vec::new()
-            }}"#,
-                            name, var_display, var_description, fields_code
+                            "TypeDescriptor {{\n                name: \"{name}\".to_string(),\n                display: \"{var_display}\".to_string(),\n                description: \"{var_description}\".to_string(),\n                exhaustive: true,\n                fields: {fields_code},\n                children: Vec::new()\n            }}"
                         ));
                     }
                     VariantInfo::GroupVariant { name, meta, .. } => {
@@ -404,15 +403,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
                         
                         // GroupVariants reference their nested type's descriptor
                         children_code.push(format!(
-                            r#"TypeDescriptor {{
-                name: "{}".to_string(),
-                display: "{}".to_string(),
-                description: "{}".to_string(),
-                exhaustive: {},
-                fields: Vec::new(),
-                children: {}Type::descriptor().children
-            }}"#,
-                            name, var_display, var_description, var_exhaustive, name
+                            "TypeDescriptor {{\n                name: \"{name}\".to_string(),\n                display: \"{var_display}\".to_string(),\n                description: \"{var_description}\".to_string(),\n                exhaustive: {var_exhaustive},\n                fields: Vec::new(),\n                children: {name}Type::descriptor().children\n            }}"
                         ));
                     }
                 }
@@ -425,52 +416,81 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
             };
             
             let enum_doc = if !description.is_empty() {
-                format!("#[doc = \"{}\"]\n", description)
+                format!("#[doc = \"{description}\"]\n")
             } else {
                 String::new()
             };
             
-            format!(r#"
-{}pub enum {} {{
-    {}
+            let trait_name = type_name.to_string() + "Trait";
+            let base_name = type_name.trim_end_matches("Type");
+            
+            // Generate parent trait implementations
+            let parent_trait_impls = if parent_traits.is_empty() {
+                String::new()
+            } else {
+                parent_traits.iter()
+                    .map(|parent_trait| format!("impl {parent_trait} for {type_name} {{}}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    + "\n\n"
+            };
+            
+            format!(
+                r#"
+#[derive(Serialize, Deserialize, Debug, Clone)]
+{enum_doc}pub enum {type_name} {{
+    {variants_str}
 }}
 
-impl HasDescriptor for {} {{
+pub(crate) trait {trait_name} {{}}
+impl {trait_name} for {type_name} {{}}
+
+{parent_trait_impls}impl HasDescriptor for {type_name} {{
     fn descriptor() -> TypeDescriptor {{
         TypeDescriptor {{
-            name: "{}".to_string(),
-            display: "{}".to_string(),
-            description: "{}".to_string(),
-            exhaustive: {},
+            name: "{base_name}".to_string(),
+            display: "{display}".to_string(),
+            description: "{description}".to_string(),
+            exhaustive: {exhaustive},
             fields: Vec::new(),
-            children: {}
+            children: {children_str}
         }}
     }}
 }}
-"#, enum_doc, type_name, variants_str, type_name, type_name.trim_end_matches("Type"), display, description, exhaustive, children_str)
+"#
+            )
         }
         
-        // Generate nested enums first (depth-first)
-        fn generate_nested_enums(variants: &[VariantInfo], output: &mut String) {
+        // Generate nested enums first (depth-first) and collect parent traits
+        fn generate_nested_enums(
+            variants: &[VariantInfo], 
+            output: &mut String,
+            parent_traits: &mut Vec<String>
+        ) {
             for variant in variants {
                 if let VariantInfo::GroupVariant { name, meta, sub_variants } = variant {
+                    // Collect parent traits for this level
+                    let mut current_parents = parent_traits.clone();
+                    current_parents.push(format!("{name}TypeTrait"));
+                    
                     // Recursively generate nested enums
-                    generate_nested_enums(sub_variants, output);
+                    generate_nested_enums(sub_variants, output, &mut current_parents);
                     
                     // Generate this group's enum
-                    let type_name = format!("{}Type", name);
+                    let type_name = format!("{name}Type");
                     let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
                     let display = meta_map.get("display").unwrap_or(&"");
                     let description = meta_map.get("description").unwrap_or(&"");
                     let exhaustive = meta_map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
                     
-                    output.push_str(&generate_single_enum(&type_name, sub_variants, display, description, exhaustive));
+                    output.push_str(&generate_single_enum(&type_name, sub_variants, display, description, exhaustive, parent_traits));
                 }
             }
         }
         
         // Generate nested enums first
-        generate_nested_enums(&info.variants, &mut output);
+        let mut parent_traits = Vec::new();
+        generate_nested_enums(&info.variants, &mut output, &mut parent_traits);
         
         // Generate the main enum
         let map: std::collections::HashMap<&str, &str> = info.meta.into_iter().collect();
@@ -479,7 +499,7 @@ impl HasDescriptor for {} {{
         let exhaustive = map.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
         let type_name = format!("{}Type", info.name);
         
-        output.push_str(&generate_single_enum(&type_name, &info.variants, display, description, exhaustive));
+        output.push_str(&generate_single_enum(&type_name, &info.variants, display, description, exhaustive, &[]));
         
         output
     }
