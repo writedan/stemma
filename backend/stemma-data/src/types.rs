@@ -32,6 +32,7 @@ pub trait HasDescriptor {
 }
 
 #[macro_export]
+#[doc(hidden)]
 macro_rules! types {
     (
         $name:ident
@@ -45,6 +46,7 @@ macro_rules! types {
 }
 
 #[macro_export]
+#[doc(hidden)]
 #[crabtime::function]
 fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> String {
     #[derive(Debug)]
