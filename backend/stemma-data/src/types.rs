@@ -76,7 +76,31 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
             return result;
         }
         
-        let parts: Vec<&str> = input.split(',').map(|s| s.trim()).collect();
+        // Split by commas, but respect quoted strings
+        let mut parts = Vec::new();
+        let mut current = String::new();
+        let mut in_quotes = false;
+        
+        for ch in input.chars() {
+            match ch {
+                '"' => {
+                    in_quotes = !in_quotes;
+                    current.push(ch);
+                }
+                ',' if !in_quotes => {
+                    if !current.trim().is_empty() {
+                        parts.push(current.trim().to_string());
+                    }
+                    current.clear();
+                }
+                _ => {
+                    current.push(ch);
+                }
+            }
+        }
+        if !current.trim().is_empty() {
+            parts.push(current.trim().to_string());
+        }
         
         for part in parts {
             if part == "exhaustive" {
@@ -465,18 +489,18 @@ impl {trait_name} for {type_name} {{}}
         fn generate_nested_enums(
             variants: &[VariantInfo], 
             output: &mut String,
-            parent_traits: &mut Vec<String>
+            parent_traits: &[String]
         ) {
             for variant in variants {
                 if let VariantInfo::GroupVariant { name, meta, sub_variants } = variant {
-                    // Collect parent traits for this level
-                    let mut current_parents = parent_traits.clone();
+                    // Add current trait to parent traits for children
+                    let mut current_parents = parent_traits.to_vec();
                     current_parents.push(format!("{name}TypeTrait"));
                     
-                    // Recursively generate nested enums
-                    generate_nested_enums(sub_variants, output, &mut current_parents);
+                    // Recursively generate nested enums with accumulated parent traits
+                    generate_nested_enums(sub_variants, output, &current_parents);
                     
-                    // Generate this group's enum
+                    // Generate this group's enum with the parent traits it inherited
                     let type_name = format!("{name}Type");
                     let meta_map: std::collections::HashMap<&str, &str> = meta.iter().copied().collect();
                     let display = meta_map.get("display").unwrap_or(&"");
@@ -489,8 +513,9 @@ impl {trait_name} for {type_name} {{}}
         }
         
         // Generate nested enums first
-        let mut parent_traits = Vec::new();
-        generate_nested_enums(&info.variants, &mut output, &mut parent_traits);
+        let root_trait = format!("{}TypeTrait", info.name);
+        let parent_traits = vec![root_trait];
+        generate_nested_enums(&info.variants, &mut output, &parent_traits);
         
         // Generate the main enum
         let map: std::collections::HashMap<&str, &str> = info.meta.into_iter().collect();
