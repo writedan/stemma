@@ -453,7 +453,7 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
             }
 
             if !exhaustive {
-                variant_defs.push("Other {name: String, value: String}".to_string());
+                variant_defs.push("Other {name: String, value: Option<String>}".to_string());
             }
             
             let variants_str = variant_defs.join(",\n    ");
