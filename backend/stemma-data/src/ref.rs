@@ -6,92 +6,62 @@
 
 use std::marker::PhantomData;
 use serde::{Serialize, Deserialize};
+use fluent_uri::Uri;
 use vec1::Vec1;
 use crate::types::*;
 use crate::*;
 
-//////// IDENTIFIABLE ////////
-
-/// A resource which can be uniquely identified by one or more [`Identifier`]s,
-/// held as [`Ref<Identifier>`] links.
-///
-/// `primary()` inspects the `r#type` field on each ref's own [`Identifier`]
-/// to find the first [`IdentifierType::Primary`] entry, falling back to the
-/// first ref in the collection.
-pub trait Identifiable {
-    /// Returns all identifier refs for this resource.
-    fn identifiers(&self) -> &Vec1<Ref<Identifier>>;
-
-    /// Returns the primary identifier ref for this resource.
-    ///
-    /// Prefers the first ref whose own [`Identifier`] has
-    /// `r#type == Some(IdentifierType::Primary)`, falling back to the first.
-    fn primary(&self) -> &Ref<Identifier> {
-        self.identifiers()
-            .iter()
-            .find(|r| matches!(r.identifier.r#type, Some(IdentifierType::Primary)))
-            .unwrap_or_else(|| self.identifiers().first())
-    }
-}
-
 //////// REF ////////
 
-/// A typed, first-class link between two resources.
+/// A typed, directed edge in the genealogical graph pointing at a resource of
+/// type `T`.
 ///
-/// `Ref<T>` carries:
-/// - `identifier`: its own [`Identifier`], making the ref itself a first-class
-///   resource that can be referenced, versioned, and attributed.
-/// - `ref_type`: the semantic type of this link, drawn from the globally
-///   shared [`RefType`] enum generated via `types!`.
-/// - `_phantom`: [`PhantomData<T>`] encoding the target resource type at
-///   compile time without storing it.
+/// `Ref<T>` models a single outgoing edge from the containing entity to a
+/// target resource identified by `target`. The `ref_type` carries the semantic
+/// meaning of the relationship and may itself carry metadata fields (e.g.
+/// `RefType::Author { role: String }`).
 ///
-/// No trait bound is placed on `T` at the struct level, keeping `Debug`,
-/// `Clone`, and `serde` derives free of spurious propagated bounds.
+/// # Type parameter
+/// `T` is phantom — it is never stored and carries no trait bound on the
+/// struct, keeping derives free of spurious propagated bounds. It exists
+/// solely for compile-time type safety at field declaration sites.
 ///
-/// # Resolution
-/// Source and target resolution is handled through [`RefLink`], implemented
-/// on the containing entity by the `entity!` macro.
+/// # Graph traversal
+/// Reverse traversal (finding which entities point *at* a given target) is
+/// handled by the database layer, not by these types. Each entity exposes
+/// only its outgoing edges.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Ref<T> {
-    /// The identifier of this reference resource itself.
-    pub identifier: Identifier,
-    /// The semantic type of this link.
+    /// URI of the target resource.
+    pub target: Uri<String>,
+    /// The semantic type of this edge, optionally carrying metadata.
     pub ref_type: RefType,
     #[serde(skip)]
     pub _phantom: PhantomData<T>,
 }
 
 impl<T> Ref<T> {
-    pub fn new(identifier: Identifier, ref_type: RefType) -> Self {
-        Self {
-            identifier,
-            ref_type,
-            _phantom: PhantomData,
-        }
+    pub fn new(target: Uri<String>, ref_type: RefType) -> Self {
+        Self { target, ref_type, _phantom: PhantomData }
     }
 }
 
-//////// REFLINK ////////
+//////// IDENTIFIABLE ////////
 
-/// Describes the source→target relationship of a [`Ref<T>`] link.
+/// A resource which can be uniquely identified by one or more URIs.
 ///
-/// - `source()` returns the [`Identifier`] of the entity which contains this
-///   reference — the outgoing side of the link.
-/// - `target()` returns the [`Identifier`] stored on the [`Ref`] itself —
-///   the identity of the resource being pointed at.
+/// Identifiers are outgoing `Ref<Identifier>` edges in the graph. The
+/// `primary()` method returns the first identifier whose `ref_type` is
+/// `RefType::HasIdentifier` — since all identifier refs will be of this type,
+/// it effectively returns the first URI in the collection.
 ///
-/// Both methods return [`Identifier`] values only. Resolution of the full
-/// target resource against a store is intentionally out of scope.
-///
-/// Implemented automatically by the `entity!` macro on any struct declaring
-/// a `ref` field, using the containing entity's `primary()` identifier as
-/// the source.
-pub trait RefLink<T> {
-    /// The identifier of the entity that holds this reference (the source).
-    fn source(&self) -> &Identifier;
+/// Reverse lookup (finding which entity a given URI identifies) is handled
+/// by the database layer.
+pub trait Identifiable {
+    fn identifiers(&self) -> &Vec1<Ref<Identifier>>;
 
-    /// The identifier of the resource being referenced (the target).
-    fn target(&self) -> &Identifier;
+    fn primary(&self) -> &Uri<String> {
+        &self.identifiers().first().target
+    }
 }

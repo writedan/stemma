@@ -22,7 +22,9 @@ type timestamp = isize;
 types!(
     Ref (display = "Reference Types") {
         Test,
-        HasIdentifier
+        HasIdentifier (description = "Relation from an entity to its [`Identifier`]."),
+        IsSubject (description = "Relation from an entity to its [`Subject`] fields, which are part of its definition."),
+        IsConclusion (description = "Relation from an entity to its [`Conclusion`] fields, which are part of its definition."),
     }
 );
 
@@ -41,5 +43,307 @@ types!(
         Primary (description = "A primary [`Identifier`] which is valid and currently in use."),
         Deprecated (description = "A deprecated [`Identifier`] which has been superceded but which remains valid."),
         Authority (description = "An identifier which is derived from a resource on an external system.")
+    }
+);
+
+entity!(
+    Media (description = "An uploaded document, image, audio, audiovisual, or other sort of digital resource.") {
+        identifiers: [Identifier] ref,
+        derived_from: [Media] ref opt,
+        lang: LanguageTag opt,
+        mime: String,
+        r#type: RepresentationType,
+        data: [u8] opt,
+        attribution: Attribution ref,
+    }
+);
+
+entity!(
+    MediaReference (description = "The intellectual entity of a media resource.") {
+        identifiers: [Identifier] ref,
+        title: String,
+        notes: [Note] ref opt,
+        representations: [Media] ref opt,
+        about: Uri<String> opt,
+        mediator: Agent ref opt,
+        publisher: Agent ref opt,
+        authors: [Agent] ref opt,
+        rights: Uri<String> opt,
+    }
+);
+
+types!(
+    Representation {
+        SourceCapture (description = "A scan, photo, audio recording"),
+        Transcription,
+        Translation,
+        Abstract,
+        Original (description = "The original, digital-native document as presented.")
+    }
+);
+
+entity!(
+    MediaCitation {
+        media: Media ref,
+        region: RegionQualifierType opt,
+    }
+);
+
+types!(
+    Qualifier {
+        RegionQualifier {
+            CharacterRegion = [start: usize, end: usize],
+            RectangleRegion = [point1: (usize, usize), point2: (usize, usize)],
+            TimeRegion = [start: usize, end: usize],
+            PageRegion = [start: usize, end: usize]
+        },
+        NamePartQualifier {
+            Title,
+            Primary,
+            Secondary,
+            Middle,
+            Familiar,
+            Religious,
+            Family,
+            Maiden,
+            Patronymic,
+            Matronymic,
+            Geographic,
+            Occupational,
+            Characteristic,
+            Postnom,
+            Particle,
+            RootName
+        },
+        FactQualifier {
+            Age = [value: usize], Cause, Religion, Transport, NonConsensual
+        }
+    }
+);
+
+entity!(
+    Agent {
+        identifiers: [Identifier] ref,
+        names: [TextValue] ref opt,
+        homepage: Uri<String> opt,
+        accounts: [OnlineAccount] ref opt,
+        emails: [Uri<String>] opt,
+        phones: [Uri<String>] opt,
+        addresses: [Address] ref opt,
+        person: Person ref opt,
+    }
+);
+
+entity!(
+    TextValue {
+        lang: LanguageTag opt,
+        value: String,
+    }
+);
+
+entity!(
+    Address {
+        city: String opt,
+        country: String opt,
+        postalCode: String opt,
+        stateOrProvince: String opt,
+        street: String opt,
+        street2: String opt,
+        street3: String opt,
+        street4: String opt,
+        street5: String opt,
+        street6: String opt,
+    }
+);
+
+entity!(
+    Note {
+        lang: LanguageTag opt,
+        title: String opt,
+        text: String,
+        attribution: Attribution ref opt,
+    }
+);
+
+entity!(
+    Attribution {
+        contributor: Agent ref opt,
+        modified: timestamp,
+        changeMessage: String opt,
+        creator: Agent ref opt,
+        created: timestamp,
+    }
+);
+
+entity!(
+    OnlineAccount {
+        serviceHomepage: Uri<String>,
+        accountName: String,
+    }
+);
+
+entity!(
+    Conclusion {
+        lang: LanguageTag opt,
+        sources: [SourceReference] ref opt,
+        analyses: [MediaCitation] ref opt,
+        notes: [Note] ref opt,
+        confidence: ConfidenceType opt,
+        attribution: Attribution ref opt,
+    }
+);
+
+types!(
+    Confidence {
+        High, Medium, Low
+    }
+);
+
+entity!(
+    Subject {
+        conclusion: Conclusion ref,
+        media: [MediaCitation] ref opt,
+        identifiers: [Identifier] ref
+    }
+);
+
+entity!(
+    Person {
+        subject: Subject ref,
+        private: bool,
+        gender: Gender ref opt,
+        names: [Name] ref opt,
+        facts: [Fact] ref opt
+    }
+);
+
+entity!(
+    Gender {
+        conclusion: Conclusion ref,
+        r#type: GenderType
+    }
+);
+
+types!(
+    Gender {
+        Male, Female, Unknown, Intersex
+    }
+);
+
+entity!(
+    Name {
+        conclusion: Conclusion ref,
+        r#type: NameType,
+        name_forms: [NameForm] ref,
+        date: DateRepr
+    }
+);
+
+types!(
+    Name {
+        BirthName,
+        MarriedName,
+        AlsoKnownAs,
+        Nickname,
+        AdoptiveName,
+        FormalName,
+        ReligiousName
+    }
+);
+
+entity!(
+    NameForm {
+        full_text: TextValue ref opt,
+        parts: [NameFormPart] ref opt
+    }
+);
+
+entity!(
+    NameFormPart {
+        r#type: NameFormPartType opt,
+        value: String,
+        qualifiers: [NamePartQualifierType] opt
+    }
+);
+
+types!(
+    NameFormPart {
+        Prefix, Suffix, Given, Surname
+    }
+);
+
+entity!(
+    SourceReference {
+        description: SourceDescription ref,
+        attribution: Attribution ref opt,
+        qualifiers: [RegionQualifierType] opt
+    }
+);
+
+entity!(
+    Fact {
+        r#type: FactType,
+        date: DateRepr opt,
+        place: PlaceReference opt,
+        qualifiers: [FactQualifierType] opt
+    }
+);
+
+types!(
+    Fact {
+        Adoption, Birth, Burial, Christening, Death, Residence, Divorce, Marriage
+    }
+);
+
+entity!(
+    PlaceReference {
+        original: TextValue ref opt,
+        description: PlaceDescription ref opt
+    }
+);
+
+entity!(
+    PlaceDescription {
+        subject: Subject ref,
+        names: [TextValue] ref,
+        r#type: PlaceDescriptionType opt,
+        jurisdictions: [PlaceDescription] ref opt,
+        latitude: f64 opt,
+        longitude: f64 opt,
+        temporalDescription: DateRepr opt,
+        spatialDescription: Uri<String> opt
+    }
+);
+
+types!(
+    PlaceDescription {}
+);
+
+entity!(
+    SourceDescription {
+        media: MediaCitation ref opt,
+        citations: [SourceCitation] ref,
+        sources: [SourceReference] ref opt,
+        analyses: [MediaCitation] ref opt,
+        component_of: SourceReference ref opt,
+        titles: [TextValue] ref opt,
+        notes: [Note] ref opt,
+        coverage: Coverage ref opt,
+        descriptions: [TextValue] ref opt,
+        identifiers: [Identifier] ref,
+        attribution: Attribution ref opt
+    }
+);
+
+entity!(
+    SourceCitation {
+        value: TextValue ref
+    }
+);
+
+entity!(
+    Coverage {
+        spatial: PlaceReference opt ref,
+        temporal: DateRepr opt
     }
 );

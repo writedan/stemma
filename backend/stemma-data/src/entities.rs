@@ -5,40 +5,38 @@
 */
 
 use crate::*;
-use crate::r#ref::*;
 
 //////// ENTITY GENERATION ////////
 
 /// Defines a named genealogical entity as a Rust struct.
 ///
-/// # Syntax
+/// # Field DSL
+///
+/// Each field is declared as `name: Type [modifiers]` where modifiers are
+/// space-separated keywords after the type:
+///
+/// | DSL                      | Rust type                  |
+/// |--------------------------|----------------------------|
+/// | `field: Type`            | `Type`                     |
+/// | `field: Type opt`        | `Option<Type>`             |
+/// | `field: Type ref`        | `Ref<Type>`                |
+/// | `field: Type ref opt`    | `Option<Ref<Type>>`        |
+/// | `field: [Type]`          | `Vec1<Type>`               |
+/// | `field: [Type] opt`      | `Vec<Type>`                |
+/// | `field: [Type] ref`      | `Vec1<Ref<Type>>`          |
+/// | `field: [Type] ref opt`  | `Vec<Ref<Type>>`           |
+///
+/// # Example
 /// ```ignore
 /// entity!(
-///     EntityName (display = "...", description = "...") {
-///         plain_field: SomeType,
-///         optional_field: Option<SomeType>,
-///         ref ref_field: TargetEntity,
-///         ref vec_ref_field: Vec<TargetEntity>,
+///     Person (description = "A person in the genealogical graph.") {
+///         identifiers: [Identifier] ref,
+///         name:        String opt,
+///         parents:     [Person] ref opt,
+///         birth:       Fact ref opt,
 ///     }
 /// );
 /// ```
-///
-/// # What is generated
-/// - A `#[derive(Serialize, Deserialize, Debug, Clone)]` struct with
-///   `#[serde(rename_all = "camelCase")]`.
-/// - `ref` fields become `Ref<TargetEntity>` or `Vec<Ref<TargetEntity>>`.
-/// - [`Identifiable`] is implemented using the required
-///   `identifiers: Vec1<Ref<Identifier>>` field.
-/// - [`RefLink<TargetEntity>`] is implemented for each single `ref` field.
-///   For `Vec` ref fields a `NameTargetRefView<'a>` newtype is generated
-///   instead, pairing an owner reference with a single `&Ref<T>`.
-///
-/// # Requirements
-/// The entity body **must** include:
-/// ```ignore
-/// identifiers: Vec1<Ref<Identifier>>,
-/// ```
-/// as a plain (non-`ref`) field.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! entity {
@@ -93,30 +91,40 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         result
     }
 
-    // ── normalise whitespace injected by crabtime stringify! ─────────────────
-    // `Vec < Foo >` → `Vec<Foo>`, `Option < Bar >` → `Option<Bar>` etc.
-
-    fn normalise(s: &str) -> String {
-        s.split_whitespace().collect::<Vec<_>>().join("")
-    }
-
     // ── field parsing ─────────────────────────────────────────────────────────
 
     #[derive(Debug)]
-    enum FieldKind {
-        Plain,
-        Ref,
+    struct Field {
+        name:     String,
+        /// The core type name, e.g. `Identifier`, `String`, `LanguageTag`.
+        core:     String,
+        is_vec:   bool,   // [Type]
+        is_ref:   bool,   // ref modifier
+        is_opt:   bool,   // opt modifier
+        is_flat:  bool,   // flat modifier → #[serde(flatten)]
     }
 
-    #[derive(Debug)]
-    struct Field {
-        kind:       FieldKind,
-        name:       String,
-        /// Plain: the full Rust type string.
-        /// Ref:   the target entity type (without Vec wrapper).
-        inner_type: String,
-        /// True when declared as `Vec<TargetType>`.
-        is_vec:     bool,
+    impl Field {
+        /// Expand to the final Rust type string according to the modifier rules.
+        fn rust_type(&self) -> String {
+            let inner = if self.is_ref {
+                format!("Ref<{}>", self.core)
+            } else {
+                self.core.clone()
+            };
+
+            if self.is_vec {
+                if self.is_opt {
+                    format!("Vec<{inner}>")
+                } else {
+                    format!("Vec1<{inner}>")
+                }
+            } else if self.is_opt {
+                format!("Option<{inner}>")
+            } else {
+                inner
+            }
+        }
     }
 
     fn parse_fields(input: &str) -> Vec<Field> {
@@ -124,19 +132,21 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         let input = input.trim();
         if input.is_empty() { return fields; }
 
-        // Top-level split on `,` respecting `<>` and `()` depth.
+        // Split on `,` at depth 0, tracking `<>`, `()`, AND `[]` depth so
+        // that `[Uri<String>]` is kept as one token and not split on the `,`
+        // inside angle brackets.
         let mut tokens: Vec<String> = Vec::new();
         let mut current = String::new();
-        let mut depth = 0usize;
+        let mut angle_depth = 0usize;
+        let mut bracket_depth = 0usize;
 
         for ch in input.chars() {
             match ch {
-                '<' | '(' => { depth += 1; current.push(ch); }
-                '>' | ')' => {
-                    if depth > 0 { depth -= 1; }
-                    current.push(ch);
-                }
-                ',' if depth == 0 => {
+                '<' | '(' => { angle_depth += 1; current.push(ch); }
+                '>' | ')' => { if angle_depth > 0 { angle_depth -= 1; } current.push(ch); }
+                '[' => { bracket_depth += 1; current.push(ch); }
+                ']' => { if bracket_depth > 0 { bracket_depth -= 1; } current.push(ch); }
+                ',' if angle_depth == 0 && bracket_depth == 0 => {
                     let t = current.trim().to_string();
                     if !t.is_empty() { tokens.push(t); }
                     current.clear();
@@ -149,40 +159,126 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
 
         for token in tokens {
             let token = token.trim().to_string();
+            if token.is_empty() { continue; }
 
-            if token.starts_with("ref ") {
-                // ── ref field: `ref name : TargetType` ───────────────────────
-                let rest = token["ref ".len()..].trim().to_string();
-                if let Some(colon) = rest.find(':') {
-                    let field_name = rest[..colon].trim().to_string();
-                    let type_str   = normalise(rest[colon + 1..].trim());
+            // Split on first `:` to separate field name from type + modifiers.
+            let colon = match token.find(':') {
+                Some(c) => c,
+                None    => continue,
+            };
 
-                    let (is_vec, inner_type) =
-                        if type_str.starts_with("Vec<") && type_str.ends_with('>') {
-                            let inner = type_str[4..type_str.len() - 1].trim().to_string();
-                            (true, inner)
-                        } else {
-                            (false, type_str)
-                        };
-
-                    fields.push(Field {
-                        kind: FieldKind::Ref,
-                        name: field_name,
-                        inner_type,
-                        is_vec,
-                    });
+            let field_name = token[..colon].trim().to_string();
+            // crabtime stringify! adds spaces around `<` and `>`, turning
+            // `Uri<String>` into `Uri < String >`. We need to remove spaces
+            // that are adjacent to `<` or `>` but ONLY when they are inside
+            // a generic type — not the space between a type and a modifier
+            // keyword like `opt` or `ref`. The rule is simple: drop a space
+            // if the next non-space char is `<`, or if we just emitted `<`
+            // or `>` and the next char is a space followed by a non-`<`/`>`
+            // that is part of the type (i.e. we are still inside brackets).
+            // Simplest correct approach: remove spaces that are immediately
+            // before `<`, immediately after `<`, and immediately before `>`
+            // (i.e. ` <`, `< `, ` >`). Leave spaces after `>` alone so that
+            // `Uri<String> opt` keeps its space.
+            let after_raw  = token[colon + 1..].trim().to_string();
+            let after = {
+                let bytes = after_raw.as_bytes();
+                let mut s = String::with_capacity(after_raw.len());
+                let mut i = 0;
+                while i < bytes.len() {
+                    let c = bytes[i] as char;
+                    if c == ' ' {
+                        // Drop space if next non-space is `<`
+                        let mut j = i + 1;
+                        while j < bytes.len() && bytes[j] == b' ' { j += 1; }
+                        let next = bytes.get(j).copied().unwrap_or(0) as char;
+                        if next == '<' {
+                            i += 1;
+                            continue;
+                        }
+                        // Drop space if previous emitted char was `<` or `>`
+                        // and next char is `>` (i.e. ` >` inside generics)
+                        if next == '>' {
+                            i += 1;
+                            continue;
+                        }
+                        s.push(' ');
+                    } else if c == '<' {
+                        s.push('<');
+                        // Skip spaces immediately after `<`
+                        i += 1;
+                        while i < bytes.len() && bytes[i] == b' ' { i += 1; }
+                        continue;
+                    } else {
+                        s.push(c);
+                    }
+                    i += 1;
                 }
-            } else if let Some(colon) = token.find(':') {
-                // ── plain field ───────────────────────────────────────────────
-                let field_name = token[..colon].trim().to_string();
-                let type_str   = normalise(token[colon + 1..].trim());
-                fields.push(Field {
-                    kind:       FieldKind::Plain,
-                    name:       field_name,
-                    inner_type: type_str,
-                    is_vec:     false,
-                });
-            }
+                s
+            };
+
+            // `after` looks like one of:
+            //   `[Identifier] ref opt`    →  vec, ref, opt
+            //   `[Uri<String>] opt`       →  vec, opt  (angle brackets preserved)
+            //   `Uri<String> opt`         →  opt
+            //   `Person ref opt`          →  ref, opt
+            //   `String`                  →  plain
+            //
+            // We need to extract:
+            //   1. Whether it starts with `[...]` (vec syntax)
+            //   2. The core type (preserving `<...>` generics)
+            //   3. The modifiers (`ref`, `opt`) that follow
+            //
+            // Strategy: scan char-by-char to extract the type token (which
+            // may contain `<...>` at any depth), then split the remainder on
+            // whitespace for modifiers.
+
+            let after_chars: Vec<char> = after.chars().collect();
+            let mut i = 0;
+
+            // Detect and consume `[...]` vec wrapper
+            let (is_vec, core) = if after_chars.get(0) == Some(&'[') {
+                // Find the matching `]` respecting nested `<>`
+                i += 1; // skip opening `[`
+                let mut depth = 0usize;
+                let mut inner = String::new();
+                while i < after_chars.len() {
+                    match after_chars[i] {
+                        '<' => { depth += 1; inner.push('<'); }
+                        '>' => { if depth > 0 { depth -= 1; } inner.push('>'); }
+                        ']' if depth == 0 => { i += 1; break; }
+                        c => { inner.push(c); }
+                    }
+                    i += 1;
+                }
+                let core = inner.split_whitespace().collect::<Vec<_>>().join("");
+                (true, core)
+            } else {
+                // Non-vec: consume chars until whitespace, respecting `<>` depth
+                let mut depth = 0usize;
+                let mut type_str = String::new();
+                while i < after_chars.len() {
+                    match after_chars[i] {
+                        '<' => { depth += 1; type_str.push('<'); }
+                        '>' => { if depth > 0 { depth -= 1; } type_str.push('>'); }
+                        c if c.is_whitespace() && depth == 0 => { i += 1; break; }
+                        c => { type_str.push(c); }
+                    }
+                    i += 1;
+                }
+                let core = type_str.split_whitespace().collect::<Vec<_>>().join("");
+                (false, core)
+            };
+
+            // Remainder after the type token contains the modifiers
+            let remainder: String = after_chars[i..].iter().collect();
+            let modifiers: Vec<&str> = remainder.split_whitespace().collect();
+
+            let is_ref = modifiers.contains(&"ref");
+            let is_opt = modifiers.contains(&"opt");
+
+            let is_flat = modifiers.contains(&"flat");
+            fields.push(Field { name: field_name, core, is_vec, is_ref, is_opt, is_flat });
         }
 
         fields
@@ -198,74 +294,34 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
     let fields = parse_fields(body_str);
 
     let meta_map: std::collections::HashMap<&str, &str> = meta.into_iter().collect();
-    let display     = meta_map.get("display").unwrap_or(&"");
     let description = meta_map.get("description").unwrap_or(&"");
 
     // ── struct field declarations ─────────────────────────────────────────────
 
-    let mut struct_fields = Vec::new();
-    for field in &fields {
-        let fname = &field.name;
-        let rust_type = match field.kind {
-            FieldKind::Plain => field.inner_type.clone(),
-            FieldKind::Ref   => {
-                let target = &field.inner_type;
-                if field.is_vec {
-                    format!("Vec<Ref<{target}>>")
-                } else {
-                    format!("Ref<{target}>")
-                }
-            }
-        };
-        struct_fields.push(format!("    pub {fname}: {rust_type}"));
-    }
-    let struct_fields_str = struct_fields.join(",\n");
+    let struct_fields_str = fields.iter()
+        .map(|f| {
+            let flatten = if f.is_flat { "    #[serde(flatten)]\n" } else { "" };
+            format!("{flatten}    pub {}: {}", f.name, f.rust_type())
+        })
+        .collect::<Vec<_>>()
+        .join(",\n");
 
-    // ── RefLink impls ─────────────────────────────────────────────────────────
+    // ── Identifiable impl ─────────────────────────────────────────────────────
 
-    let mut reflink_impls = String::new();
-    for field in fields.iter().filter(|f| matches!(f.kind, FieldKind::Ref)) {
-        let target = &field.inner_type;
-        let fname  = &field.name;
-
-        if field.is_vec {
-            // Vec<Ref<T>>: generate a RefView newtype so each element can
-            // be queried with its owning entity as the source.
-            reflink_impls.push_str(&format!(
+    let has_identifiers = fields.iter().any(|f| f.name == "identifiers");
+    let identifiable_impl = if has_identifiers {
+        format!(
 r#"
-/// Couples a single [`Ref<{target}>`] from `{name}` with its owner,
-/// enabling [`RefLink`] resolution without a back-pointer on the ref itself.
-pub struct {name}{target}RefView<'a> {{
-    pub owner: &'a {name},
-    pub r#ref: &'a Ref<{target}>,
-}}
-
-impl<'a> RefLink<{target}> for {name}{target}RefView<'a> {{
-    fn source(&self) -> &Identifier {{
-        &self.owner.primary().identifier
-    }}
-    fn target(&self) -> &Identifier {{
-        &self.r#ref.identifier
+impl Identifiable for {name} {{
+    fn identifiers(&self) -> &Vec1<Ref<Identifier>> {{
+        &self.identifiers
     }}
 }}
 "#
-            ));
-        } else {
-            // Single Ref<T>: implement RefLink directly on the parent struct.
-            reflink_impls.push_str(&format!(
-r#"
-impl RefLink<{target}> for {name} {{
-    fn source(&self) -> &Identifier {{
-        &self.primary().identifier
-    }}
-    fn target(&self) -> &Identifier {{
-        &self.{fname}.identifier
-    }}
-}}
-"#
-            ));
-        }
-    }
+        )
+    } else {
+        String::new()
+    };
 
     // ── doc comment ───────────────────────────────────────────────────────────
 
@@ -277,22 +333,26 @@ impl RefLink<{target}> for {name} {{
 
     // ── final output ──────────────────────────────────────────────────────────
 
-    format!(
+    let output = format!(
 r#"
 {doc}#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct {name} {{
 {struct_fields_str}
 }}
-
-impl Identifiable for {name} {{
-    fn identifiers(&self) -> &Vec1<Ref<Identifier>> {{
-        &self.identifiers
-    }}
-}}
-{reflink_impls}
+{identifiable_impl}
 "#
-    )
+    );
+
+    eprintln!("=== ENTITY: {name} ===");
+    eprintln!("Fields:");
+    for f in &fields {
+        eprintln!("  {} : {} (is_vec={}, is_ref={}, is_opt={}, is_flat={}) => {}", f.name, f.core, f.is_vec, f.is_ref, f.is_opt, f.is_flat, f.rust_type());
+    }
+    eprintln!("\n\n{}", output);
+    eprintln!("======================");
+
+    output
 }
 
 #[cfg(test)]
@@ -300,61 +360,57 @@ mod test {
     use super::*;
 
     entity!(
-        Agent (display = "Agent", description = "A person, organisation, or software acting on genealogical data.") {
-            identifiers: Vec1<Ref<Identifier>>,
-            name: String,
+        Agent (description = "A person, organisation, or software acting on genealogical data.") {
+            identifiers: [Identifier] ref,
+            name:        String opt,
+            homepage:    Uri<String> opt,
+            emails:      [Uri<String>] opt,
+            person:      Person ref opt,
         }
     );
 
     entity!(
-        Note (display = "Note", description = "A textual annotation attached to a resource.") {
-            identifiers: Vec1<Ref<Identifier>>,
-            text: String,
-            ref attributed_to: Agent,
+        Note (description = "A textual annotation attached to a resource.") {
+            lang:        LanguageTag opt,
+            title:       String opt,
+            text:        String,
+            attribution: Attribution ref opt,
         }
     );
 
     entity!(
-        MediaReference (display = "Media Reference", description = "The intellectual entity of a source document.") {
-            identifiers: Vec1<Ref<Identifier>>,
-            title: String,
-            ref authors: Vec<Agent>,
-            ref mediator: Agent,
+        Attribution {
+            contributor:   Agent ref opt,
+            modified:      timestamp,
+            changeMessage: String opt,
+            creator:       Agent ref opt,
+            created:       timestamp,
         }
     );
 
     #[test]
-    fn primary_identifier() {
-        let id = Identifier {
-            r#type: Some(IdentifierType::Primary),
-            value: "https://example.com/agent/1".parse().unwrap(),
-        };
+    fn field_types() {
+        // Vec1<Ref<Identifier>>
+        fn check_identifiers(_: &Vec1<Ref<Identifier>>) {}
+        // Option<Ref<Person>>
+        fn check_person(_: &Option<Ref<Person>>) {}
+        // Vec<Uri<String>>
+        fn check_emails(_: &Vec<Uri<String>>) {}
+
+        let id_ref: Ref<Identifier> = Ref::new(
+            "https://example.com/id/1".parse().unwrap(),
+            RefType::HasIdentifier,
+        );
         let agent = Agent {
-            identifiers: Vec1::new(Ref::new(id, RefType::Test)),
-            name: "Jane Doe".to_string(),
+            identifiers: Vec1::new(id_ref),
+            name: Some("Jane Doe".to_string()),
+            homepage: None,
+            emails: vec![],
+            person: None,
         };
-        assert!(matches!(
-            agent.primary().identifier.r#type,
-            Some(IdentifierType::Primary)
-        ));
-    }
-
-    #[test]
-    fn reflink_single() {
-        let owner_id = Identifier {
-            r#type: Some(IdentifierType::Primary),
-            value: "https://example.com/note/1".parse().unwrap(),
-        };
-        let target_id = Identifier {
-            r#type: Some(IdentifierType::Primary),
-            value: "https://example.com/agent/1".parse().unwrap(),
-        };
-        let note = Note {
-            identifiers: Vec1::new(Ref::new(owner_id, RefType::Test)),
-            text: "A note".to_string(),
-            attributed_to: Ref::new(target_id, RefType::Test),
-        };
-        assert_eq!(note.source().value.as_str(), "https://example.com/note/1");
-        assert_eq!(note.target().value.as_str(), "https://example.com/agent/1");
+        check_identifiers(&agent.identifiers);
+        check_person(&agent.person);
+        check_emails(&agent.emails);
+        assert_eq!(agent.primary().as_str(), "https://example.com/id/1");
     }
 }
