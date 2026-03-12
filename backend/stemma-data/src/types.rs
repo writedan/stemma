@@ -193,33 +193,97 @@ fn type_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> S
 
     fn parse_field_tokens(tokens: &[String], i: &mut usize) -> Vec<(&'static str, &'static str)> {
         let mut fields = Vec::new();
-        
+
         while *i < tokens.len() && tokens[*i] != "]" {
             if tokens[*i] == "," {
                 *i += 1;
                 continue;
             }
-            
+
             let field_name = tokens[*i].clone();
             *i += 1;
-            
+
             if *i < tokens.len() && tokens[*i] == ":" {
                 *i += 1;
-                if *i < tokens.len() {
-                    let field_type = tokens[*i].clone();
-                    *i += 1;
-                    fields.push((
-                        Box::leak(field_name.into_boxed_str()) as &'static str,
-                        Box::leak(field_type.into_boxed_str()) as &'static str,
-                    ));
+
+                // Collect all tokens that form the field type, respecting
+                // `<>` depth so that `Vec < Ref < Fact > >` is consumed
+                // as one unit and not split on the inner tokens.
+                let mut type_tokens: Vec<String> = Vec::new();
+                let mut depth = 0usize;
+
+                while *i < tokens.len() {
+                    let tok = &tokens[*i];
+                    if (tok == "," || tok == "]") && depth == 0 {
+                        break;
+                    }
+                    match tok.as_str() {
+                        "<" => { depth += 1; type_tokens.push(tok.clone()); *i += 1; }
+                        ">" => {
+                            type_tokens.push(tok.clone());
+                            if depth > 0 { depth -= 1; }
+                            *i += 1;
+                        }
+                        _ => { type_tokens.push(tok.clone()); *i += 1; }
+                    }
                 }
+
+                // Reconstruct the type string, stripping spaces that
+                // stringify! injects around `<` and `>`.
+                // Since tokenize() does not split on `<` and `>`, generic
+                // types like `Vec<Ref<Fact>>` arrive as a single token and
+                // the depth tracking never fires. The `]` that closes the
+                // field list therefore ends up appended as a bare token.
+                // Strip it (and any trailing whitespace) from the last token.
+                if let Some(last) = type_tokens.last_mut() {
+                    *last = last.trim_end_matches(']').trim().to_string();
+                }
+                type_tokens.retain(|t| !t.is_empty());
+                let raw = type_tokens.join("");
+                let field_type = {
+                    let bytes = raw.as_bytes();
+                    let mut s = String::with_capacity(raw.len());
+                    let mut idx = 0;
+                    while idx < bytes.len() {
+                        let c = bytes[idx] as char;
+                        if c == ' ' {
+                            // Drop space before `<`
+                            let mut j = idx + 1;
+                            while j < bytes.len() && bytes[j] == b' ' { j += 1; }
+                            let next = bytes.get(j).copied().unwrap_or(0) as char;
+                            if next == '<' || next == '>' {
+                                idx += 1;
+                                continue;
+                            }
+                            s.push(' ');
+                        } else if c == '<' {
+                            s.push('<');
+                            idx += 1;
+                            // Drop spaces immediately after `<`
+                            while idx < bytes.len() && bytes[idx] == b' ' { idx += 1; }
+                            continue;
+                        } else if c == '>' {
+                            // Drop spaces immediately before `>` (already handled above)
+                            s.push('>');
+                        } else {
+                            s.push(c);
+                        }
+                        idx += 1;
+                    }
+                    s
+                };
+
+                fields.push((
+                    Box::leak(field_name.into_boxed_str()) as &'static str,
+                    Box::leak(field_type.into_boxed_str()) as &'static str,
+                ));
             }
         }
-        
+
         if *i < tokens.len() && tokens[*i] == "]" {
             *i += 1;
         }
-        
+
         fields
     }
 
