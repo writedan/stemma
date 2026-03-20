@@ -20,11 +20,76 @@ use crate::r#ref::*;
 type timestamp = isize;
 
 types!(
-    Ref (display = "Reference Types") {
+    Ref (display = "Reference Types", exhaustive) {
         Test,
         HasIdentifier (description = "Relation from an entity to its [`Identifier`]."),
         IsSubject (description = "Relation from an entity to its [`Subject`] fields, which are part of its definition."),
         IsConclusion (description = "Relation from an entity to its [`Conclusion`] fields, which are part of its definition."),
+        HasName,
+        HasOnlineAccount,
+        HasAddress,
+        HasPerson,
+        HasContributor,
+        HasCreator,
+        HasSource,
+        HasAnalysis,
+        HasNote,
+        HasAttribution,
+        HasSpatial,
+        HasPlace,
+        DerivedFrom,
+        HasRepresentation,
+        HasMediator,
+        HasPublisher,
+        HasAuthor,
+        HasNameForm,
+        HasFullText,
+        HasNameFormPart,
+        HasGender,
+        HasFact,
+        HasJurisdiction,
+        HasOriginal,
+        HasDescription,
+        HasValue,
+        HasMedia,
+        HasCitation,
+        ComponentOf,
+        HasTitle,
+        HasCoverage,
+        HasRelationship = [
+            // not a true subject, since it will be encoded as a URI
+            subject: Box<Ref<Subject>>,
+            r#type: RelationshipType, 
+            // obviously a vector of URIs
+            facts: Vec<Ref<Fact>>
+        ],
+        ParticipatedIn = [
+            r#type: EventRoleType, 
+            // i'm not sure how we're going to encode this
+            conclusion: Box<Conclusion>
+        ],
+        MemberOf = [
+            r#type: GroupRoleType,
+            date: Option<DateRepr>,
+            // supra
+            conclusion: Box<Conclusion>
+        ]
+    }
+);
+
+types!(
+    GroupRole {}
+);
+
+types!(
+    EventRole {
+        Principal, Participant, Official, Witness
+    }
+);
+
+types!(
+    Relationship {
+        Couple, ParentChild, GodparentOf, EnslavedBy
     }
 );
 
@@ -201,7 +266,7 @@ types!(
 
 entity!(
     Subject {
-        conclusion: Conclusion ref,
+        conclusion: Conclusion ref flat,
         media: [MediaCitation] ref opt,
         identifiers: [Identifier] ref
     }
@@ -209,17 +274,20 @@ entity!(
 
 entity!(
     Person {
-        subject: Subject ref,
+        subject: Subject ref flat,
         private: bool,
         gender: Gender ref opt,
         names: [Name] ref opt,
-        facts: [Fact] ref opt
+        facts: [Fact] ref opt,
+        relationships: [Person] ref opt,
+        events: [Event] ref opt,
+        groups: [Group] ref opt
     }
 );
 
 entity!(
     Gender {
-        conclusion: Conclusion ref,
+        conclusion: Conclusion ref flat,
         r#type: GenderType
     }
 );
@@ -232,7 +300,7 @@ types!(
 
 entity!(
     Name {
-        conclusion: Conclusion ref,
+        conclusion: Conclusion ref flat,
         r#type: NameType,
         name_forms: [NameForm] ref,
         date: DateRepr
@@ -284,7 +352,7 @@ entity!(
     Fact {
         r#type: FactType,
         date: DateRepr opt,
-        place: PlaceReference opt,
+        place: PlaceReference opt ref,
         qualifiers: [FactQualifierType] opt
     }
 );
@@ -298,20 +366,22 @@ types!(
 entity!(
     PlaceReference {
         original: TextValue ref opt,
-        description: PlaceDescription ref opt
+        description: PlaceDescription ref opt,
+        date: DateRepr opt
     }
 );
 
 entity!(
     PlaceDescription {
-        subject: Subject ref,
+        subject: Subject ref flat,
         names: [TextValue] ref,
         r#type: PlaceDescriptionType opt,
         jurisdictions: [PlaceDescription] ref opt,
         latitude: f64 opt,
         longitude: f64 opt,
         temporalDescription: DateRepr opt,
-        spatialDescription: Uri<String> opt
+        spatialDescription: Uri<String> opt,
+        address: Address ref opt
     }
 );
 
@@ -345,5 +415,29 @@ entity!(
     Coverage {
         spatial: PlaceReference opt ref,
         temporal: DateRepr opt
+    }
+);
+
+entity!(
+    Event {
+        subject: Subject ref flat,
+        r#type: EventType opt,
+        date: DateRepr opt,
+        place: PlaceReference ref opt
+    }
+);
+
+types!(
+    Event {
+        Adoption, Birth, Burial, Census, Christening, Death, Divorce, Marriage
+    }
+);
+
+entity!(
+    Group {
+        subject: Subject ref flat,
+        names: [TextValue] ref,
+        date: DateRepr opt,
+        places: [PlaceReference] ref opt
     }
 );

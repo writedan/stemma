@@ -107,7 +107,10 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
     impl Field {
         /// Expand to the final Rust type string according to the modifier rules.
         fn rust_type(&self) -> String {
-            let inner = if self.is_ref {
+            // ref + flat together means "flatten into parent" — the field is
+            // just T, not Ref<T>. The #[serde(flatten)] annotation is handled
+            // separately in the struct field generation.
+            let inner = if self.is_ref && !self.is_flat {
                 format!("Ref<{}>", self.core)
             } else {
                 self.core.clone()
@@ -167,7 +170,14 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                 None    => continue,
             };
 
-            let field_name = token[..colon].trim().to_string();
+            let field_name_raw = token[..colon].trim().to_string();
+            // stringify! emits `r#type` as `r # type` with spaces.
+            // Collapse `r # ident` back into `r#ident`.
+            let field_name = if field_name_raw.contains('#') {
+                field_name_raw.split_whitespace().collect::<String>()
+            } else {
+                field_name_raw
+            };
             // crabtime stringify! adds spaces around `<` and `>`, turning
             // `Uri<String>` into `Uri < String >`. We need to remove spaces
             // that are adjacent to `<` or `>` but ONLY when they are inside
@@ -313,8 +323,8 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         format!(
 r#"
 impl Identifiable for {name} {{
-    fn identifiers(&self) -> &Vec1<Ref<Identifier>> {{
-        &self.identifiers
+    fn identifiers(&self) -> &[Ref<Identifier>] {{
+        self.identifiers.as_slice()
     }}
 }}
 "#
@@ -349,7 +359,8 @@ pub struct {name} {{
     for f in &fields {
         eprintln!("  {} : {} (is_vec={}, is_ref={}, is_opt={}, is_flat={}) => {}", f.name, f.core, f.is_vec, f.is_ref, f.is_opt, f.is_flat, f.rust_type());
     }
-    eprintln!("\n\n{}", output);
+    eprintln!("Generated:");
+    eprintln!("{}", output);
     eprintln!("======================");
 
     output

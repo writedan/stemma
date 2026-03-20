@@ -4,10 +4,8 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-use std::marker::PhantomData;
 use serde::{Serialize, Deserialize};
 use fluent_uri::Uri;
-use vec1::Vec1;
 use crate::types::*;
 use crate::*;
 
@@ -16,34 +14,75 @@ use crate::*;
 /// A typed, directed edge in the genealogical graph pointing at a resource of
 /// type `T`.
 ///
-/// `Ref<T>` models a single outgoing edge from the containing entity to a
-/// target resource identified by `target`. The `ref_type` carries the semantic
-/// meaning of the relationship and may itself carry metadata fields (e.g.
-/// `RefType::Author { role: String }`).
+/// There are two kinds of edge:
 ///
-/// # Type parameter
-/// `T` is phantom — it is never stored and carries no trait bound on the
-/// struct, keeping derives free of spurious propagated bounds. It exists
-/// solely for compile-time type safety at field declaration sites.
+/// - [`Ref::Link`]: the target is an identifiable resource that lives
+///   elsewhere in the database. The ref stores only its URI.
+/// - [`Ref::Inline`]: the target is a non-identifiable value that has no
+///   independent existence in the database. The ref owns the value directly.
 ///
-/// # Graph traversal
-/// Reverse traversal (finding which entities point *at* a given target) is
-/// handled by the database layer, not by these types. Each entity exposes
-/// only its outgoing edges.
+/// # Serialization
+/// Both variants serialize as a flat object with a `refType` field:
+/// - `Link`   → `{ "refType": "HasFact",  "target": "https://..." }`
+/// - `Inline` → `{ "refType": "HasPlace", "value": { ...T fields... } }`
 #[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct Ref<T> {
-    /// URI of the target resource.
-    pub target: Uri<String>,
-    /// The semantic type of this edge, optionally carrying metadata.
-    pub ref_type: RefType,
-    #[serde(skip)]
-    pub _phantom: PhantomData<T>,
+#[serde(rename_all = "camelCase", tag = "refType")]
+pub enum Ref<T> {
+    /// Points to an identifiable resource by URI.
+    Link {
+        /// The semantic type of this edge.
+        ref_type: RefType,
+        /// URI of the target resource.
+        target: Uri<String>,
+    },
+    /// Owns a non-identifiable value inline.
+    Inline {
+        /// The semantic type of this edge.
+        ref_type: RefType,
+        /// The owned value, boxed to break recursive size cycles.
+        value: Box<T>,
+    },
 }
 
 impl<T> Ref<T> {
-    pub fn new(target: Uri<String>, ref_type: RefType) -> Self {
-        Self { target, ref_type, _phantom: PhantomData }
+    /// Construct a [`Ref::Link`] from a raw URI.
+    pub fn link(ref_type: RefType, target: Uri<String>) -> Self {
+        Self::Link { ref_type, target }
+    }
+
+    /// Construct a [`Ref::Link`] from any [`Identifiable`] entity,
+    /// using its primary URI as the target.
+    pub fn to<U: Identifiable>(entity: &U, ref_type: RefType) -> Ref<U> {
+        Ref::Link { ref_type, target: entity.primary().clone() }
+    }
+
+    /// Construct a [`Ref::Inline`] owning a value directly.
+    pub fn inline(ref_type: RefType, value: T) -> Self {
+        Self::Inline { ref_type, value: Box::new(value) }
+    }
+
+    /// Returns the [`RefType`] of this edge regardless of variant.
+    pub fn ref_type(&self) -> &RefType {
+        match self {
+            Self::Link   { ref_type, .. } => ref_type,
+            Self::Inline { ref_type, .. } => ref_type,
+        }
+    }
+
+    /// Returns the target URI if this is a [`Ref::Link`], or `None` if inline.
+    pub fn target(&self) -> Option<&Uri<String>> {
+        match self {
+            Self::Link { target, .. } => Some(target),
+            Self::Inline { .. }       => None,
+        }
+    }
+
+    /// Returns the inline value if this is a [`Ref::Inline`], or `None` if a link.
+    pub fn value(&self) -> Option<&T> {
+        match self {
+            Self::Inline { value, .. } => Some(value.as_ref()),
+            Self::Link { .. }          => None,
+        }
     }
 }
 
@@ -51,17 +90,18 @@ impl<T> Ref<T> {
 
 /// A resource which can be uniquely identified by one or more URIs.
 ///
-/// Identifiers are outgoing `Ref<Identifier>` edges in the graph. The
-/// `primary()` method returns the first identifier whose `ref_type` is
-/// `RefType::HasIdentifier` — since all identifier refs will be of this type,
-/// it effectively returns the first URI in the collection.
+/// Identifiers are outgoing [`Ref::Link<Identifier>`] edges in the graph.
+/// `primary()` returns the URI of the first identifier ref in the collection.
 ///
 /// Reverse lookup (finding which entity a given URI identifies) is handled
 /// by the database layer.
 pub trait Identifiable {
-    fn identifiers(&self) -> &Vec1<Ref<Identifier>>;
+    fn identifiers(&self) -> &[Ref<Identifier>];
 
     fn primary(&self) -> &Uri<String> {
-        &self.identifiers().first().target
+        match self.identifiers().first().expect("entity has no identifiers") {
+            Ref::Link { target, .. } => target,
+            Ref::Inline { .. } => panic!("identifier ref must be a Link, not Inline"),
+        }
     }
 }
