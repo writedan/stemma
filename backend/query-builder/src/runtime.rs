@@ -51,8 +51,8 @@ pub struct Variable {
 
 #[derive(Debug, Clone)]
 pub struct QueryResult {
-    nodes: Vec<Node>,
-    relations: Vec<Relation>,
-    paths: Vec<Path>,
-    variables: Vec<Variable>
+    pub nodes: Vec<Node>,
+    pub relations: Vec<Relation>,
+    pub paths: Vec<Path>,
+    pub variables: Vec<Variable>
 }
