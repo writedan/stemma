@@ -316,18 +316,40 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         .collect::<Vec<_>>()
         .join(",\n");
 
-    // ── Identifiable impl ─────────────────────────────────────────────────────
+    // ── Identifiable impl ─────────────────────────────────────────────────────────
+    //
+    // An entity is Identifiable if:
+    //   (a) it has its own `identifiers` field, OR
+    //   (b) it has a `flat ref` field whose type is itself Identifiable
+    //       (i.e. the chain terminates at a struct with `identifiers`).
+    // In case (b) we delegate to that field.
 
-    let has_identifiers = fields.iter().any(|f| f.name == "identifiers");
-    let identifiable_impl = if has_identifiers {
+    let has_own_identifiers = fields.iter().any(|f| f.name == "identifiers");
+
+    // Find the first flat-ref field (if any). There should be at most one per
+    // entity given the semantics, but we take the first as the delegate.
+    let flat_ref_field = fields.iter().find(|f| f.is_flat && f.is_ref);
+
+    let identifiable_impl = if has_own_identifiers {
         format!(
-r#"
-impl Identifiable for {name} {{
-    fn identifiers(&self) -> &[Ref<Identifier>] {{
-        self.identifiers.as_slice()
+    r#"
+    impl Identifiable for {name} {{
+        fn identifiers(&self) -> &[Ref<Identifier>] {{
+            self.identifiers.as_slice()
+        }}
     }}
-}}
-"#
+    "#
+        )
+    } else if let Some(delegate) = flat_ref_field {
+        let field_name = &delegate.name;
+        format!(
+    r#"
+    impl Identifiable for {name} {{
+        fn identifiers(&self) -> &[Ref<Identifier>] {{
+            self.{field_name}.identifiers()
+        }}
+    }}
+    "#
         )
     } else {
         String::new()
