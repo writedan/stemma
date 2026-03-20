@@ -1,3 +1,9 @@
+/*
+ * Copyright (C) 2026 Daniel Joseph Michael Write
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
+*/
+
 use neo4rs::{Graph, Node as NeoNode, Path as NeoPath, Relation as NeoRelation, Row};
 
 use crate::cypher::compile;
