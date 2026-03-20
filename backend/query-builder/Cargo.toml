@@ -6,7 +6,7 @@ license = "AGPL-3.0-only"
 
 [features]
 default = []
-neo4rs = ["dep:neo4rs", "cypher"]
+neo4j = ["dep:neo4rs", "cypher"]
 cypher = []
 
 [dependencies]
