@@ -3032,3 +3032,968 @@ mod additional_tests {
         assert_cypher_query(&lit_query("n",  PropertyValue::Null),                             "MATCH (n:T {n: null})");
     }
 }
+
+#[cfg(test)]
+mod macro_tests {
+
+    use crate::pattern::*;
+    use crate::cypher::compile;
+
+    // ------------------------------------------------------------------ //
+    // Helpers
+    // ------------------------------------------------------------------ //
+
+    fn normalise(s: &str) -> String {
+        s.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
+    /// Lower the query, compile it, normalise whitespace, and compare.
+    fn assert_cypher(query: &Query, expected: &str) {
+        let plan = query.lower();
+        let compiled = compile(&plan).expect("compile should succeed");
+        assert_eq!(normalise(&compiled.cypher), normalise(expected));
+    }
+
+    /// Assert the top-level LogicalPlan variant.
+    macro_rules! assert_plan {
+        ($query:expr, $variant:pat) => {
+            assert!(matches!($query.lower(), $variant),
+                "expected plan variant {}, got {:?}", stringify!($variant), $query.lower());
+        };
+    }
+
+    // ================================================================== //
+    // MATCH — node patterns
+    // ================================================================== //
+
+    #[test]
+    fn match_anonymous_node() {
+        let q = query!("MATCH () RETURN n");
+        assert_cypher(&q, "MATCH () RETURN n");
+    }
+
+    #[test]
+    fn match_node_variable_only() {
+        let q = query!("MATCH (n) RETURN n");
+        assert_cypher(&q, "MATCH (n) RETURN n");
+    }
+
+    #[test]
+    fn match_node_label_only() {
+        let q = query!("MATCH (:Person) RETURN n");
+        assert_cypher(&q, "MATCH (:Person) RETURN n");
+    }
+
+    #[test]
+    fn match_node_variable_and_label() {
+        let q = query!("MATCH (n:Person) RETURN n");
+        assert_cypher(&q, "MATCH (n:Person) RETURN n");
+    }
+
+    #[test]
+    fn match_node_with_string_literal_prop() {
+        let q = query!("MATCH (n:Person {name: \"Alice\"}) RETURN n");
+        assert_cypher(&q, r#"MATCH (n:Person {name: "Alice"}) RETURN n"#);
+    }
+
+    #[test]
+    fn match_node_with_param_prop() {
+        let q = query!("MATCH (n:Person {name: $name}) RETURN n")
+            .param("name", PropertyValue::String("Alice".into()));
+        assert_cypher(&q, "MATCH (n:Person {name: $name}) RETURN n");
+        assert_eq!(
+            q.parameters().get("name"),
+            Some(&PropertyValue::String("Alice".into()))
+        );
+    }
+
+    #[test]
+    fn match_node_with_integer_prop() {
+        let q = query!("MATCH (n:Person {age: 30}) RETURN n");
+        assert_cypher(&q, "MATCH (n:Person {age: 30}) RETURN n");
+    }
+
+    #[test]
+    fn match_node_with_boolean_prop() {
+        let q = query!("MATCH (n:User {active: true}) RETURN n");
+        assert_cypher(&q, "MATCH (n:User {active: true}) RETURN n");
+    }
+
+    #[test]
+    fn match_node_with_float_prop() {
+        let q = query!("MATCH (n:Reading {value: 1.5}) RETURN n");
+        assert_cypher(&q, "MATCH (n:Reading {value: 1.5}) RETURN n");
+    }
+
+    #[test]
+    fn match_node_with_null_prop() {
+        let q = query!("MATCH (n:Thing {x: null}) RETURN n");
+        assert_cypher(&q, "MATCH (n:Thing {x: null}) RETURN n");
+    }
+
+    #[test]
+    fn match_node_with_multiple_props() {
+        // Property map order is non-deterministic; just verify it compiles
+        // and lowers to an Expand with a node that has 2 properties.
+        let q = query!("MATCH (n:Person {name: $name, age: 30}) RETURN n")
+            .param("name", PropertyValue::String("Alice".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                assert_eq!(pattern.nodes[0].properties.len(), 2);
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn multiple_sequential_match_clauses() {
+        // Each MATCH becomes a separate Expand step — lowers to
+        // Project { Expand { Expand { Start } } }
+        let q = query!("
+            MATCH (a:Person)
+            MATCH (b:Company)
+            RETURN a, b
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            assert!(matches!(*input, LogicalPlan::Expand { .. }), "expected second Expand");
+            if let LogicalPlan::Expand { input: inner, .. } = *input {
+                assert!(matches!(*inner, LogicalPlan::Expand { .. }), "expected first Expand");
+            }
+        } else { panic!("expected Project at top"); }
+    }
+
+    // ================================================================== //
+    // MATCH — OPTIONAL MATCH
+    // ================================================================== //
+
+    #[test]
+    fn optional_match_sets_flag() {
+        let q = query!("OPTIONAL MATCH (n:Person) RETURN n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { optional, .. } = *input {
+                assert!(optional, "optional flag should be true");
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn optional_match_compiles_correctly() {
+        let q = query!("OPTIONAL MATCH (n:Person) RETURN n");
+        assert_cypher(&q, "OPTIONAL MATCH (n:Person) RETURN n");
+    }
+
+    // ================================================================== //
+    // MATCH — path patterns
+    // ================================================================== //
+
+    #[test]
+    fn match_outgoing_relationship() {
+        let q = query!("MATCH (a:Person)-[r:KNOWS]->(b:Person) RETURN r");
+        assert_cypher(&q, "MATCH (a:Person)-[r:KNOWS]->(b:Person) RETURN r");
+        // Direction should be Outgoing
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let rel = &pattern.paths[0].segments[0].relation;
+                assert_eq!(rel.direction, Direction::Outgoing);
+                assert_eq!(rel.label, Some("KNOWS".into()));
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_incoming_relationship() {
+        let q = query!("MATCH (a:Person)<-[r:KNOWS]-(b:Person) RETURN r");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let rel = &pattern.paths[0].segments[0].relation;
+                assert_eq!(rel.direction, Direction::Incoming);
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_either_direction_relationship() {
+        let q = query!("MATCH (a)-[r:KNOWS]-(b) RETURN r");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let rel = &pattern.paths[0].segments[0].relation;
+                assert_eq!(rel.direction, Direction::Either);
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_named_path() {
+        let q = query!("MATCH p = (a:Person)-[*]-(b:Person) RETURN p");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let path = &pattern.paths[0];
+                assert_eq!(path.variable, Some("p".into()));
+                let rel = &path.segments[0].relation;
+                assert!(rel.length.is_some());
+                let len = rel.length.as_ref().unwrap();
+                assert!(len.min.is_none() && len.max.is_none());
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_path_bounded_min_max() {
+        let q = query!("MATCH p = (a)-[*1..3]-(b) RETURN p");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let len = pattern.paths[0].segments[0].relation.length.as_ref().unwrap();
+                assert_eq!(len.min, Some(1));
+                assert_eq!(len.max, Some(3));
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_path_bounded_min_only() {
+        let q = query!("MATCH p = (a)-[*2..]-(b) RETURN p");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let len = pattern.paths[0].segments[0].relation.length.as_ref().unwrap();
+                assert_eq!(len.min, Some(2));
+                assert!(len.max.is_none());
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_path_bounded_max_only() {
+        let q = query!("MATCH p = (a)-[*..4]-(b) RETURN p");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let len = pattern.paths[0].segments[0].relation.length.as_ref().unwrap();
+                assert!(len.min.is_none());
+                assert_eq!(len.max, Some(4));
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_relationship_with_variable_only() {
+        let q = query!("MATCH (a)-[r]-(b) RETURN r");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let rel = &pattern.paths[0].segments[0].relation;
+                assert_eq!(rel.variable, Some("r".into()));
+                assert!(rel.label.is_none());
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_anonymous_relationship() {
+        let q = query!("MATCH (a:Person)--(b:Person) RETURN a, b");
+        // Should produce a path with direction Either, no variable, no label
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Expand { pattern, .. } = *input {
+                let rel = &pattern.paths[0].segments[0].relation;
+                assert!(rel.variable.is_none());
+                assert!(rel.label.is_none());
+                assert_eq!(rel.direction, Direction::Either);
+            } else { panic!("expected Expand"); }
+        } else { panic!("expected Project"); }
+    }
+
+    // ================================================================== //
+    // WHERE — expression forms
+    // ================================================================== //
+
+    #[test]
+    fn where_property_equals_param() {
+        let q = query!("MATCH (n:Person) WHERE n.name = $name RETURN n")
+            .param("name", PropertyValue::String("Alice".into()));
+        assert_cypher(&q, "MATCH (n:Person) WHERE (n.name = $name) RETURN n");
+    }
+
+    #[test]
+    fn where_property_gt_integer() {
+        let q = query!("MATCH (n:Person) WHERE n.age > 18 RETURN n");
+        assert_cypher(&q, "MATCH (n:Person) WHERE (n.age > 18) RETURN n");
+    }
+
+    #[test]
+    fn where_property_gte() {
+        let q = query!("MATCH (n:Person) WHERE n.age >= 21 RETURN n");
+        assert_cypher(&q, "MATCH (n:Person) WHERE (n.age >= 21) RETURN n");
+    }
+
+    #[test]
+    fn where_property_lt() {
+        let q = query!("MATCH (n) WHERE n.score < 100 RETURN n");
+        assert_cypher(&q, "MATCH (n) WHERE (n.score < 100) RETURN n");
+    }
+
+    #[test]
+    fn where_property_lte() {
+        let q = query!("MATCH (n) WHERE n.score <= 99 RETURN n");
+        assert_cypher(&q, "MATCH (n) WHERE (n.score <= 99) RETURN n");
+    }
+
+    #[test]
+    fn where_property_neq() {
+        let q = query!("MATCH (n) WHERE n.status <> \"deleted\" RETURN n");
+        assert_cypher(&q, r#"MATCH (n) WHERE (n.status <> "deleted") RETURN n"#);
+    }
+
+    #[test]
+    fn where_not() {
+        let q = query!("MATCH (n) WHERE NOT n.active RETURN n");
+        assert_cypher(&q, "MATCH (n) WHERE NOT (n.active) RETURN n");
+    }
+
+    #[test]
+    fn where_and() {
+        let q = query!("MATCH (n:Person) WHERE n.age > 18 AND n.active = true RETURN n");
+        assert_cypher(&q, "MATCH (n:Person) WHERE ((n.age > 18) AND (n.active = true)) RETURN n");
+    }
+
+    #[test]
+    fn where_or() {
+        let q = query!("MATCH (n) WHERE n.role = \"admin\" OR n.role = \"mod\" RETURN n");
+        assert_cypher(&q, r#"MATCH (n) WHERE ((n.role = "admin") OR (n.role = "mod")) RETURN n"#);
+    }
+
+    #[test]
+    fn where_and_or_precedence() {
+        // AND binds tighter than OR: a AND b OR c → (a AND b) OR c
+        let q = query!("MATCH (n) WHERE n.a = 1 AND n.b = 2 OR n.c = 3 RETURN n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                // Outer expression should be Or
+                assert!(matches!(predicate, Expression::Or(..)),
+                    "OR should be the outermost operator, got {:?}", predicate);
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_not_binds_tighter_than_and() {
+        let q = query!("MATCH (n) WHERE NOT n.a = 1 AND n.b = 2 RETURN n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                // Outer should be And, with Not on the left
+                assert!(matches!(predicate, Expression::And(..)),
+                    "AND should be outer, got {:?}", predicate);
+                if let Expression::And(lhs, _) = predicate {
+                    assert!(matches!(*lhs, Expression::Not(..)),
+                        "NOT should be left child of AND, got {:?}", lhs);
+                }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_all_list_predicate() {
+        let q = query!("
+            MATCH p = (a)-[*]-(b)
+            WHERE ALL(n IN nodes(p) WHERE n.active = true)
+            RETURN p
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                assert!(matches!(predicate, Expression::All { .. }),
+                    "expected All, got {:?}", predicate);
+                if let Expression::All { variable, collection, predicate } = predicate {
+                    assert_eq!(variable, "n");
+                    assert!(matches!(*collection, Expression::Nodes(_)));
+                    assert!(matches!(*predicate, Expression::Eq(..)));
+                }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_any_list_predicate() {
+        let q = query!("
+            MATCH p = (a)-[*]-(b)
+            WHERE ANY(n IN nodes(p) WHERE n.active = true)
+            RETURN p
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                assert!(matches!(predicate, Expression::Any { .. }));
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_single_list_predicate() {
+        let q = query!("
+            MATCH p = (a)-[*]-(b)
+            WHERE SINGLE(m IN nodes(p) WHERE m = n)
+            RETURN p
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                assert!(matches!(predicate, Expression::Single { .. }));
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_none_list_predicate() {
+        let q = query!("
+            MATCH p = (a)-[*]-(b)
+            WHERE NONE(n IN nodes(p) WHERE n.deleted = true)
+            RETURN p
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                assert!(matches!(predicate, Expression::None { .. }));
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_nested_all_and_single() {
+        // The canonical shortest-path filter
+        let q = query!("
+            MATCH p = (start:Person {name: $start})-[*]-(end:Person {name: $end})
+            WHERE ALL(n IN nodes(p) WHERE SINGLE(m IN nodes(p) WHERE m = n))
+            RETURN p, length(p) AS pathLength
+            ORDER BY pathLength
+        ")
+        .param("start", PropertyValue::String("Alice".into()))
+        .param("end",   PropertyValue::String("Bob".into()));
+
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                // Outer: All
+                if let Expression::All { predicate: inner, .. } = predicate {
+                    // Inner predicate: Single
+                    assert!(matches!(*inner, Expression::Single { .. }),
+                        "expected Single inside All, got {:?}", inner);
+                } else { panic!("expected All"); }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_nodes_function() {
+        let q = query!("MATCH p = (a)-[*]-(b) WHERE length(nodes(p)) > 2 RETURN p");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                // Gt(Length(Nodes(p)), 2)
+                assert!(matches!(predicate, Expression::Gt(..)));
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_arithmetic_expression() {
+        let q = query!("MATCH (n) WHERE n.score + n.bonus > 100 RETURN n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                if let Expression::Gt(lhs, _) = predicate {
+                    assert!(matches!(*lhs, Expression::Add(..)));
+                } else { panic!("expected Gt"); }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn where_function_call() {
+        let q = query!("MATCH (n) WHERE toLower(n.name) = \"alice\" RETURN n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                if let Expression::Eq(lhs, _) = predicate {
+                    assert!(matches!(*lhs, Expression::Function { .. }));
+                } else { panic!("expected Eq"); }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    // ================================================================== //
+    // RETURN / WITH — projection forms
+    // ================================================================== //
+
+    #[test]
+    fn return_single_variable() {
+        let q = query!("MATCH (n:Person) RETURN n");
+        assert_cypher(&q, "MATCH (n:Person) RETURN n");
+    }
+
+    #[test]
+    fn return_multiple_variables() {
+        let q = query!("MATCH (a:Person) MATCH (b:Company) RETURN a, b");
+        assert_cypher(&q, "MATCH (a:Person) MATCH (b:Company) RETURN a, b");
+    }
+
+    #[test]
+    fn return_with_alias() {
+        let q = query!("MATCH (n:Person) RETURN n.age AS years");
+        assert_cypher(&q, "MATCH (n:Person) RETURN n.age AS years");
+    }
+
+    #[test]
+    fn return_mixed_alias_and_bare() {
+        let q = query!("MATCH (n:Person) RETURN n, n.age AS years");
+        assert_cypher(&q, "MATCH (n:Person) RETURN n, n.age AS years");
+    }
+
+    #[test]
+    fn return_distinct() {
+        let q = query!("MATCH (n:Person) RETURN DISTINCT n");
+        let plan = q.lower();
+        if let LogicalPlan::Project { projection, .. } = plan {
+            assert!(projection.distinct);
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn return_with_function_alias() {
+        let q = query!("MATCH p = (a)-[*]-(b) RETURN p, length(p) AS pathLength");
+        assert_cypher(&q, "MATCH p = (a)-[*]-(b) RETURN p, length(p) AS pathLength");
+    }
+
+    #[test]
+    fn return_order_by_asc() {
+        let q = query!("MATCH (n:Person) RETURN n ORDER BY n.age ASC");
+        let plan = q.lower();
+        if let LogicalPlan::Project { projection, .. } = plan {
+            assert_eq!(projection.order_by.len(), 1);
+            assert!(projection.order_by[0].ascending);
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn return_order_by_desc() {
+        let q = query!("MATCH (n:Person) RETURN n ORDER BY n.age DESC");
+        let plan = q.lower();
+        if let LogicalPlan::Project { projection, .. } = plan {
+            assert!(!projection.order_by[0].ascending);
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn return_order_by_default_asc() {
+        // ORDER BY without ASC/DESC defaults to ascending
+        let q = query!("MATCH (n:Person) RETURN n ORDER BY n.age");
+        let plan = q.lower();
+        if let LogicalPlan::Project { projection, .. } = plan {
+            assert!(projection.order_by[0].ascending);
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn return_order_by_multiple_columns() {
+        let q = query!("MATCH (n:Person) RETURN n ORDER BY n.age DESC, n.name ASC");
+        let plan = q.lower();
+        if let LogicalPlan::Project { projection, .. } = plan {
+            assert_eq!(projection.order_by.len(), 2);
+            assert!(!projection.order_by[0].ascending); // age DESC
+            assert!(projection.order_by[1].ascending);  // name ASC
+        } else { panic!("expected Project"); }
+    }
+
+    // ================================================================== //
+    // SKIP / LIMIT
+    // ================================================================== //
+
+    #[test]
+    fn skip_clause() {
+        let q = query!("MATCH (n:Person) RETURN n SKIP 10");
+        let plan = q.lower();
+        if let LogicalPlan::Paginate { pagination, .. } = plan {
+            assert!(pagination.skip.is_some());
+            assert!(pagination.limit.is_none());
+        } else { panic!("expected Paginate"); }
+    }
+
+    #[test]
+    fn limit_clause() {
+        let q = query!("MATCH (n:Person) RETURN n LIMIT 5");
+        let plan = q.lower();
+        if let LogicalPlan::Paginate { pagination, .. } = plan {
+            assert!(pagination.limit.is_some());
+            assert!(pagination.skip.is_none());
+        } else { panic!("expected Paginate"); }
+    }
+
+    #[test]
+    fn skip_then_limit_as_separate_clauses() {
+        // SKIP and LIMIT on separate lines produce two Paginate steps
+        let q = query!("MATCH (n:Person) RETURN n SKIP 10 LIMIT 5");
+        // The outermost plan should be Paginate(limit) wrapping Paginate(skip)
+        let plan = q.lower();
+        assert!(matches!(plan, LogicalPlan::Paginate { .. }));
+    }
+
+    #[test]
+    fn skip_with_param() {
+        let q = query!("MATCH (n:Person) RETURN n SKIP $offset")
+            .param("offset", PropertyValue::Integer(20));
+        let plan = q.lower();
+        if let LogicalPlan::Paginate { pagination, .. } = plan {
+            assert!(matches!(pagination.skip, Some(Expression::Parameter(_))));
+        } else { panic!("expected Paginate"); }
+    }
+
+    // ================================================================== //
+    // CREATE
+    // ================================================================== //
+
+    #[test]
+    fn create_bare_node() {
+        let q = query!("CREATE (n:Person)");
+        assert_plan!(q, LogicalPlan::Create { .. });
+    }
+
+    #[test]
+    fn create_node_with_props() {
+        let q = query!("CREATE (n:Person {name: $name, age: 30})")
+            .param("name", PropertyValue::String("Alice".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Create { pattern, .. } = plan {
+            assert_eq!(pattern.nodes[0].properties.len(), 2);
+        } else { panic!("expected Create"); }
+    }
+
+    #[test]
+    fn create_path() {
+        let q = query!("CREATE (a:Person)-[r:KNOWS]->(b:Person)");
+        let plan = q.lower();
+        if let LogicalPlan::Create { pattern, .. } = plan {
+            assert!(!pattern.paths.is_empty());
+            let seg = &pattern.paths[0].segments[0];
+            assert_eq!(seg.relation.label, Some("KNOWS".into()));
+            assert_eq!(seg.relation.direction, Direction::Outgoing);
+        } else { panic!("expected Create"); }
+    }
+
+    // ================================================================== //
+    // MERGE
+    // ================================================================== //
+
+    #[test]
+    fn merge_node_no_on_clauses() {
+        let q = query!("MERGE (n:Person {name: $name})")
+            .param("name", PropertyValue::String("Alice".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Merge { on_create, on_match, .. } = plan {
+            assert!(on_create.is_empty());
+            assert!(on_match.is_empty());
+        } else { panic!("expected Merge"); }
+    }
+
+    #[test]
+    fn merge_with_on_create_set() {
+        let q = query!("
+            MERGE (n:Person {name: $name})
+            ON CREATE SET n.created = true
+        ")
+        .param("name", PropertyValue::String("Alice".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Merge { on_create, on_match, .. } = plan {
+            assert_eq!(on_create.len(), 1);
+            assert!(on_match.is_empty());
+            assert!(matches!(on_create[0], SetOperation::Property { .. }));
+        } else { panic!("expected Merge"); }
+    }
+
+    #[test]
+    fn merge_with_on_match_set() {
+        let q = query!("
+            MERGE (n:Person {name: $name})
+            ON MATCH SET n.updated = true
+        ")
+        .param("name", PropertyValue::String("Bob".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Merge { on_create, on_match, .. } = plan {
+            assert!(on_create.is_empty());
+            assert_eq!(on_match.len(), 1);
+        } else { panic!("expected Merge"); }
+    }
+
+    #[test]
+    fn merge_with_both_on_clauses() {
+        let q = query!("
+            MERGE (n:Person {name: $name})
+            ON CREATE SET n.created = true
+            ON MATCH SET n.updated = true, n:Seen
+        ")
+        .param("name", PropertyValue::String("Carol".into()));
+        let plan = q.lower();
+        if let LogicalPlan::Merge { on_create, on_match, .. } = plan {
+            assert_eq!(on_create.len(), 1);
+            assert_eq!(on_match.len(), 2);
+            assert!(matches!(on_match[1], SetOperation::Label { .. }));
+        } else { panic!("expected Merge"); }
+    }
+
+    // ================================================================== //
+    // SET
+    // ================================================================== //
+
+    #[test]
+    fn set_property() {
+        let q = query!("MATCH (n:Person) SET n.age = 30");
+        let plan = q.lower();
+        if let LogicalPlan::Set { operations, .. } = plan {
+            assert_eq!(operations.len(), 1);
+            assert!(matches!(operations[0], SetOperation::Property { .. }));
+        } else { panic!("expected Set"); }
+    }
+
+    #[test]
+    fn set_label() {
+        let q = query!("MATCH (n:Person) SET n:Verified");
+        let plan = q.lower();
+        if let LogicalPlan::Set { operations, .. } = plan {
+            assert_eq!(operations.len(), 1);
+            if let SetOperation::Label { variable, label } = &operations[0] {
+                assert_eq!(variable, "n");
+                assert_eq!(label, "Verified");
+            } else { panic!("expected Label operation"); }
+        } else { panic!("expected Set"); }
+    }
+
+    #[test]
+    fn set_multiple_operations() {
+        let q = query!("MATCH (n:Person) SET n.age = 30, n:Adult, n.active = true");
+        let plan = q.lower();
+        if let LogicalPlan::Set { operations, .. } = plan {
+            assert_eq!(operations.len(), 3);
+        } else { panic!("expected Set"); }
+    }
+
+    #[test]
+    fn set_with_expression_value() {
+        let q = query!("MATCH (n) SET n.total = n.price + n.tax");
+        let plan = q.lower();
+        if let LogicalPlan::Set { operations, .. } = plan {
+            if let SetOperation::Property { value, .. } = &operations[0] {
+                assert!(matches!(value, Expression::Add(..)));
+            } else { panic!("expected Property operation"); }
+        } else { panic!("expected Set"); }
+    }
+
+    // ================================================================== //
+    // DELETE / DETACH DELETE
+    // ================================================================== //
+
+    #[test]
+    fn delete_single_variable() {
+        let q = query!("MATCH (n:Person) DELETE n");
+        let plan = q.lower();
+        if let LogicalPlan::Delete { variables, detach, .. } = plan {
+            assert_eq!(variables, vec!["n".to_string()]);
+            assert!(!detach);
+        } else { panic!("expected Delete"); }
+    }
+
+    #[test]
+    fn delete_multiple_variables() {
+        let q = query!("MATCH (a)-[r]-(b) DELETE a, r, b");
+        let plan = q.lower();
+        if let LogicalPlan::Delete { variables, detach, .. } = plan {
+            assert_eq!(variables.len(), 3);
+            assert!(!detach);
+        } else { panic!("expected Delete"); }
+    }
+
+    #[test]
+    fn detach_delete() {
+        let q = query!("MATCH (n:Person) DETACH DELETE n");
+        let plan = q.lower();
+        if let LogicalPlan::Delete { detach, .. } = plan {
+            assert!(detach);
+        } else { panic!("expected Delete"); }
+    }
+
+    // ================================================================== //
+    // Complex multi-clause queries
+    // ================================================================== //
+
+    #[test]
+    fn full_shortest_path_query() {
+        let q = query!("
+            MATCH (start:Person {name: $start})
+            MATCH (end:Person {name: $end})
+            MATCH p = (start)-[*]-(end)
+            WHERE ALL(n IN nodes(p) WHERE SINGLE(m IN nodes(p) WHERE m = n))
+            RETURN p, length(p) AS pathLength
+            ORDER BY pathLength
+        ")
+        .param("start", PropertyValue::String("Alice".into()))
+        .param("end",   PropertyValue::String("Bob".into()));
+
+        assert_cypher(
+            &q,
+            "MATCH (start:Person {name: $start}) \
+             MATCH (end:Person {name: $end}) \
+             MATCH p = (start)-[*]-(end) \
+             WHERE all(n IN nodes(p) WHERE single(m IN nodes(p) WHERE (m = n))) \
+             RETURN p, length(p) AS pathLength \
+             ORDER BY pathLength",
+        );
+    }
+
+    #[test]
+    fn match_filter_return_with_skip_limit() {
+        let q = query!("
+            MATCH (n:Person)
+            WHERE n.age >= 18 AND n.active = true
+            RETURN n, n.age AS years
+            ORDER BY years DESC
+            SKIP 10
+            LIMIT 5
+        ");
+
+        // Verify nesting depth: Paginate(Paginate(Project(Filter(Expand(Start)))))
+        let plan = q.lower();
+        assert!(matches!(plan, LogicalPlan::Paginate { .. }));
+        if let LogicalPlan::Paginate { input, .. } = plan {
+            assert!(matches!(*input, LogicalPlan::Paginate { .. }));
+            if let LogicalPlan::Paginate { input, .. } = *input {
+                assert!(matches!(*input, LogicalPlan::Project { .. }));
+                if let LogicalPlan::Project { input, projection, .. } = *input {
+                    assert!(projection.order_by[0].ascending == false);
+                    assert!(matches!(*input, LogicalPlan::Filter { .. }));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn create_then_match_then_return() {
+        let q = query!("
+            CREATE (n:Person {name: $name})
+            MATCH (n:Person)
+            RETURN n
+        ")
+        .param("name", PropertyValue::String("Alice".into()));
+
+        // Plan: Project { Expand { Create { Start } } }
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            assert!(matches!(*input, LogicalPlan::Expand { .. }));
+            if let LogicalPlan::Expand { input, .. } = *input {
+                assert!(matches!(*input, LogicalPlan::Create { .. }));
+            }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn merge_then_set_then_return() {
+        let q = query!("
+            MERGE (n:Person {name: $name})
+            ON CREATE SET n.created = true
+            ON MATCH SET n.updated = true
+            SET n:Verified
+            RETURN n
+        ")
+        .param("name", PropertyValue::String("Dan".into()));
+
+        // Plan: Project { Set { Merge { Start } } }
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            assert!(matches!(*input, LogicalPlan::Set { .. }));
+            if let LogicalPlan::Set { input, operations, .. } = *input {
+                assert_eq!(operations.len(), 1);
+                assert!(matches!(*input, LogicalPlan::Merge { .. }));
+            }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn match_with_relationship_props_and_where() {
+        let q = query!("
+            MATCH (a:Person)-[r:KNOWS {since: 2020}]->(b:Person)
+            WHERE r.weight > 0.5
+            RETURN a, b, r
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { input, .. } = *input {
+                if let LogicalPlan::Expand { pattern, .. } = *input {
+                    let rel = &pattern.paths[0].segments[0].relation;
+                    assert_eq!(rel.properties.len(), 1);
+                    assert!(rel.properties.contains_key("since"));
+                } else { panic!("expected Expand"); }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+
+    #[test]
+    fn case_insensitive_keywords() {
+        // lowercase keywords should parse identically to uppercase
+        let q_upper = query!("MATCH (n:Person) WHERE n.age > 18 RETURN n");
+        let q_lower = query!("match (n:Person) where n.age > 18 return n");
+
+        assert_cypher(&q_upper, "MATCH (n:Person) WHERE (n.age > 18) RETURN n");
+        assert_cypher(&q_lower, "MATCH (n:Person) WHERE (n.age > 18) RETURN n");
+    }
+
+    #[test]
+    fn params_are_independent_of_query_structure() {
+        // .param() is a separate operation and does not affect lowering
+        let q = query!("MATCH (n:Person {name: $name}) RETURN n");
+        assert!(q.parameters().is_empty()); // before binding
+
+        let q = q.param("name", PropertyValue::String("Alice".into()));
+        assert_eq!(
+            q.parameters().get("name"),
+            Some(&PropertyValue::String("Alice".into()))
+        );
+
+        // The compiled Cypher is the same regardless of whether params are bound
+        assert_cypher(&q, "MATCH (n:Person {name: $name}) RETURN n");
+    }
+
+    #[test]
+    fn with_clause_treated_as_return() {
+        // WITH produces a Project step just like RETURN
+        let q = query!("MATCH (n:Person) WITH n MATCH (n)-[r:KNOWS]->(m) RETURN m");
+        let plan = q.lower();
+        // Plan: Project { Expand { Project { Expand { Start } } } }
+        // The WITH produces a Project, and the second MATCH wraps it
+        assert!(matches!(plan, LogicalPlan::Project { .. }));
+    }
+
+    #[test]
+    fn deeply_nested_boolean_expression() {
+        let q = query!("
+            MATCH (n:Person)
+            WHERE (n.age > 18 AND n.active = true) OR (n.role = \"admin\" AND NOT n.suspended = true)
+            RETURN n
+        ");
+        let plan = q.lower();
+        if let LogicalPlan::Project { input, .. } = plan {
+            if let LogicalPlan::Filter { predicate, .. } = *input {
+                // Top level: Or
+                assert!(matches!(predicate, Expression::Or(..)));
+                if let Expression::Or(lhs, rhs) = predicate {
+                    assert!(matches!(*lhs, Expression::And(..)));
+                    assert!(matches!(*rhs, Expression::And(..)));
+                }
+            } else { panic!("expected Filter"); }
+        } else { panic!("expected Project"); }
+    }
+}
