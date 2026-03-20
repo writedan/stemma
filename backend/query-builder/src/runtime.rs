@@ -56,14 +56,3 @@ pub struct QueryResult {
     paths: Vec<Path>,
     variables: Vec<Variable>
 }
-
-impl QueryResult {
-    fn new() -> Self {
-        Self {
-            nodes: Vec::new(),
-            relations: Vec::new(),
-            paths: Vec::new(),
-            variables: Vec::new()
-        }
-    }
-}
