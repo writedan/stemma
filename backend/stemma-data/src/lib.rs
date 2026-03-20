@@ -66,13 +66,13 @@ types!(
         ParticipatedIn = [
             r#type: EventRoleType, 
             // i'm not sure how we're going to encode this
-            conclusion: Box<Conclusion>
+            conclusion: Box<Ref<Conclusion>>
         ],
         MemberOf = [
             r#type: GroupRoleType,
             date: Option<DateRepr>,
             // supra
-            conclusion: Box<Conclusion>
+            conclusion: Box<Ref<Conclusion>>
         ]
     }
 );
@@ -255,6 +255,7 @@ entity!(
         notes: [Note] ref opt,
         confidence: ConfidenceType opt,
         attribution: Attribution ref opt,
+        identifiers: [Identifier] ref
     }
 );
 
