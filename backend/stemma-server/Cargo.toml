@@ -21,3 +21,4 @@ anyhow = "1"
 serde_plain = "1"
 stemma-date = { path = "../stemma-date" }
 stemma-data = { path = "../stemma-data" }
+query-builder = { path = "../query-builder" }
