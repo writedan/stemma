@@ -344,8 +344,7 @@ types!(
 entity!(
     SourceReference {
         description: SourceDescription ref,
-        attribution: Attribution ref opt,
-        qualifiers: [RegionQualifierType] opt
+        attribution: Attribution ref opt
     }
 );
 
