@@ -6,7 +6,6 @@
 
 use serde::{Serialize, Deserialize};
 use fluent_uri::Uri;
-use crate::types::*;
 use crate::*;
 
 //////// REF ////////

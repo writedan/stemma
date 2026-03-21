@@ -4,8 +4,6 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-use crate::*;
-
 //////// ENTITY GENERATION ////////
 
 /// Defines a named genealogical entity as a Rust struct.

@@ -8,16 +8,15 @@ pub mod types;
 pub mod r#ref;
 pub mod entities;
 
-use serde::{Serialize, Deserialize, Serializer, Deserializer};
+use serde::{Serialize, Deserialize};
 use fluent_uri::Uri;
 use language_tags::LanguageTag;
 use vec1::Vec1;
 use stemma_date::DateRepr;
 use crate::types::*;
-use crate::entities::*;
 use crate::r#ref::*;
 
-type timestamp = isize;
+type Timestamp = isize;
 
 types!(
     Ref (display = "Reference Types", exhaustive) {
@@ -57,21 +56,17 @@ types!(
         HasTitle,
         HasCoverage,
         HasRelationship = [
-            // not a true subject, since it will be encoded as a URI
             subject: Box<Ref<Subject>>,
             r#type: RelationshipType, 
-            // obviously a vector of URIs
             facts: Vec<Ref<Fact>>
         ],
         ParticipatedIn = [
             r#type: EventRoleType, 
-            // i'm not sure how we're going to encode this
             conclusion: Box<Ref<Conclusion>>
         ],
         MemberOf = [
             r#type: GroupRoleType,
             date: Option<DateRepr>,
-            // supra
             conclusion: Box<Ref<Conclusion>>
         ]
     }
@@ -233,10 +228,10 @@ entity!(
 entity!(
     Attribution {
         contributor: Agent ref opt,
-        modified: timestamp,
+        modified: Timestamp,
         changeMessage: String opt,
         creator: Agent ref opt,
-        created: timestamp,
+        created: Timestamp,
     }
 );
 
