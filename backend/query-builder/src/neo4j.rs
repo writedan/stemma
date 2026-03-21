@@ -74,7 +74,7 @@ pub async fn execute(graph: &Graph, query: &Query) -> Result<QueryResult, Neo4jE
 /// Execute a pre-built [`LogicalPlan`] against the provided [`Graph`].
 ///
 /// Parameters are taken from `query.parameters()` and bound before execution.
-pub async fn execute_plan(
+pub(crate) async fn execute_plan(
     graph: &Graph,
     plan: &LogicalPlan,
     query: &Query,

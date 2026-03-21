@@ -7,7 +7,7 @@
 use crate::pattern::{
     AggregateFunction, AggregateItem, Aggregation, Direction, Expression, LogicalPlan, OrderBy,
     Pagination, Projection, ProjectionItem, PropertyValue, PropertyValueOrParam, RelationLength,
-    SetOperation, Subquery,
+    SetOperation,
 };
 
 /* ============================
@@ -24,7 +24,7 @@ pub struct CompiledQuery {
 }
 
 /// Lower a [`LogicalPlan`] into a [`CompiledQuery`].
-pub fn compile(plan: &LogicalPlan) -> Result<CompiledQuery, String> {
+pub(crate) fn compile(plan: &LogicalPlan) -> Result<CompiledQuery, String> {
     let mut ctx = Compiler::new();
     ctx.compile_plan(plan)?;
     Ok(CompiledQuery {
@@ -494,8 +494,6 @@ impl Compiler {
                 self.compile_list_predicate("none", variable, collection, predicate)
             }
 
-            Expression::Subquery(subquery) => self.compile_subquery(subquery),
-
             Expression::Function { name, args } => {
                 let compiled_args: Vec<String> = args
                     .iter()
@@ -527,30 +525,6 @@ impl Compiler {
         let col = self.compile_expr(collection)?;
         let pred = self.compile_expr(predicate)?;
         Ok(format!("{func}({variable} IN {col} WHERE {pred})"))
-    }
-
-    fn compile_subquery(&mut self, subquery: &Subquery) -> Result<String, String> {
-        match subquery {
-            Subquery::Exists(plan) => {
-                let mut sub = Compiler::new();
-                sub.compile_plan(plan)?;
-                self.params.extend(sub.params);
-                let inner = sub.output.trim().to_string();
-                Ok(format!("EXISTS {{\n{inner}\n}}"))
-            }
-            Subquery::Call { plan, imports } => {
-                let mut sub = Compiler::new();
-                sub.compile_plan(plan)?;
-                self.params.extend(sub.params);
-                let inner = sub.output.trim().to_string();
-                let import_clause = if imports.is_empty() {
-                    String::new()
-                } else {
-                    format!(" WITH {}", imports.join(", "))
-                };
-                Ok(format!("CALL{{{import_clause}\n{inner}\n}}"))
-            }
-        }
     }
 }
 
@@ -610,7 +584,7 @@ mod tests {
         AggregateFunction, AggregateItem, Aggregation, Direction, Expression, LogicalPlan,
         NodePattern, OrderBy, Pagination, PathPattern, PathSegmentPattern, Pattern, Projection,
         ProjectionItem, PropertyValue, PropertyValueOrParam, RelationLength, RelationPattern,
-        SetOperation, Subquery,
+        SetOperation,
     };
 
     // ------------------------------------------------------------------ //
@@ -1609,54 +1583,6 @@ mod tests {
             }],
         };
         assert_cypher(&plan, "SET n:Adult");
-    }
-
-    // ------------------------------------------------------------------ //
-    // compile_subquery: Exists, Call with empty imports, Call with imports
-    // ------------------------------------------------------------------ //
-
-    #[test]
-    fn subquery_exists() {
-        let plan = LogicalPlan::Filter {
-            input: Box::new(LogicalPlan::Start),
-            predicate: Expression::Subquery(Subquery::Exists(Box::new(
-                expand(node("m", "Company"), false),
-            ))),
-        };
-        let compiled = compile(&plan).unwrap();
-        assert!(normalise(&compiled.cypher).contains("EXISTS {"));
-        assert!(normalise(&compiled.cypher).contains("MATCH (m:Company)"));
-    }
-
-    #[test]
-    fn subquery_call_no_imports() {
-        // imports empty — `import_clause` is "".
-        let plan = LogicalPlan::Filter {
-            input: Box::new(LogicalPlan::Start),
-            predicate: Expression::Subquery(Subquery::Call {
-                plan: Box::new(expand(node("m", "Order"), false)),
-                imports: vec![],
-            }),
-        };
-        let compiled = compile(&plan).unwrap();
-        let cy = normalise(&compiled.cypher);
-        assert!(cy.contains("CALL{"), "expected CALL without WITH, got: {cy}");
-        assert!(!cy.contains("WITH"), "expected no WITH clause, got: {cy}");
-    }
-
-    #[test]
-    fn subquery_call_with_imports() {
-        // imports non-empty — `import_clause` is " WITH n".
-        let plan = LogicalPlan::Filter {
-            input: Box::new(LogicalPlan::Start),
-            predicate: Expression::Subquery(Subquery::Call {
-                plan: Box::new(expand(node("m", "Order"), false)),
-                imports: vec!["n".into()],
-            }),
-        };
-        let compiled = compile(&plan).unwrap();
-        let cy = normalise(&compiled.cypher);
-        assert!(cy.contains("CALL{ WITH n"), "expected WITH import clause, got: {cy}");
     }
 
     // ------------------------------------------------------------------ //

@@ -179,32 +179,10 @@ pub enum Expression {
         predicate: Box<Expression>,
     },
 
-    // Subquery predicates
-    Subquery(Subquery),
-
     // Arbitrary function call (for backend-specific or user-defined functions)
     Function {
         name: String,
         args: Vec<Expression>,
-    },
-}
-
-/* ============================
- * Subqueries
- * ============================
- */
-
-#[derive(Debug, Clone)]
-pub enum Subquery {
-    /// EXISTS { ... } — evaluates to a boolean; used inside filter predicates.
-    Exists(Box<LogicalPlan>),
-
-    /// CALL { ... } — executes a full sub-plan and projects its results into
-    /// the outer scope. `imports` lists the variables the outer scope passes in
-    /// (correlated variables in SQL terms).
-    Call {
-        plan: Box<LogicalPlan>,
-        imports: Vec<String>,
     },
 }
 

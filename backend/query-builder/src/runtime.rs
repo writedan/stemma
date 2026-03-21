@@ -6,7 +6,6 @@
 
 use crate::pattern::PropertyValue;
 use std::collections::HashMap;
-use crate::pattern::Query;
 
 /// A node in the graph.
 #[derive(Debug, Clone)]
