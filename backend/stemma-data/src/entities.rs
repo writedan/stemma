@@ -308,8 +308,7 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
 
     let struct_fields_str = fields.iter()
         .map(|f| {
-            let flatten = if f.is_flat { "    #[serde(flatten)]\n" } else { "" };
-            format!("{flatten}    pub {}: {}", f.name, f.rust_type())
+            format!("    pub {}: {}", f.name, f.rust_type())
         })
         .collect::<Vec<_>>()
         .join(",\n");

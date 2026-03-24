@@ -25,9 +25,10 @@ use crate::*;
 /// - `Link`   → `{ "refType": "HasFact",  "target": "https://..." }`
 /// - `Inline` → `{ "refType": "HasPlace", "value": { ...T fields... } }`
 #[derive(Serialize, Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase", tag = "refType")]
+#[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Ref<T> {
     /// Points to an identifiable resource by URI.
+    #[serde(rename_all = "camelCase")]
     Link {
         /// The semantic type of this edge.
         ref_type: RefType,
@@ -35,6 +36,7 @@ pub enum Ref<T> {
         target: Uri<String>,
     },
     /// Owns a non-identifiable value inline.
+    #[serde(rename_all = "camelCase")]
     Inline {
         /// The semantic type of this edge.
         ref_type: RefType,
