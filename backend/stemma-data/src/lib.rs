@@ -345,6 +345,7 @@ entity!(
 
 entity!(
     Fact {
+        conclusion: Conclusion ref flat,
         r#type: FactType,
         date: DateRepr opt,
         place: PlaceReference opt ref,
