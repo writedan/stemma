@@ -9,7 +9,7 @@ use neo4rs::{Graph, Node as NeoNode, Path as NeoPath, Relation as NeoRelation, R
 use crate::cypher::compile;
 use crate::pattern::{Expression, LogicalPlan, Projection, ProjectionItem, PropertyValue, Query};
 use crate::runtime::{
-    Node, NodeId, Path, PathSegment, QueryResult, Relation, RelationId, Variable,
+    Node, Path, PathSegment, QueryResult, Relation, Variable,
 };
 
 /* ============================
@@ -87,6 +87,8 @@ pub(crate) async fn execute_plan(
     for (name, value) in query.parameters() {
         neo_query = bind_param(neo_query, name, value);
     }
+
+    println!("QUERY = {:?}", compiled.cypher);
 
     let mut stream = graph.execute(neo_query).await?;
 
@@ -179,7 +181,7 @@ fn map_row(
  */
 
 fn map_node(n: &NeoNode) -> Result<Node, Neo4jError> {
-    let id    = NodeId(n.id().to_string());
+    let id    = n.id();
     // labels() returns Vec<&str> in 0.8.x
     let label = n.labels().into_iter().next().unwrap_or("").to_string();
     let properties = read_node_properties(n)?;
@@ -187,10 +189,10 @@ fn map_node(n: &NeoNode) -> Result<Node, Neo4jError> {
 }
 
 fn map_relation(r: &NeoRelation) -> Result<Relation, Neo4jError> {
-    let id    = RelationId(r.id().to_string());
+    let id    = r.id();
     let label = r.typ().to_string();
-    let from  = NodeId(r.start_node_id().to_string());
-    let to    = NodeId(r.end_node_id().to_string());
+    let from  = r.start_node_id();
+    let to    = r.end_node_id();
     let properties = read_relation_properties(r)?;
     Ok(Relation { id, label, from, to, properties })
 }
@@ -218,7 +220,7 @@ fn map_path(p: &NeoPath) -> Result<Path, Neo4jError> {
         // UnboundedRelation has no start/end node ids — reconstruct from the
         // adjacent path nodes.
         let relation = Relation {
-            id:         RelationId(rel.id().to_string()),
+            id:         rel.id(),
             label:      rel.typ().to_string(),
             from:       from.id.clone(),
             to:         to.id.clone(),

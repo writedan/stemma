@@ -7,6 +7,9 @@
 use crate::pattern::PropertyValue;
 use std::collections::HashMap;
 
+pub type NodeId = i64;
+pub type RelationId = i64;
+
 /// A node in the graph.
 #[derive(Debug, Clone)]
 pub struct Node {
@@ -14,10 +17,6 @@ pub struct Node {
     pub label: String,
     pub properties: HashMap<String, PropertyValue>,
 }
-
-/// The unique identifier associated with a [`Node`] as maintained by the database.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct NodeId(pub String);
 
 /// A relation between two [`Node`]s.
 #[derive(Debug, Clone)]
@@ -28,10 +27,6 @@ pub struct Relation {
     pub to: NodeId,
     pub properties: HashMap<String, PropertyValue>,
 }
-
-/// The unique identifier associated with a [`Relation`] as maintained by the database.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct RelationId(pub String);
 
 /// A path between two [`Node`]s.
 #[derive(Debug, Clone)]
