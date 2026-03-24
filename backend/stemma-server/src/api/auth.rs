@@ -3,105 +3,34 @@
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
-use crate::api::converter::SafeNodeGetter;
-use crate::{AppState, Claims, JWT_SECRET};
-use anyhow::{Context, Result};
+
+use crate::{AppState};
 use axum::{
-    extract::State,
-    http::{HeaderMap, StatusCode},
-    response::Json,
+	extract::{State, Path},
+	response::Json
 };
-use chrono::{Duration, Utc};
-use jsonwebtoken::{EncodingKey, Header, encode};
-use neo4rs::query;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use uuid::Uuid;
+use crate::api::{IntoApiResult, ApiResult};
+use crate::conversions::Convertable;
+use fluent_uri::Uri;
+use query_builder::{
+	query,
+	pattern::PropertyValue
+};
+use anyhow::Context;
 
-pub async fn get_agents(State(state): State<Arc<AppState>>) -> Result<Json<Value>> {
-    let ctx = || "CALL FAILED: auth::get_agents".to_string(); // closure required to avoid 'static lifetime errors
-    let mut agents: Vec<Value> = Vec::new();
+pub(crate) async fn get_agents(State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+	let mut agents: Vec<Value> = Vec::new();
 
-    let cypher = r#"
-        MATCH (a:Agent)-[hn:HAS_NAME]->(n:TextValue)
-        MATCH (a)<-[hi:IDENTIFIES]-(id:Identifier)
-        ORDER BY hi.order ASC
-        RETURN
-            collect(n.value)[0] as name,
-            collect(id.value)[0] as id
+	let result = query!("MATCH (a:Agent) RETURN a");
+	println!("{:#?}", result);
 
-    "#;
-
-    let mut result = state
-        .db
-        .execute(query(cypher))
-        .await
-        .context("Failed to execute query")
-        .with_context(ctx)?;
-
-    while let Some(row) = result
-        .next()
-        .await
-        .context("Failed to read row")
-        .with_context(ctx)?
-    {
-        let name: String = row.need("name").with_context(ctx)?;
-        let id: Uuid = row.need("id").with_context(ctx)?;
-        agents.push(json!({
-            "name": name,
-            "identifier": id
-        }));
-    }
-
-    Ok(Json(json!({ "agents": agents })))
+	Ok(Json(json!({ "agents": agents })))
 }
 
-pub async fn login(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, StatusCode> {
-    let uuid = headers
-        .get("x-identifier")
-        .and_then(|h| h.to_str().ok())
-        .map(|s| s.to_string())
-        .ok_or(StatusCode::BAD_REQUEST)?;
-
-    let mut result = state
-        .db
-        .execute(
-            query(
-                r#"
-            MATCH (a:Agent)-[:HAS_IDENTIFIER]->(id:Identifier { value: $uuid })
-            RETURN a
-            LIMIT 1
-            "#,
-            )
-            .param("uuid", uuid.clone()),
-        )
-        .await
-        .map_err(|_| StatusCode::BAD_REQUEST)?;
-
-    let exists = matches!(result.next().await, Ok(Some(_)));
-
-    if !exists {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-
-    let exp = (Utc::now() + Duration::hours(24)).timestamp() as usize;
-
-    let claims = Claims {
-        sub: uuid.clone(),
-        exp,
-    };
-
-    let token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(JWT_SECRET),
-    )
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    Ok(Json(json!({
-        "token": token,
-    })))
+pub(crate) async fn get_agent(Path(id): Path<Uri<String>>, State(state): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+	let ctx = || format!("Failed to get agent with id '{}'", id);
+	let id = id.convert(state).await.with_context(ctx).internal()?;
+	Ok(Json(json!(id)))
 }
