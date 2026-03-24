@@ -88,8 +88,6 @@ pub(crate) async fn execute_plan(
         neo_query = bind_param(neo_query, name, value);
     }
 
-    println!("QUERY = {:?}", compiled.cypher);
-
     let mut stream = graph.execute(neo_query).await?;
 
     let mut nodes: Vec<Node>         = Vec::new();
