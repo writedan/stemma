@@ -50,9 +50,58 @@ pub struct Variable {
 }
 
 #[derive(Debug, Clone)]
+pub struct Row {
+    pub columns: HashMap<String, RowValue>,
+}
+
+#[derive(Debug, Clone)]
+pub enum RowValue {
+    Node(Node),
+    Relation(Relation),
+    Path(Path),
+    Scalar(PropertyValue),
+}
+
+#[derive(Debug, Clone)]
 pub struct QueryResult {
-    pub nodes: Vec<Node>,
-    pub relations: Vec<Relation>,
-    pub paths: Vec<Path>,
-    pub variables: Vec<Variable>
+    pub rows: Vec<Row>,
+}
+
+impl QueryResult {
+    /// Get all nodes across all rows that were returned under a given column name
+    pub fn nodes_for(&self, col: &str) -> Vec<&Node> {
+        self.rows.iter()
+            .filter_map(|row| match row.columns.get(col) {
+                Some(RowValue::Node(n)) => Some(n),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Get all relations across all rows under a given column name
+    pub fn relations_for(&self, col: &str) -> Vec<&Relation> {
+        self.rows.iter()
+            .filter_map(|row| match row.columns.get(col) {
+                Some(RowValue::Relation(r)) => Some(r),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Get paired (relation, node) tuples — the core primitive for traversal
+    pub fn edges(&self, rel_col: &str, node_col: &str) -> Vec<(&Relation, &Node)> {
+        self.rows.iter()
+            .filter_map(|row| {
+                let rel = match row.columns.get(rel_col)? {
+                    RowValue::Relation(r) => r,
+                    _ => return None,
+                };
+                let node = match row.columns.get(node_col)? {
+                    RowValue::Node(n) => n,
+                    _ => return None,
+                };
+                Some((rel, node))
+            })
+            .collect()
+    }
 }
