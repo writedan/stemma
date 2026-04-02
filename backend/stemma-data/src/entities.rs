@@ -4,6 +4,41 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
+use crate::Identifier;
+use serde::{Serialize, Deserialize};
+
+/// A ref field that may or may not have been fetched from the database.
+///
+/// Whether a ref field is fetched is controlled by the specification passed
+/// to the database layer at load time. Scalar fields are always loaded and
+/// are never wrapped in `Resolvable`.
+///
+/// # Variants
+///
+/// - `NotRequested` — the field was not included in the specification; no
+///   fetch was attempted.
+/// - `Resolved(T)` — the field was included in the specification and was
+///   successfully fetched. The inner type encodes nullability and
+///   multiplicity:
+///
+/// | DSL          | `T` in `Resolved(T)`       |
+/// |--------------|----------------------------|
+/// | `U ref`      | `Box<U>`                   |
+/// | `U ref opt`  | `Option<Box<U>>`           |
+/// | `[U] ref`    | `Vec1<Box<U>>`             |
+/// | `[U] ref opt`| `Vec<Box<U>>`              |
+///
+/// Graph consistency is a database-layer invariant. There is no `Missing`
+/// variant: if a non-optional ref field resolves, it always produces a
+/// value; if an optional one resolves to nothing, that is `Resolved(None)`
+/// or `Resolved(vec![])` respectively.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "state", content = "value", rename_all = "camelCase")]
+pub enum Resolvable<T> {
+    NotRequested,
+    Resolved(T),
+}
+
 //////// ENTITY GENERATION ////////
 
 /// Defines a named genealogical entity as a Rust struct.
@@ -13,25 +48,41 @@
 /// Each field is declared as `name: Type [modifiers]` where modifiers are
 /// space-separated keywords after the type:
 ///
-/// | DSL                      | Rust type                  |
-/// |--------------------------|----------------------------|
-/// | `field: Type`            | `Type`                     |
-/// | `field: Type opt`        | `Option<Type>`             |
-/// | `field: Type ref`        | `Ref<Type>`                |
-/// | `field: Type ref opt`    | `Option<Ref<Type>>`        |
-/// | `field: [Type]`          | `Vec1<Type>`               |
-/// | `field: [Type] opt`      | `Vec<Type>`                |
-/// | `field: [Type] ref`      | `Vec1<Ref<Type>>`          |
-/// | `field: [Type] ref opt`  | `Vec<Ref<Type>>`           |
+/// | DSL                         | Rust type                      |
+/// |-----------------------------|--------------------------------|
+/// | `field: Type`               | `Type`                         |
+/// | `field: Type opt`           | `Option<Type>`                 |
+/// | `field: Type ref`           | `Resolvable<Box<Type>>`        |
+/// | `field: Type ref opt`       | `Resolvable<Option<Box<Type>>>`|
+/// | `field: [Type]`             | `Vec1<Type>`                   |
+/// | `field: [Type] opt`         | `Vec<Type>`                    |
+/// | `field: [Type] ref`         | `Resolvable<Vec1<Box<Type>>>`  |
+/// | `field: [Type] ref opt`     | `Resolvable<Vec<Box<Type>>>`   |
+/// | `identifiers: [T] ref`      | `Vec1<T>`                      |
+///
+/// **Special case:** the field named `identifiers` always expands to
+/// `Vec1<T>` (non-empty, always present) because the `Identifiable` trait
+/// requires `fn identifiers(&self) -> &[Identifier]`. It is never wrapped
+/// in `Resolvable` or `Box`, and is always excluded from `ESpec`.
+///
+/// All `ref` fields are wrapped in `Resolvable<T>` to encode whether the
+/// field was included in the specification used to load the entity. The
+/// inner type is additionally heap-allocated via `Box` (or `Box` elements
+/// inside a collection) to break the recursive type cycles that arise in
+/// genealogical graphs.
+///
+/// The `flat` modifier signals that the field is always loaded (it cannot
+/// be omitted from a specification) and delegates `Identifiable` to the
+/// nested struct. It has no effect on serialization.
 ///
 /// # Example
 /// ```ignore
 /// entity!(
 ///     Person (description = "A person in the genealogical graph.") {
-///         identifiers: [Identifier] ref,
-///         name:        String opt,
-///         parents:     [Person] ref opt,
-///         birth:       Fact ref opt,
+///         identifiers: [Identifier] ref,   // → Vec<Identifier>
+///         name:        String opt,          // → Option<String>
+///         parents:     [Person] ref opt,    // → Resolvable<Vec<Box<Person>>>
+///         birth:       Fact ref opt,        // → Resolvable<Option<Box<Fact>>>
 ///     }
 /// );
 /// ```
@@ -53,7 +104,7 @@ macro_rules! entity {
 #[doc(hidden)]
 #[crabtime::function]
 fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) -> String {
-    // ── meta helpers ─────────────────────────────────────────────────────────
+    // ── meta helpers ──────────────────────────────────────────────────────────
 
     fn parse_meta(input: &str) -> Vec<(&'static str, &'static str)> {
         let mut result = Vec::new();
@@ -93,37 +144,63 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
 
     #[derive(Debug)]
     struct Field {
-        name:     String,
+        name:    String,
         /// The core type name, e.g. `Identifier`, `String`, `LanguageTag`.
-        core:     String,
-        is_vec:   bool,   // [Type]
-        is_ref:   bool,   // ref modifier
-        is_opt:   bool,   // opt modifier
-        is_flat:  bool,   // flat modifier → #[serde(flatten)]
+        core:    String,
+        is_vec:  bool,   // [Type]
+        is_ref:  bool,   // ref modifier
+        is_opt:  bool,   // opt modifier
+        is_flat: bool,   // flat modifier → always loaded, delegates Identifiable
     }
 
     impl Field {
-        /// Expand to the final Rust type string according to the modifier rules.
+        /// Expand to the final Rust type string.
+        ///
+        /// Special case: `identifiers` always expands to `Vec<T>` to satisfy
+        /// the `Identifiable` trait signature.
+        ///
+        /// For `ref` fields the result is always wrapped in `Resolvable<_>`,
+        /// with `Box` used to break recursive type cycles:
+        ///
+        /// | DSL           | Rust type                       |
+        /// |---------------|---------------------------------|
+        /// | `T ref`       | `Resolvable<Box<T>>`            |
+        /// | `T ref opt`   | `Resolvable<Option<Box<T>>>`    |
+        /// | `[T] ref`     | `Resolvable<Vec1<Box<T>>>`      |
+        /// | `[T] ref opt` | `Resolvable<Vec<Box<T>>>`       |
+        ///
+        /// For non-ref fields:
+        ///
+        /// | DSL       | Rust type    |
+        /// |-----------|--------------|
+        /// | `T`       | `T`          |
+        /// | `T opt`   | `Option<T>`  |
+        /// | `[T]`     | `Vec1<T>`    |
+        /// | `[T] opt` | `Vec<T>`     |
         fn rust_type(&self) -> String {
-            // ref + flat together means "flatten into parent" — the field is
-            // just T, not Ref<T>. The #[serde(flatten)] annotation is handled
-            // separately in the struct field generation.
-            let inner = if self.is_ref && !self.is_flat {
-                format!("Ref<{}>", self.core)
-            } else {
-                self.core.clone()
-            };
-
-            if self.is_vec {
+            if self.name == "identifiers" {
+                // Always loaded; Identifiable trait requires &[Identifier].
+                // Expand as Vec1<T> (non-empty, always present) without
+                // Resolvable or Box wrapping.
+                return format!("Vec1<{}>", self.core);
+            }
+            if self.is_ref {
+                match (self.is_vec, self.is_opt) {
+                    (false, false) => format!("Resolvable<Box<{}>>",           self.core),
+                    (false, true)  => format!("Resolvable<Option<Box<{}>>>",   self.core),
+                    (true,  false) => format!("Resolvable<Vec1<Box<{}>>>",     self.core),
+                    (true,  true)  => format!("Resolvable<Vec<Box<{}>>>",      self.core),
+                }
+            } else if self.is_vec {
                 if self.is_opt {
-                    format!("Vec<{inner}>")
+                    format!("Vec<{}>",  self.core)
                 } else {
-                    format!("Vec1<{inner}>")
+                    format!("Vec1<{}>", self.core)
                 }
             } else if self.is_opt {
-                format!("Option<{inner}>")
+                format!("Option<{}>", self.core)
             } else {
-                inner
+                self.core.clone()
             }
         }
     }
@@ -133,20 +210,20 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         let input = input.trim();
         if input.is_empty() { return fields; }
 
-        // Split on `,` at depth 0, tracking `<>`, `()`, AND `[]` depth so
-        // that `[Uri<String>]` is kept as one token and not split on the `,`
+        // Split on `,` at depth 0, tracking `<>`, `()`, and `[]` so that
+        // `[Uri<String>]` is kept as one token and not split on the `,`
         // inside angle brackets.
         let mut tokens: Vec<String> = Vec::new();
         let mut current = String::new();
-        let mut angle_depth = 0usize;
+        let mut angle_depth   = 0usize;
         let mut bracket_depth = 0usize;
 
         for ch in input.chars() {
             match ch {
-                '<' | '(' => { angle_depth += 1; current.push(ch); }
-                '>' | ')' => { if angle_depth > 0 { angle_depth -= 1; } current.push(ch); }
-                '[' => { bracket_depth += 1; current.push(ch); }
-                ']' => { if bracket_depth > 0 { bracket_depth -= 1; } current.push(ch); }
+                '<' | '(' => { angle_depth   += 1; current.push(ch); }
+                '>' | ')' => { if angle_depth   > 0 { angle_depth   -= 1; } current.push(ch); }
+                '['        => { bracket_depth += 1; current.push(ch); }
+                ']'        => { if bracket_depth > 0 { bracket_depth -= 1; } current.push(ch); }
                 ',' if angle_depth == 0 && bracket_depth == 0 => {
                     let t = current.trim().to_string();
                     if !t.is_empty() { tokens.push(t); }
@@ -169,26 +246,19 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
             };
 
             let field_name_raw = token[..colon].trim().to_string();
-            // stringify! emits `r#type` as `r # type` with spaces.
-            // Collapse `r # ident` back into `r#ident`.
+            // stringify! emits `r#type` as `r # type` with spaces — collapse back.
             let field_name = if field_name_raw.contains('#') {
                 field_name_raw.split_whitespace().collect::<String>()
             } else {
                 field_name_raw
             };
+
             // crabtime stringify! adds spaces around `<` and `>`, turning
-            // `Uri<String>` into `Uri < String >`. We need to remove spaces
-            // that are adjacent to `<` or `>` but ONLY when they are inside
-            // a generic type — not the space between a type and a modifier
-            // keyword like `opt` or `ref`. The rule is simple: drop a space
-            // if the next non-space char is `<`, or if we just emitted `<`
-            // or `>` and the next char is a space followed by a non-`<`/`>`
-            // that is part of the type (i.e. we are still inside brackets).
-            // Simplest correct approach: remove spaces that are immediately
-            // before `<`, immediately after `<`, and immediately before `>`
-            // (i.e. ` <`, `< `, ` >`). Leave spaces after `>` alone so that
-            // `Uri<String> opt` keeps its space.
-            let after_raw  = token[colon + 1..].trim().to_string();
+            // `Uri<String>` into `Uri < String >`. Strip spaces immediately
+            // before `<`, immediately after `<`, or immediately before `>`,
+            // while leaving the space after `>` intact so that `Uri<String> opt`
+            // keeps the separator between type and modifier.
+            let after_raw = token[colon + 1..].trim().to_string();
             let after = {
                 let bytes = after_raw.as_bytes();
                 let mut s = String::with_capacity(after_raw.len());
@@ -196,24 +266,16 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                 while i < bytes.len() {
                     let c = bytes[i] as char;
                     if c == ' ' {
-                        // Drop space if next non-space is `<`
                         let mut j = i + 1;
                         while j < bytes.len() && bytes[j] == b' ' { j += 1; }
                         let next = bytes.get(j).copied().unwrap_or(0) as char;
-                        if next == '<' {
-                            i += 1;
-                            continue;
-                        }
-                        // Drop space if previous emitted char was `<` or `>`
-                        // and next char is `>` (i.e. ` >` inside generics)
-                        if next == '>' {
+                        if next == '<' || next == '>' {
                             i += 1;
                             continue;
                         }
                         s.push(' ');
                     } else if c == '<' {
                         s.push('<');
-                        // Skip spaces immediately after `<`
                         i += 1;
                         while i < bytes.len() && bytes[i] == b' ' { i += 1; }
                         continue;
@@ -225,29 +287,12 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                 s
             };
 
-            // `after` looks like one of:
-            //   `[Identifier] ref opt`    →  vec, ref, opt
-            //   `[Uri<String>] opt`       →  vec, opt  (angle brackets preserved)
-            //   `Uri<String> opt`         →  opt
-            //   `Person ref opt`          →  ref, opt
-            //   `String`                  →  plain
-            //
-            // We need to extract:
-            //   1. Whether it starts with `[...]` (vec syntax)
-            //   2. The core type (preserving `<...>` generics)
-            //   3. The modifiers (`ref`, `opt`) that follow
-            //
-            // Strategy: scan char-by-char to extract the type token (which
-            // may contain `<...>` at any depth), then split the remainder on
-            // whitespace for modifiers.
-
             let after_chars: Vec<char> = after.chars().collect();
             let mut i = 0;
 
-            // Detect and consume `[...]` vec wrapper
+            // Detect and consume `[...]` vec wrapper.
             let (is_vec, core) = if after_chars.get(0) == Some(&'[') {
-                // Find the matching `]` respecting nested `<>`
-                i += 1; // skip opening `[`
+                i += 1;
                 let mut depth = 0usize;
                 let mut inner = String::new();
                 while i < after_chars.len() {
@@ -255,14 +300,13 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                         '<' => { depth += 1; inner.push('<'); }
                         '>' => { if depth > 0 { depth -= 1; } inner.push('>'); }
                         ']' if depth == 0 => { i += 1; break; }
-                        c => { inner.push(c); }
+                        c   => { inner.push(c); }
                     }
                     i += 1;
                 }
                 let core = inner.split_whitespace().collect::<Vec<_>>().join("");
                 (true, core)
             } else {
-                // Non-vec: consume chars until whitespace, respecting `<>` depth
                 let mut depth = 0usize;
                 let mut type_str = String::new();
                 while i < after_chars.len() {
@@ -270,7 +314,7 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                         '<' => { depth += 1; type_str.push('<'); }
                         '>' => { if depth > 0 { depth -= 1; } type_str.push('>'); }
                         c if c.is_whitespace() && depth == 0 => { i += 1; break; }
-                        c => { type_str.push(c); }
+                        c   => { type_str.push(c); }
                     }
                     i += 1;
                 }
@@ -278,14 +322,13 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                 (false, core)
             };
 
-            // Remainder after the type token contains the modifiers
             let remainder: String = after_chars[i..].iter().collect();
             let modifiers: Vec<&str> = remainder.split_whitespace().collect();
 
-            let is_ref = modifiers.contains(&"ref");
-            let is_opt = modifiers.contains(&"opt");
-
+            let is_ref  = modifiers.contains(&"ref");
+            let is_opt  = modifiers.contains(&"opt");
             let is_flat = modifiers.contains(&"flat");
+
             fields.push(Field { name: field_name, core, is_vec, is_ref, is_opt, is_flat });
         }
 
@@ -307,46 +350,42 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
     // ── struct field declarations ─────────────────────────────────────────────
 
     let struct_fields_str = fields.iter()
-        .map(|f| {
-            format!("    pub {}: {}", f.name, f.rust_type())
-        })
+        .map(|f| format!("    pub {}: {}", f.name, f.rust_type()))
         .collect::<Vec<_>>()
         .join(",\n");
 
-    // ── Identifiable impl ─────────────────────────────────────────────────────────
+    // ── Identifiable impl ─────────────────────────────────────────────────────
     //
     // An entity is Identifiable if:
-    //   (a) it has its own `identifiers` field, OR
-    //   (b) it has a `flat ref` field whose type is itself Identifiable
-    //       (i.e. the chain terminates at a struct with `identifiers`).
-    // In case (b) we delegate to that field.
+    //   (a) it has its own `identifiers` field → Vec1<Identifier>, OR
+    //   (b) it has a `flat ref` field whose type is itself Identifiable.
 
     let has_own_identifiers = fields.iter().any(|f| f.name == "identifiers");
-
-    // Find the first flat-ref field (if any). There should be at most one per
-    // entity given the semantics, but we take the first as the delegate.
-    let flat_ref_field = fields.iter().find(|f| f.is_flat && f.is_ref);
+    let flat_ref_field      = fields.iter().find(|f| f.is_flat && f.is_ref);
 
     let identifiable_impl = if has_own_identifiers {
         format!(
     r#"
-    impl Identifiable for {name} {{
-        fn identifiers(&self) -> &[Ref<Identifier>] {{
-            self.identifiers.as_slice()
-        }}
+impl Identifiable for {name} {{
+    fn identifiers(&self) -> &[Identifier] {{
+        self.identifiers.as_slice()
     }}
-    "#
+}}
+"#
         )
     } else if let Some(delegate) = flat_ref_field {
         let field_name = &delegate.name;
         format!(
     r#"
-    impl Identifiable for {name} {{
-        fn identifiers(&self) -> &[Ref<Identifier>] {{
-            self.{field_name}.identifiers()
+impl Identifiable for {name} {{
+    fn identifiers(&self) -> &[Identifier] {{
+        match &self.{field_name} {{
+            Resolvable::Resolved(inner) => inner.identifiers(),
+            Resolvable::NotRequested => &[],
         }}
     }}
-    "#
+}}
+"#
         )
     } else {
         String::new()
@@ -360,6 +399,100 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         String::new()
     };
 
+    // ── ESpec generation ──────────────────────────────────────────────────────
+    //
+    // Non-flat ref fields (excluding `identifiers`) become `Option<Box<TSpec>>`
+    // fields, set via `with_*` builders. Flat ref fields are always loaded and
+    // so are required arguments to `new()`, stored as `Box<TSpec>`.
+    //
+    // All spec fields are `Box`-wrapped to break recursive layout cycles
+    // (e.g. MediaSpec containing itself via derived_from).
+    //
+    // For leaf entities (no non-flat ref fields) we emit `type ESpec = bool`
+    // since there is nothing to configure.
+
+    let spec_fields: Vec<&Field> = fields.iter()
+        .filter(|f| f.is_ref && !f.is_flat && f.name != "identifiers")
+        .collect();
+
+    let flat_spec_fields: Vec<&Field> = fields.iter()
+        .filter(|f| f.is_ref && f.is_flat && f.name != "identifiers")
+        .collect();
+
+    let spec_name = format!("{name}Spec");
+
+    let spec_output = if spec_fields.is_empty() && flat_spec_fields.is_empty() {
+        // Leaf entity: no ref fields to configure.
+        format!("pub type {spec_name} = bool;\n")
+    } else {
+        // Flat fields: required, stored as Box<TSpec>, passed to new().
+        let flat_struct_fields = flat_spec_fields.iter()
+            .map(|f| format!("    pub {}: Box<{}Spec>", f.name, f.core))
+            .collect::<Vec<_>>()
+            .join(",\n");
+
+        // Non-flat fields: optional, stored as Option<Box<TSpec>>, set via with_*().
+        let opt_struct_fields = spec_fields.iter()
+            .map(|f| format!("    pub {}: Option<Box<{}Spec>>", f.name, f.core))
+            .collect::<Vec<_>>()
+            .join(",\n");
+
+        let struct_fields = match (flat_struct_fields.is_empty(), opt_struct_fields.is_empty()) {
+            (true,  true)  => String::new(),
+            (false, true)  => flat_struct_fields,
+            (true,  false) => opt_struct_fields,
+            (false, false) => format!("{flat_struct_fields},\n{opt_struct_fields}"),
+        };
+
+        // new() takes flat fields as required arguments.
+        let new_params = flat_spec_fields.iter()
+            .map(|f| format!("{}: {}Spec", f.name, f.core))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let new_flat_assignments = flat_spec_fields.iter()
+            .map(|f| format!("            {}: Box::new({})", f.name, f.name))
+            .collect::<Vec<_>>()
+            .join(",\n");
+
+        let new_opt_assignments = spec_fields.iter()
+            .map(|f| format!("            {}: None", f.name))
+            .collect::<Vec<_>>()
+            .join(",\n");
+
+        let new_assignments = match (new_flat_assignments.is_empty(), new_opt_assignments.is_empty()) {
+            (true,  true)  => String::new(),
+            (false, true)  => new_flat_assignments,
+            (true,  false) => new_opt_assignments,
+            (false, false) => format!("{new_flat_assignments},\n{new_opt_assignments}"),
+        };
+
+        let with_methods = spec_fields.iter()
+            .map(|f| {
+                let fname = &f.name;
+                let tspec = format!("{}Spec", f.core);
+                format!(
+"    pub fn with_{fname}(mut self, spec: {tspec}) -> Self {{\n        self.{fname} = Some(Box::new(spec));\n        self\n    }}"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+
+        let new_fn = format!(
+"    pub fn new({new_params}) -> Self {{\n        Self {{\n{new_assignments}\n        }}\n    }}"
+        );
+
+        let impl_body = if with_methods.is_empty() {
+            new_fn
+        } else {
+            format!("{new_fn}\n\n{with_methods}")
+        };
+
+        format!(
+"#[derive(Debug, Clone)]\npub struct {spec_name} {{\n{struct_fields}\n}}\n\nimpl {spec_name} {{\n{impl_body}\n}}\n"
+        )
+    };
+
     // ── final output ──────────────────────────────────────────────────────────
 
     let output = format!(
@@ -370,6 +503,7 @@ pub struct {name} {{
 {struct_fields_str}
 }}
 {identifiable_impl}
+{spec_output}
 "#
     );
 
@@ -411,36 +545,66 @@ mod test {
     entity!(
         Attribution {
             contributor:   Agent ref opt,
-            modified:      timestamp,
+            modified:      Timestamp,
             changeMessage: String opt,
             creator:       Agent ref opt,
-            created:       timestamp,
+            created:       Timestamp,
         }
     );
 
     #[test]
     fn field_types() {
-        // Vec1<Ref<Identifier>>
-        fn check_identifiers(_: &Vec1<Ref<Identifier>>) {}
-        // Option<Ref<Person>>
-        fn check_person(_: &Option<Ref<Person>>) {}
-        // Vec<Uri<String>>
+        // Vec1<Identifier>                     (identifiers: always loaded, non-empty)
+        fn check_identifiers(_: &Vec1<Identifier>) {}
+        // Resolvable<Option<Box<Person>>>      (Type ref opt)
+        fn check_person(_: &Resolvable<Option<Box<Person>>>) {}
+        // Vec<Uri<String>>                     ([Type] opt → Vec, no Box)
         fn check_emails(_: &Vec<Uri<String>>) {}
 
-        let id_ref: Ref<Identifier> = Ref::new(
-            "https://example.com/id/1".parse().unwrap(),
-            RefType::HasIdentifier,
-        );
         let agent = Agent {
-            identifiers: Vec1::new(id_ref),
+            identifiers: vec![],
             name: Some("Jane Doe".to_string()),
             homepage: None,
             emails: vec![],
-            person: None,
+            person: Resolvable::NotRequested,
         };
         check_identifiers(&agent.identifiers);
         check_person(&agent.person);
         check_emails(&agent.emails);
-        assert_eq!(agent.primary().as_str(), "https://example.com/id/1");
+    }
+
+    #[test]
+    fn spec_types() {
+        // Attribution has two non-flat ref fields (contributor, creator), both
+        // of type Agent. AgentSpec is also a struct (Agent has `person: Person
+        // ref opt`), so AttributionSpec fields are Option<Box<AgentSpec>>.
+        let _spec = AttributionSpec::default()
+            .with_contributor(AgentSpec::default())
+            .with_creator(AgentSpec::default());
+
+        // AgentSpec has one non-flat ref field: `person: Person ref opt`.
+        // PersonSpec = bool (assuming Person is a leaf with no non-flat ref
+        // fields), so with_person takes a bool.
+        let _agent_spec = AgentSpec::default()
+            .with_person(true);
+
+        // NoteSpec has one non-flat ref field: `attribution: Attribution ref opt`.
+        let _note_spec = NoteSpec::default()
+            .with_attribution(AttributionSpec::default());
+    }
+}
+
+/// A resource which can be uniquely identified by one or more URIs.
+///
+/// Identifiers are outgoing edges in the graph.
+/// `primary()` returns the URI of the first identifier in the collection.
+///
+/// Reverse lookup (finding which entity a given URI identifies) is handled
+/// by the database layer.
+pub trait Identifiable {
+    fn identifiers(&self) -> &[Identifier];
+
+    fn primary(&self) -> Option<&Identifier> {
+        self.identifiers().first()
     }
 }

@@ -5,7 +5,6 @@
 */
 
 pub mod types;
-pub mod r#ref;
 pub mod entities;
 
 use serde::{Serialize, Deserialize};
@@ -14,7 +13,7 @@ use language_tags::LanguageTag;
 use vec1::Vec1;
 use stemma_date::DateRepr;
 use crate::types::*;
-use crate::r#ref::*;
+use crate::entities::{Identifiable, Resolvable};
 
 type Timestamp = isize;
 
@@ -56,18 +55,18 @@ types!(
         HasTitle,
         HasCoverage,
         HasRelationship = [
-            subject: Box<Ref<Subject>>,
+            subject: Option<Box<Subject>>,
             r#type: RelationshipType, 
-            facts: Vec<Ref<Fact>>
+            facts: Vec<Fact>
         ],
         ParticipatedIn = [
             r#type: EventRoleType, 
-            conclusion: Box<Ref<Conclusion>>
+            conclusion: Option<Box<Conclusion>>
         ],
         MemberOf = [
             r#type: GroupRoleType,
             date: Option<DateRepr>,
-            conclusion: Box<Ref<Conclusion>>
+            conclusion: Option<Box<Conclusion>>
         ]
     }
 );
