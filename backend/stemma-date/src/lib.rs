@@ -8,7 +8,7 @@
 //!
 //! GEDCOM X specifies three types of dates: simple, range, and recurring. Simple dates denote a singular instant in time; ranges denote an interval of time, whether beginning from a particular date, continuing to a particular date, or enclosing the interval between two dates; and recurring dates denote a simple date or range which repeats over an interval, optionally for a certain number of repetitions.
 //!
-//! The particular changes made from the GEDCOM X Format pertain to two details. First, GEDCOM X prescribes that each type of date may be approximate; this library allows any simple date, whether used on its own or in a range or recurrence, to encode its approximation status. This allows for representation not only of "sometime between March and November" but also "between c. March and November" or "between March and c. November". Secondly, GEDCOM X's specification for recurring dates is critically flawed: it presumes that, if a range is specified, the repeating interval is the same as the duration between the two dates. This precludes representation of dates such as "between November and April, repeating each year" which is necessary, for example, for encoding snowbird residence patterns. Instead, recurring dates provide an anchor, which is either a simple date or a date range, and a duration interval between repeats of the date; you may optionally supply a number of repetitions which, if omitted, implies the recurrence is perpetual. The anchor is used as the first occurrence of the date.
+//! The particular changes made from the GEDCOM X Format pertain to three details. First, GEDCOM X prescribes that each type of date may be approximate; this library allows any simple date, whether used on its own or in a range or recurrence, to encode its approximation status. This allows for representation not only of "sometime between March and November" but also "between c. March and November" or "between March and c. November". Secondly, GEDCOM X's specification for recurring dates is critically flawed: it presumes that, if a range is specified, the repeating interval is the same as the duration between the two dates. This precludes representation of dates such as "between November and April, repeating each year" which is necessary, for example, for encoding snowbird residence patterns. Instead, recurring dates provide an anchor, which is either a simple date or a date range, and a duration interval between repeats of the date; you may optionally supply a number of repetitions which, if omitted, implies the recurrence is perpetual. The anchor is used as the first occurrence of the date. Finally, this specification allows unknown dates to be encoded.
 //!
 //! This crate implements an [`Encodable`] trait which provides for a [`std::string::String`] representation of a date as well as serialization using the [`serde`] crate. This should be considered best practice for representing the dates in transit or storage.
 
@@ -202,7 +202,7 @@ pub enum TimeZone {
 
 /// Represents a singular instant in time. For example, "2020".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct SimpleDate {
+pub struct Instant {
     pub year: i32,
     pub month: Option<u8>,
     pub day: Option<u8>,
@@ -211,6 +211,14 @@ pub struct SimpleDate {
     pub second: Option<u8>,
     pub timezone: TimeZone,
     pub approximate: bool,
+}
+
+/// Represents either a singular instance in time or an unknown date.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SimpleDate {
+    Instant(Instant),
+    #[default]
+    Unknown
 }
 
 /// Represents some duration of time. For example, "5 years".
@@ -312,9 +320,10 @@ impl<'de> Deserialize<'de> for DateRepr {
 /// ## [`SimpleDate`]
 ///
 /// ```text
-/// [A]±YYYY[-MM[-DD[Thh:[mm[:ss]][±hh[:mm]|Z]]]]
+/// [[A]±YYYY[-MM[-DD[Thh:[mm[:ss]][±hh[:mm]|Z]]]]|?]
 /// ```
 ///
+/// * `?` represents the date is unknown.
 /// * `A` is present if the date is approximate.
 /// * `Z` indicates the time is UTC. If neither an offset nor this designator are present defaults to `TimeZone::Local`.
 ///
@@ -336,7 +345,7 @@ impl<'de> Deserialize<'de> for DateRepr {
 /// ## [`RecurringDate`]
 ///
 /// ```text
-/// R[n]/SimpleDate|DateRange/Duration
+/// R[n]/[SimpleDate|DateRange]/Duration
 /// ```
 pub trait Encodable {
     fn encode(&self) -> Result<String>;
@@ -346,6 +355,23 @@ pub trait Encodable {
 }
 
 impl Encodable for SimpleDate {
+    fn decode(s: &str) -> Result<Self> {
+        if s == "?" {
+            Ok(SimpleDate::Unknown)
+        } else {
+            Ok(SimpleDate::Instant(Instant::decode(s)?))
+        }
+    }
+
+    fn encode(&self) -> Result<String> {
+        match self {
+            SimpleDate::Unknown => Ok("?".to_string()),
+            SimpleDate::Instant(instant) => Ok(instant.encode()?)
+        }
+    }
+}
+
+impl Encodable for Instant {
     fn decode(s: &str) -> Result<Self> {
         let mut rest = s;
 
@@ -835,7 +861,14 @@ fn verify_duration(d: &Duration) -> Result<()> {
     Ok(())
 }
 
-fn verify_simple(instant: &SimpleDate) -> Result<()> {
+fn verify_simple(date: &SimpleDate) -> Result<()> {
+    match date {
+        SimpleDate::Unknown => Ok(()),
+        SimpleDate::Instant(instant) => Ok(verify_instant(instant)?)
+    }
+}
+
+fn verify_instant(instant: &Instant) -> Result<()> {
     if instant.year == 0 {
         return Err(DateError::YearZeroDoesNotExist);
     }
@@ -1001,28 +1034,28 @@ macro_rules! tz {
 
 /// Creates a [`DateRepr::Simple`] but performs no verification that the date is valid.
 ///
-/// Minimally `simple_date!(year)` produces an instant with the specified year. Other fields are specified by name, e.g. `simple_date!(2026, month = 1, day = 29)`.
+/// Minimally `instant!(year)` produces an instant with the specified year. Other fields are specified by name, e.g. `instant!(2026, month = 1, day = 29)`.
 ///
-/// To specify an approximate date, pass the `approximate` flag: `simple_date!(2026, approximate)`.
+/// To specify an approximate date, pass the `approximate` flag: `instant!(2026, approximate)`.
 #[macro_export]
-macro_rules! simple_date {
+macro_rules! instant {
     ($year:expr $(, $($rest:tt)* )? ) => {{
-        let mut d = SimpleDate::default();
+        let mut d = Instant::default();
         d.year = $year;
 
-        simple_date!(@process d $($($rest)*)? );
+        instant!(@process d $($($rest)*)? );
 
-        DateRepr::Simple(d)
+        DateRepr::Simple(SimpleDate::Instant(d))
     }};
 
     (@process $d:ident $field:ident = $val:expr $(, $($rest:tt)* )? ) => {
-        simple_date!(@set_field $d $field $val);
-        simple_date!(@process $d $($($rest)*)? );
+        instant!(@set_field $d $field $val);
+        instant!(@process $d $($($rest)*)? );
     };
 
     (@process $d:ident approximate $(, $($rest:tt)* )? ) => {
         $d.approximate = true;
-        simple_date!(@process $d $($($rest)*)? );
+        instant!(@process $d $($($rest)*)? );
     };
 
     (@process $d:ident ) => {};
@@ -1053,10 +1086,18 @@ macro_rules! simple_date {
     // unknown field
     (@set_field $d:ident $unknown:ident $val:expr) => {
         compile_error!(concat!(
-            "unknown field in simple_date: ",
+            "unknown field in instant: ",
             stringify!($unknown)
         ));
     };
+}
+
+/// Creates a [`SimpleDate::Unknown`].
+#[macro_export]
+macro_rules! unknown {
+    () => {{
+        DateRepr::Simple(SimpleDate::Unknown)
+    }}
 }
 
 /// Creates a [`Duration`] but performs no verification that the duration is valid.

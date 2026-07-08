@@ -42,7 +42,7 @@ macro_rules! serde_tests {
 
 #[test]
 fn test_simple_date_macro() {
-    let d = simple_date!(
+    let d = instant!(
         2024,
         month = 1,
         day = 1,
@@ -54,7 +54,7 @@ fn test_simple_date_macro() {
     );
     assert_eq!(
         d,
-        DateRepr::Simple(SimpleDate {
+        DateRepr::Simple(SimpleDate::Instant(Instant {
             year: 2024,
             month: Some(1),
             day: Some(1),
@@ -66,7 +66,7 @@ fn test_simple_date_macro() {
                 minutes: 1
             },
             approximate: true
-        })
+        }))
     );
 }
 
@@ -95,38 +95,38 @@ fn test_duration_macro() {
 
 //// SIMPLE DATES ////
 
-serde_tests!(test_simple_year, "+2024", simple_date!(2024));
+serde_tests!(test_simple_year, "+2024", instant!(2024));
 
-serde_tests!(test_simple_ym, "+2024-01", simple_date!(2024, month = 1));
+serde_tests!(test_simple_ym, "+2024-01", instant!(2024, month = 1));
 
 serde_tests!(
     test_simple_ymd,
     "+2024-01-01",
-    simple_date!(2024, month = 1, day = 1)
+    instant!(2024, month = 1, day = 1)
 );
 
 serde_tests!(
     test_simple_ymdh,
     "+2024-01-01T01",
-    simple_date!(2024, month = 1, day = 1, hour = 1)
+    instant!(2024, month = 1, day = 1, hour = 1)
 );
 
 serde_tests!(
     test_simple_ymdhm,
     "+2024-01-01T01:01",
-    simple_date!(2024, month = 1, day = 1, hour = 1, minute = 1)
+    instant!(2024, month = 1, day = 1, hour = 1, minute = 1)
 );
 
 serde_tests!(
     test_simple_ymdhms,
     "+2024-01-01T01:01:01",
-    simple_date!(2024, month = 1, day = 1, hour = 1, minute = 1, second = 1)
+    instant!(2024, month = 1, day = 1, hour = 1, minute = 1, second = 1)
 );
 
 serde_tests!(
     test_simple_ymdhms_approximate,
     "A+2024-01-01T01:01:01",
-    simple_date!(
+    instant!(
         2024,
         month = 1,
         day = 1,
@@ -140,31 +140,31 @@ serde_tests!(
 serde_tests!(
     test_simple_timezone_utc,
     "+2024-01-01T01Z",
-    simple_date!(2024, month = 1, day = 1, hour = 1, timezone = tz!(utc))
+    instant!(2024, month = 1, day = 1, hour = 1, timezone = tz!(utc))
 );
 
 serde_tests!(
     test_simple_timezone_local,
     "+2024-01-01T01",
-    simple_date!(2024, month = 1, day = 1, hour = 1, timezone = tz!(local))
+    instant!(2024, month = 1, day = 1, hour = 1, timezone = tz!(local))
 );
 
 serde_tests!(
     test_simple_timezone_offset,
     "+2024-01-01T01+23:59",
-    simple_date!(2024, month = 1, day = 1, hour = 1, timezone = tz!(+23:59))
+    instant!(2024, month = 1, day = 1, hour = 1, timezone = tz!(+23:59))
 );
 
 serde_tests!(
     test_simple_timezone_negative_offset,
     "+2024-01-01T01-23:59",
-    simple_date!(2024, month = 1, day = 1, hour = 1, timezone = tz!(-23:59))
+    instant!(2024, month = 1, day = 1, hour = 1, timezone = tz!(-23:59))
 );
 
 serde_tests!(
     test_simple_timezone_zero_offset,
     "+2024-01-01T01+00:00",
-    simple_date!(2024, month = 1, day = 1, hour = 1, timezone = tz!(+00:00))
+    instant!(2024, month = 1, day = 1, hour = 1, timezone = tz!(+00:00))
 );
 
 // verifications
@@ -172,19 +172,19 @@ serde_tests!(
 serde_tests!(
     test_simple_leap_day,
     "+2020-02-29",
-    simple_date!(2020, month = 2, day = 29)
+    instant!(2020, month = 2, day = 29)
 );
 
 serde_tests!(
     test_leap_year_2000,
     "+2000-02-29",
-    simple_date!(2000, month = 2, day = 29)
+    instant!(2000, month = 2, day = 29)
 );
 
 serde_tests!(
     test_month_30_days,
     "+2024-04-30",
-    simple_date!(2024, month = 4, day = 30)
+    instant!(2024, month = 4, day = 30)
 );
 
 //// RANGES ////
@@ -192,32 +192,32 @@ serde_tests!(
 serde_tests!(
     test_closed_range_with_year_duration,
     "+2024/P12Y",
-    date_range!(start = simple_date!(2024), duration = duration!(years = 12))
+    date_range!(start = instant!(2024), duration = duration!(years = 12))
 );
 
 serde_tests!(
     test_closed_range_with_month_duration,
     "+2024/P1M",
-    date_range!(start = simple_date!(2024), duration = duration!(months = 1))
+    date_range!(start = instant!(2024), duration = duration!(months = 1))
 );
 
 serde_tests!(
     test_closed_range_with_day_duration,
     "+2024/P1D",
-    date_range!(start = simple_date!(2024), duration = duration!(days = 1))
+    date_range!(start = instant!(2024), duration = duration!(days = 1))
 );
 
 serde_tests!(
     test_closed_range_with_hour_duration,
     "+2024/PT1H",
-    date_range!(start = simple_date!(2024), duration = duration!(hours = 1))
+    date_range!(start = instant!(2024), duration = duration!(hours = 1))
 );
 
 serde_tests!(
     test_closed_range_with_minute_duration,
     "+2024/PT1M",
     date_range!(
-        start = simple_date!(2024),
+        start = instant!(2024),
         duration = duration!(minutes = 1)
     )
 );
@@ -226,7 +226,7 @@ serde_tests!(
     test_closed_range_with_second_duration,
     "+2024/PT1S",
     date_range!(
-        start = simple_date!(2024),
+        start = instant!(2024),
         duration = duration!(seconds = 1)
     )
 );
@@ -234,19 +234,19 @@ serde_tests!(
 serde_tests!(
     test_open_range_with_start,
     "+2024/",
-    date_range!(start = simple_date!(2024))
+    date_range!(start = instant!(2024))
 );
 
 serde_tests!(
     test_open_range_with_end,
     "/+2024",
-    date_range!(end = simple_date!(2024))
+    date_range!(end = instant!(2024))
 );
 
 serde_tests!(
     test_closed_range_with_date,
     "+2024/+2025",
-    date_range!(start = simple_date!(2024), end = simple_date!(2025))
+    date_range!(start = instant!(2024), end = instant!(2025))
 );
 
 //// RECURRENCES ////
@@ -254,7 +254,7 @@ serde_tests!(
 serde_tests!(
     test_simple_recurring_date_no_count,
     "R/+2024/P1Y",
-    recurring_date!(anchor = simple_date!(2024), interval = duration!(years = 1))
+    recurring_date!(anchor = instant!(2024), interval = duration!(years = 1))
 );
 
 serde_tests!(
@@ -262,7 +262,7 @@ serde_tests!(
     "R1/+2024/P1Y",
     recurring_date!(
         count = 1,
-        anchor = simple_date!(2024),
+        anchor = instant!(2024),
         interval = duration!(years = 1)
     )
 );
@@ -271,7 +271,7 @@ serde_tests!(
     test_range_recurring_date_no_count,
     "R/+2024/+2025/P1Y",
     recurring_date!(
-        anchor = date_range!(start = simple_date!(2024), end = simple_date!(2025)),
+        anchor = date_range!(start = instant!(2024), end = instant!(2025)),
         interval = duration!(years = 1)
     )
 );
@@ -281,9 +281,41 @@ serde_tests!(
     "R1/+2024/+2025/P1Y",
     recurring_date!(
         count = 1,
-        anchor = date_range!(start = simple_date!(2024), end = simple_date!(2025)),
+        anchor = date_range!(start = instant!(2024), end = instant!(2025)),
         interval = duration!(years = 1)
     )
+);
+
+//// UNKNOWN DATES ////
+
+serde_tests!(
+    test_unknown_simple,
+    "?",
+    unknown!()
+);
+
+serde_tests!(
+    test_unknown_closed_range_with_duration,
+    "?/P12Y",
+    date_range!(start = unknown!(), duration = duration!(years = 12))
+);
+
+serde_tests!(
+    test_unknown_open_range_start,
+    "?/",
+    date_range!(start = unknown!())
+);
+
+serde_tests!(
+    test_unknown_open_range_end,
+    "/?",
+    date_range!(end = unknown!())
+);
+
+serde_tests!(
+    test_unknown_recurring_date_no_count,
+    "R/?/P1Y",
+    recurring_date!(anchor = unknown!(), interval = duration!(years = 1))
 );
 
 //////////// INVALIDATION TESTS ////////////
