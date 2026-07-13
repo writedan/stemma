@@ -4,8 +4,7 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-pub mod types;
-pub mod entities;
+pub mod scheme;
 
 use serde::{Serialize, Deserialize};
 use fluent_uri::Uri;
@@ -16,60 +15,6 @@ use crate::types::*;
 use crate::entities::{Identifiable, Resolvable};
 
 type Timestamp = isize;
-
-types!(
-    Ref (display = "Reference Types", exhaustive) {
-        Test,
-        HasIdentifier (description = "Relation from an entity to its [`Identifier`]."),
-        IsSubject (description = "Relation from an entity to its [`Subject`] fields, which are part of its definition."),
-        IsConclusion (description = "Relation from an entity to its [`Conclusion`] fields, which are part of its definition."),
-        HasName,
-        HasOnlineAccount,
-        HasAddress,
-        HasPerson,
-        HasContributor,
-        HasCreator,
-        HasSource,
-        HasAnalysis,
-        HasNote,
-        HasAttribution,
-        HasSpatial,
-        HasPlace,
-        DerivedFrom,
-        HasRepresentation,
-        HasMediator,
-        HasPublisher,
-        HasAuthor,
-        HasNameForm,
-        HasFullText,
-        HasNameFormPart,
-        HasGender,
-        HasFact,
-        HasJurisdiction,
-        HasOriginal,
-        HasDescription,
-        HasValue,
-        HasMedia,
-        HasCitation,
-        ComponentOf,
-        HasTitle,
-        HasCoverage,
-        HasRelationship = [
-            subject: Option<Box<Subject>>,
-            r#type: RelationshipType, 
-            facts: Vec<Fact>
-        ],
-        ParticipatedIn = [
-            r#type: EventRoleType, 
-            conclusion: Option<Box<Conclusion>>
-        ],
-        MemberOf = [
-            r#type: GroupRoleType,
-            date: Option<DateRepr>,
-            conclusion: Option<Box<Conclusion>>
-        ]
-    }
-);
 
 types!(
     GroupRole {}
@@ -86,8 +31,6 @@ types!(
         Couple, ParentChild, GodparentOf, EnslavedBy
     }
 );
-
-//////// SECOND-ORDER COMPONENTS ////////
 
 /// A URI which uniquely identifies a particular genealogical resource.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -267,6 +210,63 @@ entity!(
     }
 );
 
+// ── Reified relationship, and lightweight edge entities ────────────────────
+//
+// Some references need to carry information about the reference itself —
+// a role, a type, a date — that doesn't have its own identity apart from
+// that reference. `ParticipatedInEdge` and `MemberOfEdge` below are that:
+// plain data (a role/type enum, an optional date or note) alongside a
+// `target: T ref flat` field, declared with their own `entity!` call and
+// pulled in via a field's `via` modifier (see `entities::entity!`'s docs).
+//
+// Other references are to something with real standing of its own in the
+// vocabulary — something you'd want to cite sources for, attach notes to,
+// or reference independently of any one connection it happens to be part
+// of. `Relationship` (below) is that case: two people's relationship is
+// itself a genealogical claim, with its own evidence and provenance, not
+// just a label on an edge. So it's a full entity — with its own
+// identifiers and a `Conclusion` — referenced with a plain `ref` field
+// from `Person`, rather than a `via` edge.
+//
+// `Person` is declared further down, but forward references between
+// top-level items are fine in Rust — order here doesn't matter, these are
+// grouped with Person for readability.
+
+/// A relationship between two [`Person`]s (e.g. Couple, ParentChild).
+/// Extends [`Conclusion`] so it can carry its own sources, notes,
+/// attribution, and confidence, plus any [`Fact`]s scoped to the
+/// relationship itself (e.g. a marriage `Fact`).
+///
+/// This is a full entity rather than a `via` edge like `ParticipatedInEdge`/
+/// `MemberOfEdge` because a relationship is itself a claim with its own
+/// evidence — it needs to reference `Fact`s and carry a `Conclusion`, which
+/// only makes sense for something with its own identity in the vocabulary.
+entity!(
+    Relationship (description = "A relationship between two Persons, with its own identifiers, sources, and facts.") {
+        conclusion: Conclusion ref flat,
+        r#type: RelationshipType,
+        facts: [Fact] ref opt,
+        person1: Person ref flat,
+        person2: Person ref flat,
+    }
+);
+
+entity!(
+    ParticipatedInEdge (description = "The role a [`Person`] played in an [`Event`] (see [`EventRoleType`]). Kept as a lightweight `via` edge rather than a full entity, since it's just a label on the connection, not something with its own standing in the vocabulary.") {
+        r#type: EventRoleType,
+        details: String opt,
+        target: Event ref flat,
+    }
+);
+
+entity!(
+    MemberOfEdge (description = "A [`Person`]'s membership in a [`Group`] (see [`GroupRoleType`]), optionally scoped to a date. Kept as a lightweight `via` edge for the same reason as [`ParticipatedInEdge`] — a label on the connection, not its own vocabulary entity.") {
+        r#type: GroupRoleType,
+        date: DateRepr opt,
+        target: Group ref flat,
+    }
+);
+
 entity!(
     Person {
         subject: Subject ref flat,
@@ -274,9 +274,9 @@ entity!(
         gender: Gender ref opt,
         names: [Name] ref opt,
         facts: [Fact] ref opt,
-        relationships: [Person] ref opt,
-        events: [Event] ref opt,
-        groups: [Group] ref opt
+        relationships: [Relationship] ref opt,
+        events: [Event] ref opt via ParticipatedInEdge,
+        groups: [Group] ref opt via MemberOfEdge
     }
 );
 

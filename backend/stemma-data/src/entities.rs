@@ -48,17 +48,18 @@ pub enum Resolvable<T> {
 /// Each field is declared as `name: Type [modifiers]` where modifiers are
 /// space-separated keywords after the type:
 ///
-/// | DSL                         | Rust type                      |
-/// |-----------------------------|--------------------------------|
-/// | `field: Type`               | `Type`                         |
-/// | `field: Type opt`           | `Option<Type>`                 |
-/// | `field: Type ref`           | `Resolvable<Box<Type>>`        |
-/// | `field: Type ref opt`       | `Resolvable<Option<Box<Type>>>`|
-/// | `field: [Type]`             | `Vec1<Type>`                   |
-/// | `field: [Type] opt`         | `Vec<Type>`                    |
-/// | `field: [Type] ref`         | `Resolvable<Vec1<Box<Type>>>`  |
-/// | `field: [Type] ref opt`     | `Resolvable<Vec<Box<Type>>>`   |
-/// | `identifiers: [T] ref`      | `Vec1<T>`                      |
+/// | DSL                            | Rust type                       |
+/// |---------------------------------|---------------------------------|
+/// | `field: Type`                   | `Type`                          |
+/// | `field: Type opt`               | `Option<Type>`                  |
+/// | `field: Type ref`               | `Resolvable<Box<Type>>`         |
+/// | `field: Type ref opt`           | `Resolvable<Option<Box<Type>>>` |
+/// | `field: [Type]`                 | `Vec1<Type>`                    |
+/// | `field: [Type] opt`             | `Vec<Type>`                     |
+/// | `field: [Type] ref`             | `Resolvable<Vec1<Box<Type>>>`   |
+/// | `field: [Type] ref opt`         | `Resolvable<Vec<Box<Type>>>`    |
+/// | `field: [Type] ref opt via EdgeName`| `Resolvable<Vec<Box<EdgeName>>>` |
+/// | `identifiers: [T] ref`          | `Vec1<T>`                       |
 ///
 /// **Special case:** the field named `identifiers` always expands to
 /// `Vec1<T>` (non-empty, always present) because the `Identifiable` trait
@@ -75,14 +76,50 @@ pub enum Resolvable<T> {
 /// be omitted from a specification) and delegates `Identifiable` to the
 /// nested struct. It has no effect on serialization.
 ///
+/// **The `via EdgeName` modifier** redirects a `ref` field through an edge
+/// struct instead of pointing straight at the named type. `EdgeName` is
+/// itself a plain entity — usually with a `target: T ref flat` field plus
+/// whatever metadata the edge carries (a role/type enum, a date, a short
+/// string, and so on) — generated separately with its own `entity!` call.
+/// When `via` is present, every place the DSL would normally use the
+/// field's declared type (`Person`, `Event`, ...) it instead uses
+/// `EdgeName`, both in the generated struct field and in the generated
+/// `ESpec`. This is how edge metadata (e.g. "this is the `Witness` role")
+/// travels alongside the reference to the target entity, rather than being
+/// dropped on the floor. Because the edge's own `target` field is typically
+/// `ref flat`, the edge automatically becomes `Identifiable` (delegating to
+/// its target) and gets a real `ESpec`, so the loader can decide
+/// independently how deep to resolve the edge's target.
+///
+/// **When to use `via` vs. a plain entity.** Reach for `via` when what a
+/// field needs to carry is metadata about *that particular reference* — a
+/// role, a type, a date — with no standing of its own apart from the
+/// reference it's attached to. Reach for an ordinary entity (referenced
+/// with a plain, non-`via` `ref` field from both sides) when what you're
+/// modeling has its own identity in the vocabulary: something you'd want
+/// to cite sources for, attach notes to, or reference independently of any
+/// one connection it happens to be part of. `Relationship` in the domain
+/// model is the latter case — a relationship between two people is itself
+/// a claim with its own evidence, so it's a full entity, not a `via` edge.
+///
 /// # Example
 /// ```ignore
 /// entity!(
+///     ParticipatedInEdge (description = "The role a Person played in an Event.") {
+///         r#type:  EventRoleType,
+///         details: String opt,
+///         target:  Event ref flat,
+///     }
+/// );
+///
+/// entity!(
 ///     Person (description = "A person in the genealogical graph.") {
-///         identifiers: [Identifier] ref,   // → Vec<Identifier>
-///         name:        String opt,          // → Option<String>
-///         parents:     [Person] ref opt,    // → Resolvable<Vec<Box<Person>>>
-///         birth:       Fact ref opt,        // → Resolvable<Option<Box<Fact>>>
+///         identifiers: [Identifier] ref,          // → Vec1<Identifier>
+///         name:        String opt,                 // → Option<String>
+///         parents:     [Person] ref opt,           // → Resolvable<Vec<Box<Person>>>
+///         birth:       Fact ref opt,                // → Resolvable<Option<Box<Fact>>>
+///         events:      [Event] ref opt via ParticipatedInEdge,
+///         // → Resolvable<Vec<Box<ParticipatedInEdge>>>
 ///     }
 /// );
 /// ```
@@ -151,9 +188,21 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         is_ref:  bool,   // ref modifier
         is_opt:  bool,   // opt modifier
         is_flat: bool,   // flat modifier → always loaded, delegates Identifiable
+        /// `via EdgeName` modifier — redirects this field's Rust type and
+        /// ESpec type through `EdgeName` instead of `core`.
+        via:     Option<String>,
     }
 
     impl Field {
+        /// The type name actually used for codegen: `via`'s target if
+        /// present, otherwise the field's declared core type. `via` exists
+        /// so that a field can carry edge metadata (relationship type,
+        /// facts, role, date, ...) alongside its reference to the target
+        /// entity, without needing a bespoke wrapper for every such field.
+        fn resolved_type(&self) -> &str {
+            self.via.as_deref().unwrap_or(&self.core)
+        }
+
         /// Expand to the final Rust type string.
         ///
         /// Special case: `identifiers` always expands to `Vec<T>` to satisfy
@@ -168,6 +217,9 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
         /// | `T ref opt`   | `Resolvable<Option<Box<T>>>`    |
         /// | `[T] ref`     | `Resolvable<Vec1<Box<T>>>`      |
         /// | `[T] ref opt` | `Resolvable<Vec<Box<T>>>`       |
+        ///
+        /// If `via EdgeName` is present, `T` above is replaced by
+        /// `EdgeName` (see `resolved_type`).
         ///
         /// For non-ref fields:
         ///
@@ -184,152 +236,148 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
                 // Resolvable or Box wrapping.
                 return format!("Vec1<{}>", self.core);
             }
+            let t = self.resolved_type();
             if self.is_ref {
                 match (self.is_vec, self.is_opt) {
-                    (false, false) => format!("Resolvable<Box<{}>>",           self.core),
-                    (false, true)  => format!("Resolvable<Option<Box<{}>>>",   self.core),
-                    (true,  false) => format!("Resolvable<Vec1<Box<{}>>>",     self.core),
-                    (true,  true)  => format!("Resolvable<Vec<Box<{}>>>",      self.core),
+                    (false, false) => format!("Resolvable<Box<{}>>",           t),
+                    (false, true)  => format!("Resolvable<Option<Box<{}>>>",   t),
+                    (true,  false) => format!("Resolvable<Vec1<Box<{}>>>",     t),
+                    (true,  true)  => format!("Resolvable<Vec<Box<{}>>>",      t),
                 }
             } else if self.is_vec {
                 if self.is_opt {
-                    format!("Vec<{}>",  self.core)
+                    format!("Vec<{}>",  t)
                 } else {
-                    format!("Vec1<{}>", self.core)
+                    format!("Vec1<{}>", t)
                 }
             } else if self.is_opt {
-                format!("Option<{}>", self.core)
+                format!("Option<{}>", t)
             } else {
-                self.core.clone()
+                t.to_string()
             }
         }
     }
 
-    fn parse_fields(input: &str) -> Vec<Field> {
-        let mut fields = Vec::new();
-        let input = input.trim();
-        if input.is_empty() { return fields; }
-
-        // Split on `,` at depth 0, tracking `<>`, `()`, and `[]` so that
-        // `[Uri<String>]` is kept as one token and not split on the `,`
-        // inside angle brackets.
+    /// Tokenize a field-list body into a flat stream of tokens: each of
+    /// `< > [ ] , : #` becomes its own token regardless of surrounding
+    /// whitespace, and everything else is split on whitespace. Because every
+    /// punctuation character is isolated up front, the rest of the parser
+    /// never has to care how `stringify!` chose to space things — unlike a
+    /// parser that patches spacing after the fact, this one is insensitive
+    /// to it by construction.
+    fn tokenize(input: &str) -> Vec<String> {
         let mut tokens: Vec<String> = Vec::new();
         let mut current = String::new();
-        let mut angle_depth   = 0usize;
-        let mut bracket_depth = 0usize;
+
+        macro_rules! flush {
+            () => {
+                let t = current.trim().to_string();
+                if !t.is_empty() { tokens.push(t); }
+                current.clear();
+            };
+        }
 
         for ch in input.chars() {
             match ch {
-                '<' | '(' => { angle_depth   += 1; current.push(ch); }
-                '>' | ')' => { if angle_depth   > 0 { angle_depth   -= 1; } current.push(ch); }
-                '['        => { bracket_depth += 1; current.push(ch); }
-                ']'        => { if bracket_depth > 0 { bracket_depth -= 1; } current.push(ch); }
-                ',' if angle_depth == 0 && bracket_depth == 0 => {
-                    let t = current.trim().to_string();
-                    if !t.is_empty() { tokens.push(t); }
-                    current.clear();
+                '<' | '>' | '[' | ']' | ',' | ':' | '#' => {
+                    flush!();
+                    tokens.push(ch.to_string());
                 }
-                _ => { current.push(ch); }
+                c if c.is_whitespace() => { flush!(); }
+                c => { current.push(c); }
             }
         }
-        let t = current.trim().to_string();
-        if !t.is_empty() { tokens.push(t); }
+        flush!();
 
-        for token in tokens {
-            let token = token.trim().to_string();
-            if token.is_empty() { continue; }
-
-            // Split on first `:` to separate field name from type + modifiers.
-            let colon = match token.find(':') {
-                Some(c) => c,
-                None    => continue,
-            };
-
-            let field_name_raw = token[..colon].trim().to_string();
-            // stringify! emits `r#type` as `r # type` with spaces — collapse back.
-            let field_name = if field_name_raw.contains('#') {
-                field_name_raw.split_whitespace().collect::<String>()
+        // stringify! emits the raw identifier `r#type` as three separate
+        // tokens `r`, `#`, `type` — merge them back into one `r#type` token.
+        let mut merged: Vec<String> = Vec::with_capacity(tokens.len());
+        let mut i = 0;
+        while i < tokens.len() {
+            if tokens[i] == "r"
+                && i + 2 < tokens.len()
+                && tokens[i + 1] == "#"
+                && tokens[i + 2].chars().next().map(|c| c.is_alphabetic()).unwrap_or(false)
+            {
+                merged.push(format!("r#{}", tokens[i + 2]));
+                i += 3;
             } else {
-                field_name_raw
-            };
+                merged.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+        merged
+    }
 
-            // crabtime stringify! adds spaces around `<` and `>`, turning
-            // `Uri<String>` into `Uri < String >`. Strip spaces immediately
-            // before `<`, immediately after `<`, or immediately before `>`,
-            // while leaving the space after `>` intact so that `Uri<String> opt`
-            // keeps the separator between type and modifier.
-            let after_raw = token[colon + 1..].trim().to_string();
-            let after = {
-                let bytes = after_raw.as_bytes();
-                let mut s = String::with_capacity(after_raw.len());
-                let mut i = 0;
-                while i < bytes.len() {
-                    let c = bytes[i] as char;
-                    if c == ' ' {
-                        let mut j = i + 1;
-                        while j < bytes.len() && bytes[j] == b' ' { j += 1; }
-                        let next = bytes.get(j).copied().unwrap_or(0) as char;
-                        if next == '<' || next == '>' {
-                            i += 1;
-                            continue;
-                        }
-                        s.push(' ');
-                    } else if c == '<' {
-                        s.push('<');
-                        i += 1;
-                        while i < bytes.len() && bytes[i] == b' ' { i += 1; }
-                        continue;
-                    } else {
-                        s.push(c);
-                    }
-                    i += 1;
-                }
-                s
-            };
+    fn parse_fields(input: &str) -> Vec<Field> {
+        let tokens = tokenize(input);
+        let mut fields = Vec::new();
+        let mut i = 0;
 
-            let after_chars: Vec<char> = after.chars().collect();
-            let mut i = 0;
+        while i < tokens.len() {
+            if tokens[i] == "," { i += 1; continue; }
 
-            // Detect and consume `[...]` vec wrapper.
-            let (is_vec, core) = if after_chars.get(0) == Some(&'[') {
+            let field_name = tokens[i].clone();
+            i += 1;
+
+            if i >= tokens.len() || tokens[i] != ":" { continue; }
+            i += 1;
+
+            // Optional `[...]` vec wrapper, tracking `<>` depth inside it so
+            // `[Uri<String>]` doesn't end at the first `>`.
+            let mut is_vec = false;
+            let mut core_tokens: Vec<String> = Vec::new();
+
+            if i < tokens.len() && tokens[i] == "[" {
+                is_vec = true;
                 i += 1;
                 let mut depth = 0usize;
-                let mut inner = String::new();
-                while i < after_chars.len() {
-                    match after_chars[i] {
-                        '<' => { depth += 1; inner.push('<'); }
-                        '>' => { if depth > 0 { depth -= 1; } inner.push('>'); }
-                        ']' if depth == 0 => { i += 1; break; }
-                        c   => { inner.push(c); }
+                while i < tokens.len() {
+                    match tokens[i].as_str() {
+                        "<" => { depth += 1; core_tokens.push(tokens[i].clone()); i += 1; }
+                        ">" => { if depth > 0 { depth -= 1; } core_tokens.push(tokens[i].clone()); i += 1; }
+                        "]" if depth == 0 => { i += 1; break; }
+                        _   => { core_tokens.push(tokens[i].clone()); i += 1; }
                     }
-                    i += 1;
                 }
-                let core = inner.split_whitespace().collect::<Vec<_>>().join("");
-                (true, core)
             } else {
+                // Bare type, e.g. `Person` or `Uri<String>`. Consume tokens
+                // that are structurally part of the type (anything inside
+                // `<>`) until we hit a top-level word that must be a
+                // modifier keyword (`ref`/`opt`/`flat`/`via`) or a comma.
                 let mut depth = 0usize;
-                let mut type_str = String::new();
-                while i < after_chars.len() {
-                    match after_chars[i] {
-                        '<' => { depth += 1; type_str.push('<'); }
-                        '>' => { if depth > 0 { depth -= 1; } type_str.push('>'); }
-                        c if c.is_whitespace() && depth == 0 => { i += 1; break; }
-                        c   => { type_str.push(c); }
+                while i < tokens.len() {
+                    match tokens[i].as_str() {
+                        "<" => { depth += 1; core_tokens.push(tokens[i].clone()); i += 1; }
+                        ">" => { if depth > 0 { depth -= 1; } core_tokens.push(tokens[i].clone()); i += 1; }
+                        "," if depth == 0 => break,
+                        _ if depth == 0 && !core_tokens.is_empty() => break,
+                        _ => { core_tokens.push(tokens[i].clone()); i += 1; }
                     }
-                    i += 1;
                 }
-                let core = type_str.split_whitespace().collect::<Vec<_>>().join("");
-                (false, core)
-            };
+            }
 
-            let remainder: String = after_chars[i..].iter().collect();
-            let modifiers: Vec<&str> = remainder.split_whitespace().collect();
+            let core = core_tokens.join("");
 
-            let is_ref  = modifiers.contains(&"ref");
-            let is_opt  = modifiers.contains(&"opt");
-            let is_flat = modifiers.contains(&"flat");
+            // Everything up to the next top-level comma is modifier
+            // keywords: `ref`, `opt`, `flat`, and `via EdgeName`.
+            let mut modifiers: Vec<String> = Vec::new();
+            while i < tokens.len() && tokens[i] != "," {
+                modifiers.push(tokens[i].clone());
+                i += 1;
+            }
 
-            fields.push(Field { name: field_name, core, is_vec, is_ref, is_opt, is_flat });
+            let is_ref  = modifiers.iter().any(|m| m == "ref");
+            let is_opt  = modifiers.iter().any(|m| m == "opt");
+            let is_flat = modifiers.iter().any(|m| m == "flat");
+
+            // `via EdgeName` — take the token immediately following `via`.
+            let via = modifiers.iter()
+                .position(|m| m == "via")
+                .and_then(|pos| modifiers.get(pos + 1))
+                .cloned();
+
+            fields.push(Field { name: field_name, core, is_vec, is_ref, is_opt, is_flat, via });
         }
 
         fields
@@ -359,6 +407,10 @@ fn entity_generator(pattern!($name:ident, [$($meta:tt)*], [$($body:tt)*]): _) ->
     // An entity is Identifiable if:
     //   (a) it has its own `identifiers` field → Vec1<Identifier>, OR
     //   (b) it has a `flat ref` field whose type is itself Identifiable.
+    //
+    // This also covers edge structs generated for `via`: an edge's
+    // `target: T ref flat` field makes the edge delegate its identity to
+    // its target, so edges are Identifiable without any special-casing.
 
     let has_own_identifiers = fields.iter().any(|f| f.name == "identifiers");
     let flat_ref_field      = fields.iter().find(|f| f.is_flat && f.is_ref);
@@ -405,6 +457,11 @@ impl Identifiable for {name} {{
     // fields, set via `with_*` builders. Flat ref fields are always loaded and
     // so are required arguments to `new()`, stored as `Box<TSpec>`.
     //
+    // For `via EdgeName` fields, `TSpec` is `EdgeNameSpec` rather than the
+    // field's declared type's spec — the loader configures how deep to
+    // resolve the *edge* (which itself has a `target: T ref flat` field
+    // configuring how deep to resolve `T`).
+    //
     // All spec fields are `Box`-wrapped to break recursive layout cycles
     // (e.g. MediaSpec containing itself via derived_from).
     //
@@ -427,13 +484,13 @@ impl Identifiable for {name} {{
     } else {
         // Flat fields: required, stored as Box<TSpec>, passed to new().
         let flat_struct_fields = flat_spec_fields.iter()
-            .map(|f| format!("    pub {}: Box<{}Spec>", f.name, f.core))
+            .map(|f| format!("    pub {}: Box<{}Spec>", f.name, f.resolved_type()))
             .collect::<Vec<_>>()
             .join(",\n");
 
         // Non-flat fields: optional, stored as Option<Box<TSpec>>, set via with_*().
         let opt_struct_fields = spec_fields.iter()
-            .map(|f| format!("    pub {}: Option<Box<{}Spec>>", f.name, f.core))
+            .map(|f| format!("    pub {}: Option<Box<{}Spec>>", f.name, f.resolved_type()))
             .collect::<Vec<_>>()
             .join(",\n");
 
@@ -446,7 +503,7 @@ impl Identifiable for {name} {{
 
         // new() takes flat fields as required arguments.
         let new_params = flat_spec_fields.iter()
-            .map(|f| format!("{}: {}Spec", f.name, f.core))
+            .map(|f| format!("{}: {}Spec", f.name, f.resolved_type()))
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -470,7 +527,7 @@ impl Identifiable for {name} {{
         let with_methods = spec_fields.iter()
             .map(|f| {
                 let fname = &f.name;
-                let tspec = format!("{}Spec", f.core);
+                let tspec = format!("{}Spec", f.resolved_type());
                 format!(
 "    pub fn with_{fname}(mut self, spec: {tspec}) -> Self {{\n        self.{fname} = Some(Box::new(spec));\n        self\n    }}"
                 )
@@ -510,7 +567,10 @@ pub struct {name} {{
     eprintln!("=== ENTITY: {name} ===");
     eprintln!("Fields:");
     for f in &fields {
-        eprintln!("  {} : {} (is_vec={}, is_ref={}, is_opt={}, is_flat={}) => {}", f.name, f.core, f.is_vec, f.is_ref, f.is_opt, f.is_flat, f.rust_type());
+        eprintln!(
+            "  {} : {} (is_vec={}, is_ref={}, is_opt={}, is_flat={}, via={:?}) => {}",
+            f.name, f.core, f.is_vec, f.is_ref, f.is_opt, f.is_flat, f.via, f.rust_type()
+        );
     }
     eprintln!("Generated:");
     eprintln!("{}", output);
@@ -522,6 +582,16 @@ pub struct {name} {{
 #[cfg(test)]
 mod test {
     use super::*;
+
+    // A minimal, test-local stand-in for the real domain `Person` entity.
+    // Kept deliberately separate from the real `Person` defined in the
+    // crate's entity graph so these macro unit tests stay self-contained
+    // and don't accidentally couple to (or break alongside) domain changes.
+    entity!(
+        Person (description = "Test-local stand-in for the domain Person entity.") {
+            identifiers: [Identifier] ref,
+        }
+    );
 
     entity!(
         Agent (description = "A person, organisation, or software acting on genealogical data.") {
@@ -549,6 +619,26 @@ mod test {
             changeMessage: String opt,
             creator:       Agent ref opt,
             created:       Timestamp,
+        }
+    );
+
+    // Test-local, scalar-only edge exercising `via`. Deliberately has no
+    // `ref` fields besides `target`, per the scalar-only constraint on `via`
+    // edges documented above — a genuinely edge-with-nested-references case
+    // (like the domain's `Relationship`) is reified as an ordinary entity
+    // instead and wouldn't use `via` at all, so it doesn't need its own test
+    // here beyond the general entity-generation tests above.
+    entity!(
+        RoleEdge (description = "Test-local edge carrying a role between two test Persons.") {
+            r#type: RelationshipType,
+            target: Person ref flat,
+        }
+    );
+
+    entity!(
+        PersonWithRoles (description = "Test-local entity exercising the `via` edge modifier.") {
+            identifiers: [Identifier] ref,
+            relationships: [Person] ref opt via RoleEdge,
         }
     );
 
@@ -583,7 +673,7 @@ mod test {
             .with_creator(AgentSpec::default());
 
         // AgentSpec has one non-flat ref field: `person: Person ref opt`.
-        // PersonSpec = bool (assuming Person is a leaf with no non-flat ref
+        // PersonSpec = bool (Person here is a leaf with no non-flat ref
         // fields), so with_person takes a bool.
         let _agent_spec = AgentSpec::default()
             .with_person(true);
@@ -591,6 +681,31 @@ mod test {
         // NoteSpec has one non-flat ref field: `attribution: Attribution ref opt`.
         let _note_spec = NoteSpec::default()
             .with_attribution(AttributionSpec::default());
+    }
+
+    #[test]
+    fn via_edge_types() {
+        // `relationships: [Person] ref opt via RoleEdge` resolves through
+        // the edge struct, not straight to Person.
+        fn check_relationships(_: &Resolvable<Vec<Box<RoleEdge>>>) {}
+
+        let p = PersonWithRoles {
+            identifiers: vec![],
+            relationships: Resolvable::NotRequested,
+        };
+        check_relationships(&p.relationships);
+
+        // PersonWithRolesSpec's `relationships` field is configured with a
+        // RoleEdgeSpec, not a PersonSpec.
+        let _spec = PersonWithRolesSpec::default()
+            .with_relationships(RoleEdgeSpec::new(true));
+
+        // RoleEdge is Identifiable via its flat `target` field.
+        let edge = RoleEdge {
+            r#type: RelationshipType::Couple,
+            target: Resolvable::Resolved(Box::new(Person { identifiers: vec![] })),
+        };
+        assert!(edge.primary().is_none()); // target's identifiers vec is empty here
     }
 }
 
