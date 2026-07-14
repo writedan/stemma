@@ -24,23 +24,111 @@ pub struct Identifier {
 }
 
 scheme!(
-    type GroupRole {}
-
-    type EventRole {
-        Principal, Participant, Official, Witness
-    }
-
-    type Relationship {
-        Couple, ParentChild, GodparentOf, EnslavedBy, AncestorDescendant
-    }
-
     type Identifier {
-        /// A primary [`Identifier`] which is valid and currently in use.
         Primary,
-        /// A deprecated [`Identifier`] which has been superceded but which remains valid.
         Deprecated,
-        /// An identifier which is derived from a resource on an external system.
         Authority
+    }
+
+    /// The description of a genealogical person.
+    entity Person {
+        subject: Subject ref flat,
+        names: [Name] ref opt,
+        facts: [Fact] ref opt,
+        events: [Event] via EventRole opt,
+        roles: [Group] via GroupRole opt
+    }
+
+    /// The description of a genealogical relationship from `person1` to `person2`.
+    entity Relationship {
+        subject: Subject ref flat,
+        r#type: EventType opt,
+        person1: Person ref,
+        person2: Person ref,
+        facts: [Fact] ref opt
+    }
+
+    type Event {
+        Adoption,
+        AdultChristening,
+        Annulment,
+        Baptism,
+        /// Should be understood as inclusive of a bat mitzvah.
+        BarMitzvah,
+        Birth,
+        Blessing,
+        Burial,
+        Census,
+        Christening,
+        Circumcision,
+        Confirmation,
+        Cremation,
+        Death,
+        Divorce,
+        DivorceFiling,
+        Education,
+        Engagement,
+        Emigration,
+        Excommunication,
+        FirstCommunion,
+        Funeral,
+        Immigration,
+        LandTransaction,
+        Marriage,
+        MilitaryAward,
+        MilitaryDischarge,
+        Mission,
+        MoveFrom,
+        MoveTo,
+        Naturalization,
+        Ordination,
+        Retirement
+    }
+
+    /// The description of a genealogical event.
+    entity Event {
+        subject: Subject ref flat,
+        r#type: EventType opt,
+        date: Date opt,
+        place: Place ref opt
+    }
+
+    /// The description of a genealogical place.
+    entity Place {
+        subject: Subject ref flat,
+        names: [TextValue] ref,
+        r#type: PlaceType opt,
+        jurisdictions: [PlaceReference] via Jurisdiction opt,
+        latitude: f64 opt,
+        longitude: f64 opt,
+        temporal_description: Date ref opt,
+        spatial_description: Uri<String> opt,
+        address: Address ref opt
+    }
+
+    type Place {}
+
+    /// The description of a group or institution.
+    entity Group {
+        subject: Subject ref flat,
+        names: [TextValue] ref opt,
+        date: Date ref opt,
+        /// The [`Place`]s associated with this group as bounded by time.
+        ///
+        /// For example, a parish might have had one location for the first X years and another church for the last Y years.
+        places: [PlaceReference] ref opt,
+        /// A reference to a containing, parent, or other supervisory body of this group.
+        parent: Group ref opt
+    }
+
+    /// A digital representation of an [`Artifact`].
+    entity Media {
+        identifiers: [Identifier] ref,
+        lang: LanguageTag opt,
+        mime: String,
+        r#type: RepresentationType opt,
+        data: [u8],
+        attribution: Attribution ref opt
     }
 
     type Representation {
@@ -49,11 +137,47 @@ scheme!(
         Transcription,
         Translation,
         Abstract,
-        /// The original, digital-native document as presented.
-        Original
+        /// The authoritative representation.
+        Canonical
     }
 
-    type Qualifier {
+    /// A distinct physical or digital object existing in the world, which may have digital representations.
+    entity Artifact {
+        identifiers: [Identifier] ref,
+        titles: [TextValue] ref opt,
+        r#type: ResourceType,
+        /// The actual [`Media`] digital encodings of this artifact.
+        media: [Media] ref opt,
+        attribution: Attribution ref opt
+    }
+
+    type Resource {
+        Collection, PhysicalArtifact, DigitalArtifact, Record 
+    }
+
+    /// An artifact that has been identified as evidence for genealogical research.
+    ///
+    /// A source is the smallest unit of information a researcher can independently cite. For example, it could be an individual birth record, a census entry, a newspaper article, a photograph, a letter, a video or interview recording, etc. 
+    entity Source {
+        identifiers: [Identifier] ref,
+        about: Uri<String> opt,
+        mediator: Agent ref opt,
+        publisher: Agent ref opt,
+        authors: [Agent] ref opt,
+        rights: Uri<String> opt,
+        repository: Agent ref opt,
+        created: Date ref opt,
+        modified: Date ref opt,
+        published: Date ref opt,
+        titles: [TextValue] ref opt,
+        descriptions: [TextValue] ref opt,
+        artifact: Artifact ref opt,
+        component_of: Source ref opt
+    }
+
+    // qualifiers
+
+    type Qualifer {
         RegionQualifier {
             CharacterRegion = [start: usize, end: usize],
             RectangleRegion = [point1: (usize, usize), point2: (usize, usize)],
@@ -62,49 +186,137 @@ scheme!(
         },
 
         NamePartQualifier {
-            Title,
-            Primary,
-            Secondary,
-            Middle,
-            Familiar,
-            Religious,
-            Family,
-            Maiden,
-            Patronymic,
-            Matronymic,
-            Geographic,
-            Occupational,
-            Characteristic,
-            Postnom,
-            Particle,
-            RootName
-        },
-        FactQualifier {
-            Age = [value: usize], Cause, Religion, Transport, NonConsensual
+            Title, Primary, Secondary, Middle, Familiar, Religious, Family, Maiden, Patronymic, Matronymic, Geographic, Occupational, Characteristic, Postnom, Particle, RootName = [value: String]
         }
+    }
+
+    // ancestral data structures
+
+    entity Subject {
+        conclusion: Conclusion ref flat,
+        identifiers: [Identifier] ref,
+        /// References to media representations of this subject, such as images, videos, audio recordings, but which are *not* evidence or sources for this subject.
+        ///
+        /// Each [`Reference`] **must** have its `target` as type [`ReferentType::Artifact`].
+        media: [Reference] ref opt,
+
+    }
+
+    /// A conclusion is any information that has been interpreted from an original source.
+    entity Conclusion {
+        lang: LanguageTag opt,
+        confidence: ConfidenceType opt,
+        attribution: Attribution ref opt,
+        /// A list of citations to the sources supporting this conclusion.
+        ///
+        /// Each [`Reference`] **must** have its `target` as type [`ReferentType::Source`].
+        sources: [Reference] opt ref,
+        analyses: [Artifact] ref opt,
+        notes: [Note] ref opt
     }
 
     type Confidence {
         High, Medium, Low
     }
 
-    /// The status of a [`Conclusion`], independent of [`Confidence`] — a conclusion
-    /// can be held with high confidence that it is *false* (`Rejected`), so this is
-    /// tracked as a separate axis rather than as a fourth confidence value.
-    type ConclusionStatus {
-        Proposed, Accepted, Rejected
+    entity Agent {
+        identifiers: [Identifier] ref,
+        names: [TextValue] ref opt,
+        homepage: Uri<String> opt,
+        openid: Uri<String> opt,
+        accounts: [OnlineAccount] ref opt,
+        emails: [Uri<String>] opt,
+        phones: [Uri<String>] opt,
+        addresses: [Address] ref opt,
+        person: Person ref opt
     }
 
-    /// The kind of administrative hierarchy a [`PlaceDescription`] jurisdiction edge
-    /// belongs to. A single place commonly sits inside several parallel, non-nested
-    /// hierarchies (e.g. civil vs. ecclesiastical vs. judicial), so each jurisdiction
-    /// edge is tagged with which hierarchy it walks.
+    // component-level data structures
+
+    /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
+    edge EventRole {
+        conclusion: Conclusion ref flat,
+        r#type: EventRoleType opt,
+        details: TextValue ref opt,
+        /// The proper title for the role this person played in the event.
+        title: TextValue ref opt,
+    }
+
+    type EventRole {
+        Principal,
+        Participant,
+        Official,
+        Witness
+    }
+
+    /// An edge-node connecting a [`Place`] to another [`Place`], describing the type of jurisdiction the second is over the first.
+    edge Jurisdiction {
+        conclusion: Conclusion ref flat,
+        r#type: JurisdictionType opt
+    }
+
     type Jurisdiction {
-        Civil, Ecclesiastical, Judicial, Postal
+        Civil,
+        Ecclesiastical,
+        Judicial,
+        Postal
     }
 
-    type Gender {
-        Male, Female, Unknown, Intersex
+    entity Date {
+        original: String opt,
+        value: DateRepr
+    }
+
+    /// An edge-node connecting a [`Person`] to a [`Group`], describing what role he played in that group.
+    edge GroupRole {
+        conclusion: Conclusion ref flat,
+        r#type: GroupRoleType opt,
+        date: Date ref opt,
+        details: TextValue ref opt,
+        /// The proper title for the role this person played in the group.
+        title: TextValue ref opt,
+    }
+
+    type GroupRole {}
+
+    entity TextValue {
+        lang: LanguageTag opt,
+        value: String
+    }
+
+    /// A reference to a particular part of a canonical [`Media`] representation via either [`Source`] or [`Artifact`].
+    entity Reference {
+        target: ReferentType,
+        attribution: Attribution ref opt,
+        /// The qualification is given to the canonical [`Media`] representation.
+        qualifiers: [RegionQualifierType] opt
+    }
+
+    type Referent (exhaustive) {
+        Source = [Source],
+        Artifact = [Artifact]
+    }
+
+    /// A reference to a [`Place`] bounded by some [`Date`].
+    entity PlaceReference {
+        /// The date of applicability for this place.
+        ///
+        /// For example, a [`Place`] may be under the jurisdiction of a particular diocese for one time period, then under another for a different time period.
+        date: Date opt ref,
+        place: Place ref
+    }
+
+    entity OnlineAccount {
+        service_homepage: Uri<String>,
+        account_name: String
+    }
+
+    /// A single variant of a [`Person`]'s name.
+    entity Name {
+        conclusion: Conclusion ref flat,
+        r#type: NameType,
+        date: Date opt,
+        name_forms: [NameForm] ref
     }
 
     type Name {
@@ -117,70 +329,140 @@ scheme!(
         ReligiousName
     }
 
-    type NameFormPart {
+    /// A linguistic-cultural representation of a [`Name`].
+    entity NameForm {
+        lang: LanguageTag opt,
+        full_text: String opt,
+        parts: [NamePart] ref opt
+    }
+
+    entity NamePart {
+        r#type: NamePartType,
+        value: String,
+        qualifiers: NamePartQualifierType
+    }
+
+    type NamePart {
         Prefix, Suffix, Given, Surname
     }
 
+    entity Fact {
+        conclusion: Conclusion ref flat,
+        date: Date opt ref,
+        place: PlaceReference ref opt,
+        r#type: FactType
+        qualifiers: [FactQualifierType] opt
+    }
+
     type Fact {
-        Adoption, Birth, Burial, Christening, Death, Residence, Divorce, Marriage
-    }
+        PersonalFact {
+            Adoption, AdultChristening, Amnesty, AncestralHall, AncestralPoem, Apprenticeship, Arrest, Award, Baptism, 
+            /// This should be understood to be inclusive of bat mitzvah.
+            BarMitzvah,
+            Birth,
+            BirthNotice,
+            Blessing,
+            Branch,
+            Burial,
+            Caste,
+            Census,
+            Christening,
+            Circumcision,
+            Clan,
+            Confirmation,
+            Court,
+            Cremation,
+            Death,
+            Education,
+            EducationEnrollment,
+            Emigration,
+            Enslavement,
+            Ethnicity,
+            Excommunication,
+            FirstCommunion,
+            Funeral,
+            Gender,
+            GenerationNumber = [u64],
+            Graduation = [Group],
+            Heimat,
+            Immigration,
+            Imprisonment,
+            Inquest,
+            LandTransaction,
+            /// Indicates a language spoken by a [`Person`].
+            Language = [LanguageTag],
+            MaritalStatus,
+            Medical,
+            MilitaryAward,
+            MilitaryDischarge,
+            MilitaryDraftRegistration,
+            MilitaryInduction,
+            MilitaryService,
+            Mission,
+            MoveFrom = [Place],
+            MoveTo = [Place],
+            MultipleBirth,
+            NationalId = [String],
+            Nationality,
+            Naturalization,
+            NumberOfChildren = [u64],
+            NumbrOfMarriages = [u64],
+            Obituary,
+            OfficialPosition,
+            Occupation,
+            Ordination,
+            Pardon,
+            PhysicalDescription,
+            Probate,
+            Property,
+            Race,
+            Religion,
+            Residence,
+            Retirement,
+            Stillbirth,
+            TaxAssessment,
+            Tribe,
+            Will, 
+            Visit,
+            Yahrzeit
+        },
 
-    type PlaceDescription {}
+        CoupleFact {
+            Annulment,
+            CommonLawMarriage,
+            CivilUnion,
+            Divorce,
+            DivorceFiling,
+            DomesticPartnership,
+            Engagement,
+            Marriage,
+            MarriageBanns,
+            MarriageContract,
+            MarriageLicense,
+            MarriageNotice,
+            NumberOfChildren,
+            Separation
+        },
 
-    type Event {
-        Adoption, Birth, Burial, Census, Christening, Death, Divorce, Marriage
-    }
-
-    /// An uploaded document, image, audio, audiovisual, or other sort of digital resource.
-    entity Media {
-        identifiers: [Identifier] ref,
-        derived_from: [Media] ref opt,
-        lang: LanguageTag opt,
-        mime: String,
-        r#type: RepresentationType,
-        data: [u8] opt,
-        attribution: Attribution ref,
-    }
-
-    /// The intellectual entity of a media resource.
-    entity MediaReference {
-        identifiers: [Identifier] ref,
-        title: String,
-        notes: [Note] ref opt,
-        representations: [Media] ref opt,
-        about: Uri<String> opt,
-        mediator: Agent ref opt,
-        publisher: Agent ref opt,
-        authors: [Agent] ref opt,
-        rights: Uri<String> opt,
-    }
-
-    entity MediaCitation {
-        media: Media ref,
-        region: RegionQualifierType opt,
-    }
-
-    entity Agent {
-        identifiers: [Identifier] ref,
-        names: [TextValue] ref opt,
-        homepage: Uri<String> opt,
-        accounts: [OnlineAccount] ref opt,
-        emails: [Uri<String>] opt,
-        phones: [Uri<String>] opt,
-        addresses: [Address] ref opt,
-        person: Person ref opt,
-    }
-
-    entity TextValue {
-        lang: LanguageTag opt,
-        value: String,
+        ParentChildFact {
+            AdoptiveParent,
+            BiologicalParent,
+            ChildOrder,
+            EnteringHeir,
+            ExitingHeir,
+            FosterParent,
+            GuardianParent,
+            StepParent,
+            SociologicalParent,
+            SurrogateParent
+        }
     }
 
     entity Address {
         city: String opt,
         country: String opt,
-        postalCode: String opt,
-        stateOrProvince: String opt,
+        postal_code: String opt,
+        province: String opt,
         street: String opt,
         street2: String opt,
         street3: String opt,
@@ -189,191 +471,18 @@ scheme!(
         street6: String opt,
     }
 
+    entity Attribution {
+        contributor: Agent ref opt,
+        modified: Timestamp opt,
+        change_message: TextValue ref opt,
+        creator: Agent ref opt,
+        created: Timestamp opt
+    }
+
     entity Note {
         lang: LanguageTag opt,
         title: String opt,
         text: String,
         attribution: Attribution ref opt,
-    }
-
-    entity Attribution {
-        contributor: Agent ref opt,
-        modified: Timestamp,
-        changeMessage: String opt,
-        creator: Agent ref opt,
-        created: Timestamp,
-    }
-
-    entity OnlineAccount {
-        serviceHomepage: Uri<String>,
-        accountName: String,
-    }
-
-    entity Conclusion {
-        lang: LanguageTag opt,
-        sources: [SourceReference] ref opt,
-        notes: [Note] ref opt,
-        confidence: ConfidenceType opt,
-        status: ConclusionStatusType opt,
-        attribution: Attribution ref opt,
-        identifiers: [Identifier] ref
-    }
-
-    entity Subject {
-        conclusion: Conclusion ref flat,
-        media: [MediaCitation] ref opt,
-        identifiers: [Identifier] ref
-    }
-
-    /// A relationship between two Persons, with its own identifiers, sources, and facts.
-    entity Relationship {
-        conclusion: Conclusion ref flat,
-        r#type: RelationshipType,
-        facts: [Fact] ref opt,
-        person1: Person ref flat,
-        person2: Person ref flat,
-    }
-
-    /// The role a [`Person`] played in an [`Event`] (see [`EventRoleType`]).
-    ///
-    /// Kept as a lightweight `via` edge rather than a full entity, since it's just a label on the connection, not something with its own standing in the vocabulary.
-    entity ParticipatedInEdge {
-        r#type: EventRoleType,
-        details: String opt,
-        target: Event ref flat,
-    }
-
-    /// A [`Person`]'s membership in a [`Group`] (see [`GroupRoleType`]), optionally scoped to a date.
-    ///
-    /// Kept as a lightweight `via` edge for the same reason as [`ParticipatedInEdge`] — a label on the connection, not its own vocabulary entity.
-    entity MemberOfEdge {
-        r#type: GroupRoleType,
-        date: DateRepr opt,
-        target: Group ref flat,
-    }
-
-    /// A [`PlaceDescription`]'s membership within a containing place, scoped by
-    /// which administrative hierarchy the containment belongs to (see [`JurisdictionType`]).
-    ///
-    /// Kept as a lightweight `via` edge for the same reason as [`ParticipatedInEdge`] — a
-    /// label on the connection, not its own vocabulary entity. This prevents a hierarchy
-    /// walk (e.g. "same county") from silently crossing from a civil ancestor into an
-    /// ecclesiastical one.
-    entity JurisdictionEdge {
-        r#type: JurisdictionType,
-        target: PlaceDescription ref flat,
-    }
-
-    entity Person {
-        subject: Subject ref flat,
-        private: bool,
-        gender: Gender ref opt,
-        names: [Name] ref opt,
-        facts: [Fact] ref opt,
-        relationships: [Relationship] ref opt,
-        events: [Event] ref opt via ParticipatedInEdge,
-        groups: [Group] ref opt via MemberOfEdge
-    }
-
-    entity Gender {
-        conclusion: Conclusion ref flat,
-        r#type: GenderType
-    }
-
-    entity Name {
-        conclusion: Conclusion ref flat,
-        r#type: NameType,
-        name_forms: [NameForm] ref,
-        date: DateRepr
-    }
-
-    entity NameForm {
-        full_text: TextValue ref opt,
-        parts: [NameFormPart] ref opt
-    }
-
-    entity NameFormPart {
-        r#type: NameFormPartType opt,
-        value: String,
-        qualifiers: [NamePartQualifierType] opt
-    }
-
-    entity SourceReference {
-        description: SourceDescription ref,
-        /// A locator into the source when there is no digitized [`Media`] behind it —
-        /// e.g. an unindexed microfilm reel, a phone interview, or a physical book —
-        /// where [`MediaCitation`]'s region qualifiers don't apply.
-        locator: String opt,
-        attribution: Attribution ref opt
-    }
-
-    entity PlaceReference {
-        original: TextValue ref opt,
-        description: PlaceDescription ref opt,
-        date: DateRepr opt
-    }
-
-    /// A place name bound to the period during which it applied, so that a place's
-    /// name history (e.g. Constantinople 1500-1930, Istanbul 1930-present) can be
-    /// represented without splitting the place into disconnected entities.
-    entity PlaceName {
-        name: TextValue ref,
-        date: DateRepr opt
-    }
-
-    entity PlaceDescription {
-        subject: Subject ref flat,
-        names: [PlaceName] ref,
-        r#type: PlaceDescriptionType opt,
-        jurisdictions: [PlaceDescription] ref opt via JurisdictionEdge,
-        latitude: f64 opt,
-        longitude: f64 opt,
-        temporalDescription: DateRepr opt,
-        spatialDescription: Uri<String> opt,
-        address: Address ref opt
-    }
-
-    entity SourceDescription {
-        media: MediaReference ref opt,
-        citations: [SourceCitation] ref,
-        sources: [SourceReference] ref opt,
-        component_of: SourceReference ref opt,
-        titles: [TextValue] ref opt,
-        notes: [Note] ref opt,
-        coverage: Coverage ref opt,
-        descriptions: [TextValue] ref opt,
-        identifiers: [Identifier] ref,
-        attribution: Attribution ref opt
-    }
-
-    entity SourceCitation {
-        value: TextValue ref
-    }
-
-    entity Coverage {
-        spatial: PlaceReference opt ref,
-        temporal: DateRepr opt
-    }
-
-    entity Event {
-        subject: Subject ref flat,
-        r#type: EventType opt,
-        date: DateRepr opt,
-        place: PlaceReference ref opt
-    }
-
-    entity Group {
-        subject: Subject ref flat,
-        names: [TextValue] ref,
-        date: DateRepr opt,
-        places: [PlaceReference] ref opt
-    }
-
-    entity Fact {
-        conclusion: Conclusion ref flat,
-        r#type: FactType,
-        date: DateRepr opt,
-        place: PlaceReference opt ref,
-        qualifiers: [FactQualifierType] opt
     }
 );
