@@ -868,6 +868,20 @@ fn verify_simple(date: &SimpleDate) -> Result<()> {
     }
 }
 
+fn verify_timezone(tz: &TimeZone) -> Result<()> {
+    if let TimeZone::Offset { hours, minutes } = tz {
+        if !(-23..=23).contains(hours) {
+            return Err(DateError::InvalidTimezoneHourOffset(*hours));
+        }
+
+        if !(-59..=59).contains(minutes) {
+            return Err(DateError::InvalidTimezoneMinuteOffset(*minutes));
+        }
+    }
+
+    Ok(())
+}
+
 fn verify_instant(instant: &Instant) -> Result<()> {
     if instant.year == 0 {
         return Err(DateError::YearZeroDoesNotExist);
@@ -910,15 +924,7 @@ fn verify_instant(instant: &Instant) -> Result<()> {
         return Err(DateError::InvalidSecond(second));
     }
 
-    if let TimeZone::Offset { hours, minutes } = &instant.timezone {
-        if !(-23..=23).contains(hours) {
-            return Err(DateError::InvalidTimezoneHourOffset(*hours));
-        }
-
-        if !(-59..=59).contains(minutes) {
-            return Err(DateError::InvalidTimezoneMinuteOffset(*minutes));
-        }
-    }
+    verify_timezone(&instant.timezone)?;
 
     Ok(())
 }
@@ -980,7 +986,7 @@ fn decode_date(s: &str) -> Result<DateRepr> {
     Ok(date)
 }
 
-/// Creates a [`TimeZone`] but performs no verification that the timezone is valid.
+/// Creates a [`TimeZone`] and ensures its validity.
 ///
 /// `tz!(local)` produces [`TimeZone::Local`].
 ///
