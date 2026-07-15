@@ -27,12 +27,12 @@ scheme!(
     type Identifier {
         Primary,
         Deprecated,
-        Authority
+        External
     }
 
     /// The description of a genealogical person.
     entity Person {
-        subject: Subject ref flat,
+        subject: Subject ref inherit,
         names: [Name] ref opt,
         facts: [Fact] ref opt,
         events: [Event] via EventRole opt,
@@ -41,11 +41,23 @@ scheme!(
 
     /// The description of a genealogical relationship from `person1` to `person2`.
     entity Relationship {
-        subject: Subject ref flat,
-        r#type: EventType opt,
+        subject: Subject ref inherit,
+        r#type: RelationshipType opt,
         person1: Person ref,
         person2: Person ref,
         facts: [Fact] ref opt
+    }
+
+    type Relationship {
+        AncestorDescendant, Couple, EnslaverOf, GodparentOf, ParentChild
+    }
+
+    /// The description of a genealogical event.
+    entity Event {
+        subject: Subject ref inherit,
+        r#type: EventType opt,
+        date: Date opt,
+        place: Place ref opt
     }
 
     type Event {
@@ -85,17 +97,9 @@ scheme!(
         Retirement
     }
 
-    /// The description of a genealogical event.
-    entity Event {
-        subject: Subject ref flat,
-        r#type: EventType opt,
-        date: Date opt,
-        place: Place ref opt
-    }
-
     /// The description of a genealogical place.
     entity Place {
-        subject: Subject ref flat,
+        subject: Subject ref inherit,
         names: [TextValue] ref,
         r#type: PlaceType opt,
         jurisdictions: [PlaceReference] via Jurisdiction opt,
@@ -110,7 +114,7 @@ scheme!(
 
     /// The description of a group or institution.
     entity Group {
-        subject: Subject ref flat,
+        subject: Subject ref inherit,
         names: [TextValue] ref opt,
         date: Date ref opt,
         /// The [`Place`]s associated with this group as bounded by time.
@@ -126,7 +130,8 @@ scheme!(
         identifiers: [Identifier] ref,
         lang: LanguageTag opt,
         mime: String,
-        r#type: RepresentationType opt,
+        /// Within a given [`Artifact`], only one [`Media`] instance, if any, should be marked as [`RepresentationType::Canonical`]. That such marked will be considered the basis of any [`RegionQualiferType`]s or other citations.
+        types: [RepresentationType] opt,
         data: [u8],
         attribution: Attribution ref opt
     }
@@ -152,10 +157,17 @@ scheme!(
     }
 
     type Resource {
-        Collection, PhysicalArtifact, DigitalArtifact, Record 
+        Collection,
+        Record,
+        Photograph,
+        Document,
+        AudioRecording,
+        VideoRecording,
+        Website,
+        Database
     }
 
-    /// An artifact that has been identified as evidence for genealogical research.
+    /// An object, record, or other resource identified as evidence for genealogical research.
     ///
     /// A source is the smallest unit of information a researcher can independently cite. For example, it could be an individual birth record, a census entry, a newspaper article, a photograph, a letter, a video or interview recording, etc. 
     entity Source {
@@ -172,12 +184,12 @@ scheme!(
         titles: [TextValue] ref opt,
         descriptions: [TextValue] ref opt,
         artifact: Artifact ref opt,
-        component_of: Source ref opt
+        component_of: Citation ref opt
     }
 
     // qualifiers
 
-    type Qualifer {
+    type Qualifier {
         RegionQualifier {
             CharacterRegion = [start: usize, end: usize],
             RectangleRegion = [point1: (usize, usize), point2: (usize, usize)],
@@ -187,18 +199,24 @@ scheme!(
 
         NamePartQualifier {
             Title, Primary, Secondary, Middle, Familiar, Religious, Family, Maiden, Patronymic, Matronymic, Geographic, Occupational, Characteristic, Postnom, Particle, RootName = [value: String]
+        },
+
+        FactQualifier {
+            Age = [u64],
+            Cause = [TextValue],
+            Religion = [ReligionType],
+            Transport = [TransportType],
+            NonConsensual
         }
     }
 
     // ancestral data structures
 
     entity Subject {
-        conclusion: Conclusion ref flat,
+        conclusion: Conclusion ref inherit,
         identifiers: [Identifier] ref,
         /// References to media representations of this subject, such as images, videos, audio recordings, but which are *not* evidence or sources for this subject.
-        ///
-        /// Each [`Reference`] **must** have its `target` as type [`ReferentType::Artifact`].
-        media: [Reference] ref opt,
+        artifacts: [ArtifactReference] ref opt,
 
     }
 
@@ -208,9 +226,7 @@ scheme!(
         confidence: ConfidenceType opt,
         attribution: Attribution ref opt,
         /// A list of citations to the sources supporting this conclusion.
-        ///
-        /// Each [`Reference`] **must** have its `target` as type [`ReferentType::Source`].
-        sources: [Reference] opt ref,
+        sources: [Citation] opt ref,
         analyses: [Artifact] ref opt,
         notes: [Note] ref opt
     }
@@ -235,7 +251,7 @@ scheme!(
 
     /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
     edge EventRole {
-        conclusion: Conclusion ref flat,
+        conclusion: Conclusion ref inherit,
         r#type: EventRoleType opt,
         details: TextValue ref opt,
         /// The proper title for the role this person played in the event.
@@ -251,7 +267,7 @@ scheme!(
 
     /// An edge-node connecting a [`Place`] to another [`Place`], describing the type of jurisdiction the second is over the first.
     edge Jurisdiction {
-        conclusion: Conclusion ref flat,
+        conclusion: Conclusion ref inherit,
         r#type: JurisdictionType opt
     }
 
@@ -269,7 +285,7 @@ scheme!(
 
     /// An edge-node connecting a [`Person`] to a [`Group`], describing what role he played in that group.
     edge GroupRole {
-        conclusion: Conclusion ref flat,
+        conclusion: Conclusion ref inherit,
         r#type: GroupRoleType opt,
         date: Date ref opt,
         details: TextValue ref opt,
@@ -284,17 +300,33 @@ scheme!(
         value: String
     }
 
-    /// A reference to a particular part of a canonical [`Media`] representation via either [`Source`] or [`Artifact`].
-    entity Reference {
-        target: ReferentType,
+    entity Citation {
+        source: Source ref,
+        locator: [Locator] opt ref,
         attribution: Attribution ref opt,
-        /// The qualification is given to the canonical [`Media`] representation.
+        /// The qualification is given to the canonical [`Media`] representation. If there is no attached [`Artifact`] to the source, or no [`Media`] attached to that artifiact marked with [`RepresentationType::Canonical`] then this should be blank.
         qualifiers: [RegionQualifierType] opt
     }
 
-    type Referent (exhaustive) {
-        Source = [Source],
-        Artifact = [Artifact]
+    entity Locator {
+        r#type: LocatorType,
+        value: TextValue ref opt
+    }
+
+    type Locator {
+        Page,
+        Volume,
+        Entry,
+        Line,
+        Sheet,
+        Chapter, Paragraph, Column, FrameNumber, Recto, Verso
+    }
+
+    entity ArtifactReference {
+        target: Artifact ref opt,
+        attribution: Attribution ref opt,
+        /// The qualification is given to the canonical [`Media`] representation.
+        qualifiers: [RegionQualifierType] opt
     }
 
     /// A reference to a [`Place`] bounded by some [`Date`].
@@ -313,8 +345,8 @@ scheme!(
 
     /// A single variant of a [`Person`]'s name.
     entity Name {
-        conclusion: Conclusion ref flat,
-        r#type: NameType,
+        conclusion: Conclusion ref inherit,
+        r#type: NameType opt,
         date: Date opt,
         name_forms: [NameForm] ref
     }
@@ -339,7 +371,7 @@ scheme!(
     entity NamePart {
         r#type: NamePartType,
         value: String,
-        qualifiers: NamePartQualifierType
+        qualifiers: [NamePartQualifierType] opt
     }
 
     type NamePart {
@@ -347,41 +379,49 @@ scheme!(
     }
 
     entity Fact {
-        conclusion: Conclusion ref flat,
+        conclusion: Conclusion ref inherit,
         date: Date opt ref,
         place: PlaceReference ref opt,
-        r#type: FactType
+        r#type: FactType,
         qualifiers: [FactQualifierType] opt
     }
 
     type Fact {
         PersonalFact {
-            Adoption, AdultChristening, Amnesty, AncestralHall, AncestralPoem, Apprenticeship, Arrest, Award, Baptism, 
+            Adoption, 
+            AdultChristening, 
+            Amnesty, 
+            AncestralHall, 
+            AncestralPoem = [TextValue], 
+            Apprenticeship = [OccupationType], 
+            Arrest, 
+            Award = [AwardType], 
+            Baptism, 
             /// This should be understood to be inclusive of bat mitzvah.
             BarMitzvah,
             Birth,
             BirthNotice,
             Blessing,
-            Branch,
+            Branch = [BranchType],
             Burial,
-            Caste,
+            Caste = [CasteType],
             Census,
             Christening,
             Circumcision,
-            Clan,
+            Clan = [ClanType],
             Confirmation,
             Court,
             Cremation,
             Death,
             Education,
-            EducationEnrollment,
+            EducationEnrollment = [Group],
             Emigration,
             Enslavement,
-            Ethnicity,
+            Ethnicity = [EthnicityType],
             Excommunication,
             FirstCommunion,
             Funeral,
-            Gender,
+            Gender = [GenderType],
             GenerationNumber = [u64],
             Graduation = [Group],
             Heimat,
@@ -391,37 +431,37 @@ scheme!(
             LandTransaction,
             /// Indicates a language spoken by a [`Person`].
             Language = [LanguageTag],
-            MaritalStatus,
-            Medical,
-            MilitaryAward,
-            MilitaryDischarge,
+            MaritalStatus = [MaritalStatusType],
+            Medical = [TextValue],
+            MilitaryAward = [MilitaryAwardType],
+            MilitaryDischarge = [MilitaryDischargeType],
             MilitaryDraftRegistration,
             MilitaryInduction,
-            MilitaryService,
-            Mission,
-            MoveFrom = [Place],
-            MoveTo = [Place],
-            MultipleBirth,
-            NationalId = [String],
-            Nationality,
-            Naturalization,
+            MilitaryService = [MilitaryServiceType],
+            Mission = [Group],
+            MoveFrom,
+            MoveTo,
+            MultipleBirth = [u64],
+            NationalId = [TextValue],
+            Nationality = [NationalityType],
+            Naturalization = [NationalityType],
             NumberOfChildren = [u64],
-            NumbrOfMarriages = [u64],
+            NumberOfMarriages = [u64],
             Obituary,
-            OfficialPosition,
-            Occupation,
-            Ordination,
+            OfficialPosition = [OfficialPositionType],
+            Occupation = [OccupationType],
+            Ordination = [OfficialPositionType],
             Pardon,
-            PhysicalDescription,
+            PhysicalDescription = [TextValue],
             Probate,
-            Property,
-            Race,
-            Religion,
+            Property = [TextValue],
+            Race = [RaceType],
+            Religion = [ReligionType],
             Residence,
             Retirement,
             Stillbirth,
             TaxAssessment,
-            Tribe,
+            Tribe = [TribeType],
             Will, 
             Visit,
             Yahrzeit
@@ -440,14 +480,14 @@ scheme!(
             MarriageContract,
             MarriageLicense,
             MarriageNotice,
-            NumberOfChildren,
+            NumberOfChildren = [u64],
             Separation
         },
 
         ParentChildFact {
             AdoptiveParent,
             BiologicalParent,
-            ChildOrder,
+            ChildOrder = [u64],
             EnteringHeir,
             ExitingHeir,
             FosterParent,
@@ -456,6 +496,32 @@ scheme!(
             SociologicalParent,
             SurrogateParent
         }
+    }
+
+    type FactValue {
+        Gender {
+            Male, Female, Intersex
+        },
+        MaritalStatus {
+            Single, Married, Divorced, Widowed, Separated, DomesticPartnership
+        },
+        Ethnicity {},
+        Nationality {},
+        Race {},
+        Occupation {},
+        Clan {},
+        Tribe {},
+        Caste {},
+        Branch {},
+        Award {},
+        MilitaryAward {},
+        MilitaryDischarge {
+            Honorable, Dishonorable, General, Medical
+        },
+        MilitaryService {},
+        OfficialPosition {},
+        Transport {},
+        Religion {}
     }
 
     entity Address {
