@@ -7,6 +7,7 @@ extern crate self as query_builder;
 
 pub mod pattern;
 pub mod runtime;
+pub mod parser;
 #[macro_use]
 pub mod macros;
 #[cfg(feature = "cypher")]
