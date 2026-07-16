@@ -69,9 +69,10 @@ pub struct QueryResult {
 
 impl QueryResult {
     /// Get all nodes across all rows that were returned under a given column name
-    pub fn nodes_for(&self, col: &str) -> Vec<&Node> {
-        self.rows.iter()
-            .filter_map(|row| match row.columns.get(col) {
+    pub fn nodes_for(self, col: &str) -> Vec<Node> {
+        self.rows
+            .into_iter()
+            .filter_map(|mut row| match row.columns.remove(col) {
                 Some(RowValue::Node(n)) => Some(n),
                 _ => None,
             })
@@ -79,9 +80,10 @@ impl QueryResult {
     }
 
     /// Get all relations across all rows under a given column name
-    pub fn relations_for(&self, col: &str) -> Vec<&Relation> {
-        self.rows.iter()
-            .filter_map(|row| match row.columns.get(col) {
+    pub fn relations_for(self, col: &str) -> Vec<Relation> {
+        self.rows
+            .into_iter()
+            .filter_map(|mut row| match row.columns.remove(col) {
                 Some(RowValue::Relation(r)) => Some(r),
                 _ => None,
             })
@@ -89,17 +91,20 @@ impl QueryResult {
     }
 
     /// Get paired (relation, node) tuples — the core primitive for traversal
-    pub fn edges(&self, rel_col: &str, node_col: &str) -> Vec<(&Relation, &Node)> {
-        self.rows.iter()
-            .filter_map(|row| {
-                let rel = match row.columns.get(rel_col)? {
+    pub fn edges(self, rel_col: &str, node_col: &str) -> Vec<(Relation, Node)> {
+        self.rows
+            .into_iter()
+            .filter_map(|mut row| {
+                let rel = match row.columns.remove(rel_col)? {
                     RowValue::Relation(r) => r,
                     _ => return None,
                 };
-                let node = match row.columns.get(node_col)? {
+
+                let node = match row.columns.remove(node_col)? {
                     RowValue::Node(n) => n,
                     _ => return None,
                 };
+
                 Some((rel, node))
             })
             .collect()
