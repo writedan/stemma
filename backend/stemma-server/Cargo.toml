@@ -20,5 +20,6 @@ vec1 = { version = "1", features = ["serde"] }
 anyhow = "1"
 serde_plain = "1"
 query-builder = { path = "../query-builder", features = ["neo4j"] }
+stemma-date = { path = "../stemma-date" }
 crabtime = "1"
 futures = "0"
