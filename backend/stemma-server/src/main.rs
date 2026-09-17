@@ -6,20 +6,24 @@
 
 use axum::{
 	Router,
-	routing::get
+    http::{Method, status::StatusCode},
+	routing::{on, patch, post, any}
 };
+use axum::response::IntoResponse;
 use neo4rs::{ConfigBuilder, Graph};
 use std::sync::Arc;
+use anyhow::Result;
 
+mod schema;
+mod objects;
 mod api;
-mod conversions;
 
 #[derive(Clone)]
 pub struct AppState {
 	db: Arc<Graph>
 }
 
-async fn init_neo4j() -> Result<Graph, Box<dyn std::error::Error>> {
+async fn init_neo4j() -> std::result::Result<Graph, Box<dyn std::error::Error>> {
     let uri = std::env::var("NEO4J_URI").expect("NEO4J_URL must be set");
     let user = std::env::var("NEO4J_USER").expect("NEO4J_USER must be set");
     let password = std::env::var("NEO4J_PASSWORD").expect("NEO4J_PASSWORD must be set");
@@ -37,23 +41,18 @@ async fn init_neo4j() -> Result<Graph, Box<dyn std::error::Error>> {
     Ok(graph)
 }
 
-fn init_api(db: Arc<Graph>) -> Router {
+fn init_api(db: Arc<Graph>) -> Result<Router> {
     let state = Arc::new(AppState { db });
 
-    Router::new()
-    	.route(
-    		"/auth/agents",
-    		get(crate::api::auth::get_agents)
-    	)
-        .route(
-            "/agent/{id}",
-            get(crate::api::auth::get_agent)
-        )
-        .with_state(state)
+    Ok(Router::new()
+        .route("/objects/{entity}/{identifier}", any(api::read::query_dispatch))
+        .route("/objects/{entity}", post(api::write::create_object))
+        .route("/objects/{entity}/{identifier}/{field}", patch(api::write::patch_field))
+        .with_state(state))
 }
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
 	println!(
         r#"
         ┌──────────────────────────────────────────────────────────────────┐
@@ -81,7 +80,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let db = init_neo4j().await?;
     let db = Arc::new(db);
 
-    let app = init_api(db);
+    let app = init_api(db)?;
 
     let host = std::env::var("HOST").unwrap_or_else(|_| "0.0.0.0".to_string());
     let port = std::env::var("PORT").unwrap_or_else(|_| "3000".to_string());
