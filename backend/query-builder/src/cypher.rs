@@ -111,10 +111,11 @@ impl Compiler {
 
             LogicalPlan::Project { input, projection } => {
                 self.compile_plan(input)?;
-                let clause = self.compile_projection("RETURN", projection)?;
+                let keyword = if projection.is_with { "WITH" } else { "RETURN" };
+                let clause = self.compile_projection(keyword, projection)?;
                 self.emit(&clause);
             }
-
+            
             LogicalPlan::Paginate { input, pagination } => {
                 self.compile_plan(input)?;
                 self.compile_pagination(pagination)?;
@@ -776,6 +777,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n");
@@ -1396,6 +1398,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n");
@@ -1409,6 +1412,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: true,
                 order_by: vec![],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN DISTINCT n");
@@ -1423,6 +1427,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![OrderBy { expression: var("n"), ascending: true }],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n ORDER BY n");
@@ -1440,6 +1445,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n");
@@ -1456,6 +1462,7 @@ mod tests {
                 }],
                 distinct: false,
                 order_by: vec![],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n AS node");
@@ -1473,6 +1480,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![OrderBy { expression: var("n"), ascending: true }],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n ORDER BY n");
@@ -1486,6 +1494,7 @@ mod tests {
                 items: vec![ProjectionItem { expression: var("n"), alias: None }],
                 distinct: false,
                 order_by: vec![OrderBy { expression: var("n"), ascending: false }],
+                is_with: false
             },
         };
         assert_cypher(&plan, "RETURN n ORDER BY n DESC");
@@ -2087,6 +2096,7 @@ mod additional_tests {
                 }],
                 distinct: false,
                 order_by: vec![],
+                is_with: false
             });
 
         assert_cypher_query(&query, "MATCH (n:Person) RETURN n");
@@ -2570,6 +2580,7 @@ mod additional_tests {
                     expression: Expression::Variable("years".into()),
                     ascending: false,
                 }],
+                is_with: false
             })
             .param("nameParam", PropertyValue::String("Alice".into()));
 
@@ -2686,6 +2697,7 @@ mod additional_tests {
                     expression: Expression::Variable("pathLength".into()),
                     ascending: true,
                 }],
+                is_with: false
             })
             .param("start", PropertyValue::String("Alice".into()))
             .param("end",   PropertyValue::String("Bob".into()));

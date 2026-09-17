@@ -230,6 +230,7 @@ pub struct Projection {
     pub items: Vec<ProjectionItem>,
     pub distinct: bool,
     pub order_by: Vec<OrderBy>,
+    pub is_with: bool
 }
 
 #[derive(Debug, Clone)]

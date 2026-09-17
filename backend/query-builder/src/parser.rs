@@ -895,7 +895,7 @@ fn apply_clauses(c: &mut Cursor, q: &mut Query) -> Result<(), String> {
                     }
                 }
 
-                *q = q.clone().project(Projection { distinct, items, order_by });
+                *q = q.clone().project(Projection { distinct, items, order_by, is_with: w == "WITH" });
             }
 
             Some(Tok::Word(ref w, _)) if w == "SKIP" => {
