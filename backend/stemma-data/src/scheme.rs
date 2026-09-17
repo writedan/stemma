@@ -885,6 +885,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         body: &[String],
         entity_names: &std::collections::HashSet<String>,
         type_names: &std::collections::HashSet<String>,
+        via_targets: &mut std::collections::HashMap<String, String>
     ) -> String {
         let fields = parse_entity_fields(body);
 
@@ -968,6 +969,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             /// many-valued run of individual byte scalars, whatever the
             /// DSL's spelling might suggest.
             is_many: bool,
+            /// The resolved name of `field`'s core type (e.g. `"Event"`),
+            /// when it names a graph entity/type. Only used by via fields,
+            /// to check `HAS_TARGET` consistency across every place the
+            /// same edge entity is used.
+            target_name: Option<String>,
         }
 
         let mut resolved: Vec<Resolved> = Vec::new();
@@ -986,7 +992,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 let (name, format) = known_scalar("Vec<u8>").expect("Vec<u8> is a known_scalar entry");
                 let target = FieldTarget::NamedScalar { name: name.to_string(), format: format.to_string() };
                 let var_name = get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
-                resolved.push(Resolved { field, var_name, edge_var: None, is_many: false });
+                resolved.push(Resolved { field, var_name, edge_var: None, is_many: false, target_name: None });
                 continue;
             }
 
@@ -1019,6 +1025,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     field.core
                 );
             }
+
+            let target_name = match &target {
+                FieldTarget::Graph { name, .. } => Some(name.clone()),
+                _ => None
+            };
+
             let var_name = get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
 
             let edge_var = field.via_edge.as_ref().map(|edge| {
@@ -1027,7 +1039,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter)
             });
 
-            resolved.push(Resolved { field, var_name, edge_var, is_many: field.is_vec });
+            resolved.push(Resolved { field, var_name, edge_var, is_many: field.is_vec, target_name });
         }
 
         // Scalars, as they turn up, are MERGEd right here.
@@ -1090,6 +1102,30 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     opt_str,
                     desc_attr
                 ));
+
+                // `HAS_TARGET` is intrinsic to the edge entity itself
+                // (`EventRole` always targets `Event`), not to any one
+                // field that routes through it — so it's checked globally,
+                // across every entity/edge declaration in this `scheme!`
+                // block, not just within this one.
+                let edge_name = field.via_edge.as_ref()
+                   .expect("via field always carries a via_edge name");
+                let target_name = r.target_name.as_ref()
+                   .expect("a via field's core always resolves to a named graph target");
+
+                match via_targets.get(edge_name) {
+                   Some(existing) if existing != target_name => panic!(
+                       "scheme!: edge `{edge_name}` is used as a `via` target by \
+                        multiple fields that disagree on what it points at \
+                        (`{existing}` vs `{target_name}`) — an edge's `HAS_TARGET` \
+                        is intrinsic to the edge type and must be the same \
+                        everywhere it's used"
+                   ),
+                   Some(_) => {}
+                   None => { via_targets.insert(edge_name.clone(), target_name.clone()); }
+                }
+
+                create_clauses.push(format!("MERGE ({edge_var})-[:HAS_TARGET]->({})", r.var_name));
             } else {
                 // An ordinary HAS_FIELD relationship.
                 let desc_attr = if let Some(ref desc) = field.description {
@@ -1555,9 +1591,10 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     cypher.push_str("// -----------------------------------------------------------------------------\n");
     cypher.push_str("// 4. Entity fields and inheritance\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
+    let mut via_targets: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for decl in &decls {
         if decl.kind == "entity" || decl.kind == "edge" {
-            let code = generate_entity_cypher(&decl.name, &decl.meta, &decl.body, &entity_names, &type_names);
+            let code = generate_entity_cypher(&decl.name, &decl.meta, &decl.body, &entity_names, &type_names, &mut via_targets);
             cypher.push_str(&code);
         }
     }
