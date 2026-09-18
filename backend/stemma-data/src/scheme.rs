@@ -80,7 +80,10 @@
 /// telling whether the bare entry was meant as a name or a type.
 ///
 /// A variant may carry its own doc comment or `(meta)` block, exactly as
-/// a top-level declaration may, and this block may carry the bare
+/// a top-level declaration may. The block goes straight after the name
+/// (`Primary(default)`) or, for a variant bearing a field list, may
+/// instead follow that list (`Name = [value: T] (display = "...")`);
+/// where both are given they are merged. This block may carry the bare
 /// `default` flag, as in `Primary(default)`, marking that variant (or
 /// group) as the one a consumer should fall back to when none is
 /// otherwise given. This is recorded on the `HAS_TYPE` relationship
@@ -189,6 +192,67 @@
 /// hard panic at generation time, checked once, eagerly, over the whole
 /// schema, rather than deferred to whatever later tries to act on it.
 ///
+/// # Derived fields
+///
+/// A field may carry `derive(hop, hop, ...)`, saying that it is not
+/// stored at all, but is found by walking a path through the graph
+/// starting from the owning instance:
+///
+/// ```ignore
+/// entity MediaReference {
+///     target: Media opt,
+///     artifact: Artifact opt derive(target, inverse Artifact.media),
+/// }
+/// ```
+///
+/// Each hop is either `field`, a field of whatever entity the walk
+/// has reached so far (initially the owner), followed forwards; or
+/// `inverse Entity.field`, meaning "the `Entity`s whose `field`
+/// targets wherever the walk has reached", followed backwards. The
+/// type where the walk ends must be the field's own declared type.
+///
+/// A derived field is read-only: it is never accepted from a client
+/// payload and never persisted. It must be `opt` (the walk may find
+/// nothing), and may not be combined with `identify`, `auto`,
+/// `generate`, `kind`, or `via`. No hop may itself be a `via` field
+/// or a derived field, which also rules out cycles. It is recorded as
+/// an ordinary `HAS_FIELD` relationship, additionally carrying
+/// `derived:true` and `path`, a list of strings, one per hop: a
+/// forward hop is the field's camelCase name, an inverse hop is
+/// `^Entity.fieldName`. This flat summary is the cheap, human-legible
+/// account of the path — good for a schema browser, not for a consumer
+/// that actually has to execute the walk.
+///
+/// For that, the walk is separately reified in the schema graph as its
+/// own chain: one `:SchemeHop` node per hop, linked from the owning
+/// entity by a `HAS_DERIVED_PATH {name}` relationship (`name` being the
+/// derived field's own camelCase name) to the first hop, and each hop to
+/// the next by `NEXT`. Every `:SchemeHop` carries `direction` (`"forward"`
+/// or `"inverse"`), `property` (that hop's own camelCase field name),
+/// `cardinality` (`"one"` or `"many"`), and `optional`, and is linked by
+/// `FROM`/`TO` to the two schema nodes — `SchemeEntity`, `SchemeType`, or
+/// `SchemeScalar` — it connects, in the direction the path is walked. A
+/// forward hop's `cardinality`/`optional` are read straight off the field
+/// it walks; an inverse hop is always recorded as `cardinality:"many",
+/// optional:true`, since nothing constrains how many owners may reference
+/// the very same target through a single-valued field, nor guarantees
+/// any do.
+///
+/// A `:SchemeHop`'s own identity is fixed by `{scheme, owner, field,
+/// order}` — the entity and field that declared this particular path,
+/// and this hop's place within it — never by what the hop happens to
+/// connect. This matters because two unrelated derived fields' paths can
+/// pass through the very same shared schema node, converging or
+/// diverging there (one entity's path routing through `Media` on its way
+/// to `Artifact`, another's through `Media` on its way somewhere else
+/// entirely); keying a hop by its declaring field, rather than by its
+/// position in the shared graph, is what keeps those two chains from
+/// being tangled into one where they cross. This is the same reasoning
+/// that has a `via` field's edge reified as its own node rather than
+/// folded into a bare `HAS_VALUE`/`HAS_TARGET` pair between two shared
+/// entities: a connection's identity belongs to the field that declared
+/// it, not to whatever it happens to pass through.
+///
 /// # `trigger`
 ///
 /// A `trigger` declares nothing new about any entity, edge, or type; it
@@ -255,8 +319,13 @@
 ///    declared and for its variants.
 /// 4. **Entity fields**: `HAS_FIELD` relationships, from entities and
 ///    edges to whatever `SchemeScalar`, `SchemeEntity`, or `SchemeType`
-///    they target, and `HAS_TARGET` relationships from a `via` field's
-///    edge to that field's own ultimate target.
+///    they target (carrying `derived` and `path` where the field is a
+///    derived one), and `HAS_TARGET` relationships from a `via` field's
+///    edge to that field's own ultimate target. A derived field also
+///    gets its own chain of `:SchemeHop` nodes, one per hop in its
+///    `derive(...)` path, linked from the owning entity by
+///    `HAS_DERIVED_PATH` and to one another by `NEXT` — see "Derived
+///    fields" above for the shape.
 /// 5. **Type hierarchies and payload fields**: `HAS_TYPE` relationships,
 ///    joining parent types to their child variants (carrying `default`
 ///    where a child is so marked), and `HAS_FIELD` relationships from
@@ -569,6 +638,16 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     // Field parsing
     // =========================================================================
 
+    /// One step of a `derive(...)` path. A forward hop names a field of
+    /// wherever the walk has reached (`entity` is `None`); an inverse
+    /// hop names `Entity.field` and is followed backwards.
+    #[derive(Debug, Clone)]
+    struct Hop {
+        inverse: bool,
+        entity: Option<String>,
+        field: String,
+    }
+
     #[derive(Debug, Clone)]
     struct FieldDecl {
         name: String,
@@ -580,7 +659,65 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         is_kind: bool,
         via_edge: Option<String>,
         generate: Option<String>,
+        derive: Option<Vec<Hop>>,
         description: Option<String>,
+    }
+
+    /// Raw identifiers (`r#type`) and plain ones (`type`) name the same
+    /// field for lookup purposes.
+    fn norm(s: &str) -> &str {
+        s.strip_prefix("r#").unwrap_or(s)
+    }
+
+    /// Parses the tokens inside `derive( ... )` into hops. A group is
+    /// `field` (forward, unqualified) or `inverse Entity.field`
+    /// (backward, qualified). The `Entity.field` text is rejoined from
+    /// its tokens, so it does not matter whether `stringify!` rendered
+    /// it as `A.b` or `A . b`.
+    fn parse_hops(tokens: &[String], field_name: &str) -> Vec<Hop> {
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        let mut current: Vec<String> = Vec::new();
+        for t in tokens {
+            if t == "," {
+                if !current.is_empty() { groups.push(std::mem::take(&mut current)); }
+            } else {
+                current.push(t.clone());
+            }
+        }
+        if !current.is_empty() { groups.push(current); }
+
+        if groups.is_empty() {
+            panic!("scheme!: field `{field_name}`'s `derive()` names no hops");
+        }
+
+        groups.iter().map(|g| {
+            let inverse = g.first().map(|s| s.as_str()) == Some("inverse");
+            let rest = if inverse { &g[1..] } else { &g[..] };
+            if rest.is_empty() {
+                panic!("scheme!: field `{field_name}`'s `derive` has an `inverse` with nothing after it");
+            }
+            let joined: String = rest.concat();
+            let mut parts = joined.split('.');
+            let first = parts.next().unwrap_or("").to_string();
+            let second = parts.next();
+            if parts.next().is_some() || first.is_empty() {
+                panic!("scheme!: field `{field_name}`'s `derive` hop `{joined}` is malformed");
+            }
+            match (inverse, second) {
+                (true, Some(f)) if !f.is_empty() => Hop {
+                    inverse: true, entity: Some(first), field: f.to_string(),
+                },
+                (true, _) => panic!(
+                    "scheme!: field `{field_name}`'s inverse hop `{joined}` must be written `inverse Entity.field`"
+                ),
+                (false, None) => Hop { inverse: false, entity: None, field: first },
+                (false, Some(_)) => panic!(
+                    "scheme!: field `{field_name}`'s forward hop `{joined}` must be a bare field name; \
+                     a forward hop is always a field of wherever the path has reached, \
+                     and only an `inverse` hop is qualified"
+                ),
+            }
+        }).collect()
     }
 
     /// Parses an entity/edge body already broken into tokens: a
@@ -624,6 +761,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             let mut is_kind = false;
             let mut via_edge: Option<String> = None;
             let mut generate: Option<String> = None;
+            let mut derive: Option<Vec<Hop>> = None;
 
             while i < tokens.len() && tokens[i] != "," {
                 match tokens[i].as_str() {
@@ -655,6 +793,20 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         i += 1;
                         generate = Some(name);
                     }
+                    "derive" => {
+                        if derive.is_some() {
+                            panic!("scheme!: field `{field_name}` has more than one `derive(...)`");
+                        }
+                        i += 1;
+                        if tokens.get(i).map(|s| s.as_str()) != Some("(") {
+                            panic!(
+                                "scheme!: field `{field_name}`'s `derive` needs a parenthesised path, \
+                                 as in `derive(target, inverse Artifact.media)`"
+                            );
+                        }
+                        let inner = collect_balanced(tokens, &mut i, "(", ")");
+                        derive = Some(parse_hops(&inner, &field_name));
+                    }
                     "ref" | "inherit" => panic!(
                         "scheme!: field `{field_name}` uses `{}`, which is no longer part of the grammar; \
                          a field's target is resolved by name alone, and an identity chain is expressed with `identify`",
@@ -668,8 +820,20 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 panic!("scheme!: field `{field_name}` marks `identify` and `opt` together; an identify field is always required");
             }
 
+            if derive.is_some() {
+                if !is_opt {
+                    panic!("scheme!: derived field `{field_name}` must be `opt`; the path it walks may find nothing");
+                }
+                if is_identify || is_auto || is_kind || via_edge.is_some() || generate.is_some() {
+                    panic!(
+                        "scheme!: derived field `{field_name}` may not also be marked \
+                         `identify`, `auto`, `kind`, `via`, or `generate`; a derived field is read-only and never stored"
+                    );
+                }
+            }
+
             fields.push(FieldDecl {
-                name: field_name, core, is_vec, is_opt, is_identify, is_auto, is_kind, via_edge, generate, description,
+                name: field_name, core, is_vec, is_opt, is_identify, is_auto, is_kind, via_edge, generate, derive, description,
             });
         }
 
@@ -769,24 +933,38 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             let name = tokens[i].clone();
             i += 1;
 
+            // A `(meta)` block may come straight after the name
+            // (`Primary(default)`, `Group (display = "..") { .. }`), or,
+            // for a payload-bearing variant, after its field list
+            // (`Name = [value: T] (display = "..")`). Both are accepted,
+            // and merged should a variant carry both.
             let mut explicit_meta = Vec::new();
             if i < tokens.len() && tokens[i] == "(" {
                 let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
                 explicit_meta = parse_meta_tokens(&meta_tokens);
             }
-            let meta = merge_description(doc, explicit_meta);
 
+            let mut group_body: Option<Vec<String>> = None;
+            let mut fields = VariantFields::Unit;
             if i < tokens.len() && tokens[i] == "{" {
-                let body = collect_balanced(tokens, &mut i, "{", "}");
-                let children = parse_variant_list(&body);
-                variants.push(VariantInfo::Group { name, meta, children });
+                group_body = Some(collect_balanced(tokens, &mut i, "{", "}"));
             } else if i < tokens.len() && tokens[i] == "=" {
                 i += 1;
                 let field_tokens = collect_balanced(tokens, &mut i, "[", "]");
-                let fields = parse_variant_field_list(&field_tokens, &name);
-                variants.push(VariantInfo::Variant { name, meta, fields });
-            } else {
-                variants.push(VariantInfo::Variant { name, meta, fields: VariantFields::Unit });
+                fields = parse_variant_field_list(&field_tokens, &name);
+                if i < tokens.len() && tokens[i] == "(" {
+                    let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
+                    explicit_meta.extend(parse_meta_tokens(&meta_tokens));
+                }
+            }
+
+            let meta = merge_description(doc, explicit_meta);
+            match group_body {
+                Some(body) => {
+                    let children = parse_variant_list(&body);
+                    variants.push(VariantInfo::Group { name, meta, children });
+                }
+                None => variants.push(VariantInfo::Variant { name, meta, fields }),
             }
         }
 
@@ -1115,6 +1293,26 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         }
     }
 
+    /// A standalone `(var:Label {name:"...", scheme:1})` MATCH fragment
+    /// for any `FieldTarget`, `Scalar` included (unlike `FieldTarget::pattern`,
+    /// which panics on `Scalar` since every existing caller filters
+    /// scalars out beforehand). A derived path's hops may legitimately
+    /// land on a `SchemeScalar` node as their very last step, so the hop
+    /// chain below needs a MATCH fragment that covers all three schema
+    /// node kinds uniformly.
+    fn hop_node_pattern(var: &str, target: &FieldTarget) -> String {
+        match target {
+            FieldTarget::Graph { kind, name } => format!(
+                "({var}:{kind} {{name:\"{}\", scheme:1}})",
+                escape_cypher_str(name)
+            ),
+            FieldTarget::Scalar { name } => format!(
+                "({var}:SchemeScalar {{name:\"{}\", scheme:1}})",
+                escape_cypher_str(name)
+            ),
+        }
+    }
+
     fn get_or_add_target(
         targets: &mut Vec<(String, FieldTarget)>,
         target: FieldTarget,
@@ -1282,6 +1480,103 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     }
 
     // =========================================================================
+    // `derive` path validation
+    // =========================================================================
+
+    /// Walks every `derive(...)` path and hard-panics, at generation
+    /// time, unless it type-checks: each forward hop must be a plain
+    /// field of wherever the walk has reached (which must be an
+    /// entity), each inverse hop must name a plain field whose target
+    /// is wherever the walk has reached, and the walk must end at the
+    /// field's own declared type. Hops may not be `via` or derived
+    /// fields.
+    fn validate_derived_fields(
+        entities: &[EntityDecl],
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+    ) {
+        let entities_by_name: std::collections::HashMap<&str, &EntityDecl> =
+            entities.iter().map(|e| (e.name.as_str(), e)).collect();
+
+        for e in entities {
+            for f in &e.fields {
+                let Some(hops) = &f.derive else { continue };
+                let declared = FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names);
+                let mut current = FieldTarget::Graph { kind: "SchemeEntity", name: e.name.clone() };
+
+                for hop in hops {
+                    let hop_desc = match (&hop.entity, hop.inverse) {
+                        (Some(ent), true) => format!("inverse {ent}.{}", hop.field),
+                        _ => hop.field.clone(),
+                    };
+
+                    if hop.inverse {
+                        let owner_name = hop.entity.as_deref().expect("parse_hops always qualifies an inverse hop");
+                        let owner = entities_by_name.get(owner_name).unwrap_or_else(|| panic!(
+                            "scheme!: `{}.{}`'s derive hop `{hop_desc}` names `{owner_name}`, which is not a declared entity or edge",
+                            e.name, f.name
+                        ));
+                        let fd = owner.fields.iter().find(|x| norm(&x.name) == norm(&hop.field)).unwrap_or_else(|| panic!(
+                            "scheme!: `{}.{}`'s derive hop `{hop_desc}` names `{owner_name}.{}`, which is not a declared field",
+                            e.name, f.name, hop.field
+                        ));
+                        if fd.via_edge.is_some() || fd.derive.is_some() {
+                            panic!(
+                                "scheme!: `{}.{}`'s derive hop `{hop_desc}` goes through a `via` or derived field; \
+                                 only plain fields may be walked",
+                                e.name, f.name
+                            );
+                        }
+                        let fd_target = FieldTarget::resolve(&fd.core, entity_names, type_names, scalar_names);
+                        if fd_target != current {
+                            panic!(
+                                "scheme!: `{}.{}`'s derive hop `{hop_desc}` does not connect: `{owner_name}.{}` targets `{}`, \
+                                 but the path has reached `{}`",
+                                e.name, f.name, hop.field, fd.core,
+                                match &current { FieldTarget::Graph { name, .. } | FieldTarget::Scalar { name } => name }
+                            );
+                        }
+                        current = FieldTarget::Graph { kind: "SchemeEntity", name: owner_name.to_string() };
+                    } else {
+                        let here = match &current {
+                            FieldTarget::Graph { kind, name } if *kind == "SchemeEntity" => name.clone(),
+                            _ => panic!(
+                                "scheme!: `{}.{}`'s derive hop `{hop_desc}` tries to walk a field of something that is not an entity",
+                                e.name, f.name
+                            ),
+                        };
+                        let owner = entities_by_name.get(here.as_str()).unwrap_or_else(|| panic!(
+                            "scheme!: `{}.{}`'s derive path reached `{here}`, which has no declaration on record",
+                            e.name, f.name
+                        ));
+                        let fd = owner.fields.iter().find(|x| norm(&x.name) == norm(&hop.field)).unwrap_or_else(|| panic!(
+                            "scheme!: `{}.{}`'s derive hop `{hop_desc}` is not a field of `{here}`",
+                            e.name, f.name
+                        ));
+                        if fd.via_edge.is_some() || fd.derive.is_some() {
+                            panic!(
+                                "scheme!: `{}.{}`'s derive hop `{hop_desc}` goes through a `via` or derived field; \
+                                 only plain fields may be walked",
+                                e.name, f.name
+                            );
+                        }
+                        current = FieldTarget::resolve(&fd.core, entity_names, type_names, scalar_names);
+                    }
+                }
+
+                if current != declared {
+                    panic!(
+                        "scheme!: `{}.{}` is declared as `{}`, but its derive path ends at `{}`",
+                        e.name, f.name, f.core,
+                        match &current { FieldTarget::Graph { name, .. } | FieldTarget::Scalar { name } => name }
+                    );
+                }
+            }
+        }
+    }
+
+    // =========================================================================
     // Cypher generation for entity / edge declarations
     // =========================================================================
 
@@ -1392,6 +1687,18 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             if let Some(r#gen) = &f.generate {
                 props.push(format!("generate:\"{}\"", escape_cypher_str(r#gen)));
             }
+            if let Some(hops) = &f.derive {
+                let path: Vec<String> = hops.iter().map(|h| {
+                    let field = to_camel_case(&h.field);
+                    let step = match (&h.entity, h.inverse) {
+                        (Some(ent), true) => format!("^{ent}.{field}"),
+                        _ => field,
+                    };
+                    format!("\"{}\"", escape_cypher_str(&step))
+                }).collect();
+                props.push("derived:true".to_string());
+                props.push(format!("path:[{}]", path.join(", ")));
+            }
             if let Some(desc) = &f.description {
                 props.push(format!("description:\"{}\"", escape_cypher_str(desc)));
             }
@@ -1408,6 +1715,202 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
         output.push_str(&create_clauses.join("\n"));
         output.push_str(";\n\n");
+
+        output
+    }
+
+    // =========================================================================
+    // Cypher generation for derived-field hop chains
+    // =========================================================================
+
+    /// One resolved step of a derived field's `derive(...)` path, ready
+    /// to be emitted as its own `:SchemeHop` node: which way it walks,
+    /// the camelCase name of the field it walks through, how many
+    /// results that step may fan out to, whether it may come up empty,
+    /// and the two schema nodes (owner-side and target-side, in the
+    /// order the path is written) it connects.
+    struct HopInfo {
+        direction: &'static str,
+        property: String,
+        cardinality: &'static str,
+        optional: bool,
+        from: FieldTarget,
+        to: FieldTarget,
+    }
+
+    /// Re-walks `hops`, exactly as `validate_derived_fields` already
+    /// has, collecting each step's direction, field, cardinality,
+    /// optionality, and endpoints — everything `generate_derived_paths_cypher`
+    /// needs to build that field's own hop chain. This is only ever
+    /// called after `validate_derived_fields` has passed over the whole
+    /// schema, so every hop here is already known to connect and
+    /// type-check; the panics below exist only as a backstop should that
+    /// invariant ever be broken by a future change, not as this
+    /// function's real line of defense.
+    fn resolve_derive_hops(
+        owner_entity: &str,
+        hops: &[Hop],
+        entities_by_name: &std::collections::HashMap<&str, &EntityDecl>,
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+    ) -> Vec<HopInfo> {
+        let mut result = Vec::with_capacity(hops.len());
+        let mut current = FieldTarget::Graph { kind: "SchemeEntity", name: owner_entity.to_string() };
+
+        for hop in hops {
+            if hop.inverse {
+                let owner_name = hop.entity.as_deref()
+                    .expect("scheme!: parse_hops always qualifies an inverse hop with its owning entity");
+                let owner = entities_by_name.get(owner_name).unwrap_or_else(|| panic!(
+                    "scheme!: derive hop names `{owner_name}`, which is not a declared entity or edge"
+                ));
+                // Confirms the field still exists; its own target isn't
+                // needed here since an inverse hop's landing point is
+                // `owner_name` itself, not that field's forward target.
+                owner.fields.iter().find(|x| norm(&x.name) == norm(&hop.field)).unwrap_or_else(|| panic!(
+                    "scheme!: derive hop names `{owner_name}.{}`, which is not a declared field", hop.field
+                ));
+
+                let from = current.clone();
+                let to = FieldTarget::Graph { kind: "SchemeEntity", name: owner_name.to_string() };
+                result.push(HopInfo {
+                    direction: "inverse",
+                    property: to_camel_case(&hop.field),
+                    // Nothing bounds how many owners may reference the
+                    // very same target through a single-valued field, so
+                    // a reverse walk is always potentially many —
+                    // regardless of the forward field's own declared
+                    // cardinality.
+                    cardinality: "many",
+                    // Likewise, a reverse lookup may simply find no
+                    // referrer at all; there is no forward `opt` to read
+                    // this off of, so it is always potentially empty.
+                    optional: true,
+                    from,
+                    to: to.clone(),
+                });
+                current = to;
+            } else {
+                let here = match &current {
+                    FieldTarget::Graph { kind, name } if *kind == "SchemeEntity" => name.clone(),
+                    _ => panic!(
+                        "scheme!: derive hop `{}` tries to walk a field of something that is not an entity",
+                        hop.field
+                    ),
+                };
+                let owner = entities_by_name.get(here.as_str()).unwrap_or_else(|| panic!(
+                    "scheme!: derive path reached `{here}`, which has no declaration on record"
+                ));
+                let fd = owner.fields.iter().find(|x| norm(&x.name) == norm(&hop.field)).unwrap_or_else(|| panic!(
+                    "scheme!: derive hop `{}` is not a field of `{here}`", hop.field
+                ));
+                let target = FieldTarget::resolve(&fd.core, entity_names, type_names, scalar_names);
+
+                let from = current.clone();
+                result.push(HopInfo {
+                    direction: "forward",
+                    property: to_camel_case(&hop.field),
+                    cardinality: if fd.is_vec { "many" } else { "one" },
+                    optional: fd.is_opt,
+                    from,
+                    to: target.clone(),
+                });
+                current = target;
+            }
+        }
+
+        result
+    }
+
+    /// Generates the Cypher for every derived field's own hop chain: a
+    /// dedicated, per-field run of `:SchemeHop` nodes, linked from the
+    /// owning entity by `HAS_DERIVED_PATH` and chained to one another by
+    /// `NEXT`, each one carrying its own `direction`/`property`/
+    /// `cardinality`/`optional` and pointing `FROM`/`TO` the shared
+    /// schema node it walks between.
+    ///
+    /// A hop node is never shared between two derived fields, even when
+    /// their paths pass through the very same schema node at the very
+    /// same position (one entity's path routing through `Media` on its
+    /// way to `Artifact`, another's through `Media` on its way somewhere
+    /// else): each hop's `MERGE` key is `{scheme, owner, field, order}`
+    /// — the declaring field and this hop's place within *that* field's
+    /// own path, never the hop's structural content — so two paths that
+    /// converge on, or diverge from, the same shared node can never be
+    /// mistaken for one another when a consumer walks `NEXT` to find out
+    /// what comes after. This is additional to, and does not replace,
+    /// the flat `path` string and `derived:true` already recorded on the
+    /// derived field's own `HAS_FIELD` relationship by
+    /// `generate_entity_cypher`: that remains the cheap, human-legible
+    /// summary of "what does this field resolve to, and how", while the
+    /// chain built here is what a consumer actually executing the walk
+    /// should follow instead of re-deriving each hop's cardinality,
+    /// optionality, and endpoints by hand.
+    fn generate_derived_paths_cypher(
+        entities: &[EntityDecl],
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+    ) -> String {
+        let mut output = String::new();
+        let entities_by_name: std::collections::HashMap<&str, &EntityDecl> =
+            entities.iter().map(|e| (e.name.as_str(), e)).collect();
+
+        for e in entities {
+            for f in &e.fields {
+                let Some(hops) = &f.derive else { continue };
+
+                let field_name = to_camel_case(&f.name);
+                let steps = resolve_derive_hops(&e.name, hops, &entities_by_name, entity_names, type_names, scalar_names);
+
+                output.push_str(&format!("// {}.{} (derived path)\n\n", e.name, f.name));
+                output.push_str(&format!(
+                    "MATCH (owner:SchemeEntity {{name:\"{}\", scheme:1}})\n",
+                    escape_cypher_str(&e.name)
+                ));
+                output.push_str(&format!(
+                    "MERGE (owner)-[:HAS_DERIVED_PATH {{name:\"{}\"}}]->(p0:SchemeHop {{scheme:1, owner:\"{}\", field:\"{}\", order:0}})\n",
+                    escape_cypher_str(&field_name),
+                    escape_cypher_str(&e.name),
+                    escape_cypher_str(&field_name),
+                ));
+
+                for (idx, step) in steps.iter().enumerate() {
+                    let pvar = format!("p{idx}");
+                    output.push_str(&format!(
+                        "SET {pvar}.direction = \"{}\", {pvar}.property = \"{}\", {pvar}.cardinality = \"{}\", {pvar}.optional = {}\n",
+                        step.direction,
+                        escape_cypher_str(&step.property),
+                        step.cardinality,
+                        step.optional,
+                    ));
+                    output.push_str("WITH *\n");
+
+                    let from_var = format!("{pvar}from");
+                    let to_var = format!("{pvar}to");
+                    output.push_str(&format!(
+                        "MATCH {}, {}\n",
+                        hop_node_pattern(&from_var, &step.from),
+                        hop_node_pattern(&to_var, &step.to),
+                    ));
+                    output.push_str(&format!("MERGE ({pvar})-[:FROM]->({from_var})\n"));
+                    output.push_str(&format!("MERGE ({pvar})-[:TO]->({to_var})\n"));
+
+                    if idx + 1 < steps.len() {
+                        output.push_str(&format!(
+                            "MERGE ({pvar})-[:NEXT]->(p{}:SchemeHop {{scheme:1, owner:\"{}\", field:\"{}\", order:{}}})\n",
+                            idx + 1,
+                            escape_cypher_str(&e.name),
+                            escape_cypher_str(&field_name),
+                            idx + 1,
+                        ));
+                    }
+                }
+
+                output.push_str(";\n\n");
+            }
+        }
 
         output
     }
@@ -1957,6 +2460,9 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     let type_variants = collect_type_variants(&decls.types);
     validate_auto_fields(&decls.entities, &entity_names, &type_names, &scalar_names, &type_variants);
 
+    // Likewise every `derive(...)` path is type-checked up front.
+    validate_derived_fields(&decls.entities, &entity_names, &type_names, &scalar_names);
+
     let mut cypher = String::new();
 
     cypher.push_str("// =============================================================================\n");
@@ -1990,11 +2496,33 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str("SET n.description = t.description;\n\n");
     }
 
-    // 3. Type skeletons (parent types only, not variants)
+    // 3. Type skeletons (top-level types and nested groups, not leaf variants)
     cypher.push_str("// -----------------------------------------------------------------------------\n");
     cypher.push_str("// 3. Type skeletons\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    let type_skeletons: Vec<String> = decls.types.iter()
+    // Nested `Group` types are skeletons too: an entity field may target
+    // one (`qualifiers: [RegionQualifierType]`), and entity fields are
+    // emitted before the type hierarchies, so a group node must already
+    // exist by then or the field's `MATCH` finds nothing and the whole
+    // statement silently does nothing.
+    fn collect_group_skeletons(variants: &[VariantInfo], rows: &mut Vec<String>) {
+        for v in variants {
+            if let VariantInfo::Group { name, meta, children } = v {
+                let m = meta_map(meta);
+                let exhaustive = m.get("exhaustive").map(|&x| x == "true").unwrap_or(false);
+                let desc = m.get("description").copied().unwrap_or("");
+                rows.push(format!(
+                    "  {{name:\"{}Type\", exhaustive:{}, description:{}}}",
+                    escape_cypher_str(name),
+                    exhaustive,
+                    cypher_string_literal(desc)
+                ));
+                collect_group_skeletons(children, rows);
+            }
+        }
+    }
+
+    let mut type_skeletons: Vec<String> = decls.types.iter()
         .map(|t| {
             let m = meta_map(&t.meta);
             let exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
@@ -2007,6 +2535,9 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             )
         })
         .collect();
+    for t in &decls.types {
+        collect_group_skeletons(&parse_variant_list(&t.body), &mut type_skeletons);
+    }
 
     if !type_skeletons.is_empty() {
         cypher.push_str("UNWIND [\n");
@@ -2023,6 +2554,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     for e in &decls.entities {
         cypher.push_str(&generate_entity_cypher(e, &entity_names, &type_names, &scalar_names));
     }
+    // Every derived field's own `:SchemeHop` chain, built as a second
+    // pass (rather than folded into `generate_entity_cypher` above)
+    // since it needs the full entity list to resolve each hop, not just
+    // the one entity currently being emitted.
+    cypher.push_str(&generate_derived_paths_cypher(&decls.entities, &entity_names, &type_names, &scalar_names));
 
     // 5. Type hierarchies and payload fields
     cypher.push_str("// -----------------------------------------------------------------------------\n");

@@ -8,31 +8,33 @@ pub mod scheme;
 
 use crate::scheme::*;
 
-// Scalar names are plain schema vocabulary, not Rust types, so nothing
-// here needs to be imported to back them; `Uri`, `LanguageTag`, `Bytes`,
-// and the rest below are simply names the fields further down refer to.
-
 fn main() {
     let cypher = scheme!(
         scalar String = "string"
         scalar Bytes = "bytes"
         scalar Uri = "uri"
         scalar LanguageTag = "bcp47" (display = "language tag")
-        scalar DateRepr = "date" (display = "date")
+        scalar DateRepr = "stemma-date" (display = "date")
         scalar Timestamp = "epoch"
         scalar u64 = "u64"
         scalar usize = "usize"
         scalar f64 = "f64"
         scalar Point = "point"
 
+        /// A unique identifier of a genealogical resource.
         entity Identifier {
             r#type: IdentifierType,
             value: Uri identify generate("uuid")
         }
 
-        type Identifier {
+        type Identifier (display = "Identifier Type") {
+            /// The primary identifier for a resource.
             Primary(default),
+            /// A deprecated identifier for a resource.
+            ///
+            /// For example, if two genealogical entities are merged together, one identifier is kept as primary and the other is kept as deprecated. Thus references to the old entities are still valid pointing to the new entity.
             Deprecated,
+            /// An external identifier for a resource.
             External
         }
 
@@ -54,11 +56,17 @@ fn main() {
             facts: [Fact] opt
         }
 
-        type Relationship {
-            AncestorDescendant, Couple, EnslaverOf, GodparentOf, ParentChild
+        type Relationship (display = "Relationship Type") {
+            AncestorDescendant (display = "Ancestor-Descendant"), 
+            Couple,
+            EnslaverOf (display = "Enslaved by"),
+            GodparentOf (display = "Godparent of"),
+            ParentChild (display = "Parent of")
         }
 
         /// The description of a genealogical event.
+        ///
+        /// An event is distinguished from a fact. An event is an occurence at a certain point in time, at a particular location, with defined participants. A fact, however, is an item of data which is asserted to be true about a genealogical entity.
         entity Event {
             subject: Subject identify,
             r#type: EventType opt,
@@ -66,12 +74,12 @@ fn main() {
             place: Place opt
         }
 
-        type Event {
+        type Event (display = "Event Type") {
             Adoption,
-            AdultChristening,
+            AdultChristening (display = "Adult Christening"),
             Annulment,
             Baptism,
-            /// Should be understood as inclusive of a bat mitzvah.
+            /// This should be understood as inclusive of a bat mitzvah.
             BarMitzvah,
             Birth,
             Blessing,
@@ -83,21 +91,21 @@ fn main() {
             Cremation,
             Death,
             Divorce,
-            DivorceFiling,
+            DivorceFiling (display = "Divorce Filing"),
             Education,
             Engagement,
             Emigration,
             Excommunication,
-            FirstCommunion,
+            FirstCommunion (display = "First Communion"),
             Funeral,
             Immigration,
-            LandTransaction,
+            LandTransaction (display = "Land Transaction"),
             Marriage,
-            MilitaryAward,
-            MilitaryDischarge,
+            MilitaryAward (display = "Military Award"),
+            MilitaryDischarge (display = "Military Discharge"),
             Mission,
-            MoveFrom,
-            MoveTo,
+            MoveFrom (display = "Move From"),
+            MoveTo (display = "Move To"),
             Naturalization,
             Ordination,
             Retirement
@@ -111,12 +119,16 @@ fn main() {
             jurisdictions: [PlaceReference] via Jurisdiction opt,
             latitude: f64 opt,
             longitude: f64 opt,
+            /// The time period for which this place is valid.
             temporal_description: Date opt,
+            /// A reference to the geospatial description of this place.
+            ///
+            /// This should resolve to a comprehensible data format, such as a KML document.
             spatial_description: Uri opt,
             address: Address opt
         }
 
-        type Place {}
+        type Place (display = "Place Type") {}
 
         /// The description of a group or institution.
         entity Group {
@@ -140,7 +152,6 @@ fn main() {
 
         /// A digital representation of an [`Artifact`].
         entity Media {
-            identifiers: [Identifier] identify auto,
             lang: LanguageTag opt,
             mime: String,
             /// Within a given [`Artifact`], only one [`Media`] instance, if any, should be marked as [`RepresentationType::Canonical`]. That such marked will be considered the basis of any [`RegionQualiferType`]s or other citations.
@@ -149,9 +160,9 @@ fn main() {
             attribution: Attribution opt
         }
 
-        type Representation {
+        type Representation (display = "Media Representation Type") {
             /// A scan, photo, audio recording, etc.
-            SourceCapture,
+            SourceCapture (display = "Source Capture"),
             Transcription,
             Translation,
             Abstract,
@@ -169,13 +180,13 @@ fn main() {
             attribution: Attribution opt
         }
 
-        type Resource {
+        type Resource (display = "Resource Type") {
             Collection,
             Record,
             Photograph,
             Document,
-            AudioRecording,
-            VideoRecording,
+            AudioRecording (display = "Audio Recording"),
+            VideoRecording (display = "Video Recording"),
             Website,
             Database
         }
@@ -200,36 +211,56 @@ fn main() {
             component_of: Citation opt
         }
 
-        // qualifiers
-
-        type Qualifier {
-            RegionQualifier {
-                CharacterRegion = [start: usize, end: usize],
-                RectangleRegion = [point1: Point, point2: Point],
-                TimeRegion = [start: usize, end: usize],
-                PageRegion = [start: usize, end: usize]
+        type Qualifier (display = "Qualifier Type") {
+            RegionQualifier (display = "Region Qualifier Type") {
+                /// A selection of characters in a text document.
+                CharacterRegion = [start: usize, end: usize] (display = "Character Region Qualifier"),
+                /// A spatial selection measured in pixels, for example in a digitized photograph.
+                RectangleRegion = [point1: Point, point2: Point] (display = "Rectangle Region Qualifier"),
+                /// A selection of time measured in miliseconds of an audio recording.
+                TimeRegion = [start: usize, end: usize] (display = "Time Region Qualifier"),
+                /// A selection of pages in a paginated document.
+                PageRegion = [start: usize, end: usize] (display = "Page Region Qualifier")
             },
 
-            NamePartQualifier {
-                Title, Primary, Secondary, Middle, Familiar, Religious, Family, Maiden, Patronymic, Matronymic, Geographic, Occupational, Characteristic, Postnom, Particle, RootName = [value: String]
+            NamePartQualifier (display = "Name Part Qualifier Type") {
+                Title, 
+                Primary, 
+                Secondary,
+                Middle,
+                Familiar, 
+                Religious, 
+                Family, 
+                Maiden, 
+                Patronymic, 
+                Matronymic, 
+                Geographic, 
+                Occupational, 
+                Characteristic, 
+                Postnom, 
+                Particle, 
+                RootName = [value: String]
             },
 
-            FactQualifier {
+            FactQualifier (display = "Fact Qualifier Type") {
+                /// The age of a person at the time of the fact.
                 Age = [value: u64],
-                Cause = [value: TextValue],
+                /// The cause of the fact.
+                Cause = [value: FactCauseType],
+                /// The religion associated with the fact.
                 Religion = [value: ReligionType],
+                /// The means of transport used with the fact.
                 Transport = [value: TransportType],
-                NonConsensual
+                /// A flag that the fact occurred non-consensually.
+                NonConsensual (display = "Non-consensual")
             }
         }
-
-        // ancestral data structures
 
         entity Subject {
             conclusion: Conclusion,
             identifiers: [Identifier] identify auto,
             /// References to media representations of this subject, such as images, videos, audio recordings, but which are *not* evidence or sources for this subject.
-            artifacts: [ArtifactReference] opt,
+            artifacts: [MediaReference] opt,
 
         }
 
@@ -244,7 +275,7 @@ fn main() {
             notes: [Note] opt
         }
 
-        type Confidence {
+        type Confidence (display = "Confidence") {
             High, Medium, Low
         }
 
@@ -260,8 +291,6 @@ fn main() {
             person: Person opt
         }
 
-        // component-level data structures
-
         /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
         edge EventRole {
             conclusion: Conclusion,
@@ -271,7 +300,7 @@ fn main() {
             title: TextValue opt,
         }
 
-        type EventRole {
+        type EventRole (display = "Event Role Type") {
             Principal,
             Participant,
             Official,
@@ -284,7 +313,7 @@ fn main() {
             r#type: JurisdictionType opt kind
         }
 
-        type Jurisdiction {
+        type Jurisdiction (display = "Jurisdiction Type") {
             Civil,
             Ecclesiastical,
             Judicial,
@@ -306,7 +335,7 @@ fn main() {
             title: TextValue opt,
         }
 
-        type GroupRole {}
+        type GroupRole (display = "Group Role Type") {}
 
         entity TextValue {
             lang: LanguageTag opt,
@@ -326,24 +355,25 @@ fn main() {
             value: TextValue
         }
 
-        type Locator {
+        type Locator (display = "Location Type") {
             Page,
             Volume,
             Entry,
             Line,
             Sheet,
-            Chapter, Paragraph, Column, FrameNumber, Recto, Verso
+            Chapter, Paragraph, Column, FrameNumber (display = "Frame Number"), Recto, Verso
         }
 
-        entity ArtifactReference {
-            target: Artifact opt,
+        entity MediaReference (display = "Media Reference") {
+            target: Media opt,
+            /// The artifact that `target` is a digital representation of.
+            artifact: Artifact opt derive(target, inverse Artifact.media),
             attribution: Attribution opt,
-            /// The qualification is given to the canonical [`Media`] representation.
             qualifiers: [RegionQualifierType] opt
         }
 
         /// A reference to a [`Place`] bounded by some [`Date`].
-        entity PlaceReference {
+        entity PlaceReference (display = "Place Reference") {
             /// The date of applicability for this place.
             ///
             /// For example, a [`Place`] may be under the jurisdiction of a particular diocese for one time period, then under another for a different time period.
@@ -351,9 +381,9 @@ fn main() {
             place: Place
         }
 
-        entity OnlineAccount {
+        entity OnlineAccount (display = "Online Account") {
             service_homepage: Uri,
-            account_name: String
+            account_name: String 
         }
 
         /// A single variant of a [`Person`]'s name.
@@ -364,30 +394,30 @@ fn main() {
             name_forms: [NameForm]
         }
 
-        type Name {
-            BirthName,
-            MarriedName,
-            AlsoKnownAs,
+        type Name (display = "Name Type") {
+            BirthName (display = "Birth Name"),
+            MarriedName (display = "Married Name"),
+            AlsoKnownAs (display = "Also known as"),
             Nickname,
-            AdoptiveName,
-            FormalName,
-            ReligiousName
+            AdoptiveName (display = "Adoptive Name"),
+            FormalName (display = "Formal Name"),
+            ReligiousName (display = "Religious Name")
         }
 
         /// A linguistic-cultural representation of a [`Name`].
-        entity NameForm {
+        entity NameForm (display = "Name Form") {
             lang: LanguageTag opt,
-            full_text: String opt,
+            full_text: String opt ,
             parts: [NamePart] opt
         }
 
-        entity NamePart {
+        entity NamePart (display = "Name Part") {
             r#type: NamePartType,
             value: String,
             qualifiers: [NamePartQualifierType] opt
         }
 
-        type NamePart {
+        type NamePart (display = "Name Part Type") {
             Prefix, Suffix, Given, Surname
         }
 
@@ -399,21 +429,21 @@ fn main() {
             qualifiers: [FactQualifierType] opt
         }
 
-        type Fact {
-            PersonalFact {
+        type Fact (display = "Fact Type") {
+            PersonalFact (display = "Personal Fact Type") {
                 Adoption,
-                AdultChristening,
+                AdultChristening (display = "Adult Christening"),
                 Amnesty,
-                AncestralHall,
-                AncestralPoem = [value: TextValue],
+                AncestralHall (display = "Ancestral Hall"),
+                AncestralPoem = [value: TextValue] (display = "Ancestral Poem"),
                 Apprenticeship = [value: OccupationType],
                 Arrest,
                 Award = [value: AwardType],
                 Baptism,
                 /// This should be understood to be inclusive of bat mitzvah.
-                BarMitzvah,
+                BarMitzvah (display = "Bar Mitzvah"),
                 Birth,
-                BirthNotice,
+                BirthNotice (display = "Birth Notice"),
                 Blessing,
                 Branch = [value: BranchType],
                 Burial,
@@ -427,45 +457,47 @@ fn main() {
                 Cremation,
                 Death,
                 Education,
-                EducationEnrollment = [value: Group],
+                EducationEnrollment = [value: Group] (display = "Educational Enrollment"),
                 Emigration,
                 Enslavement,
                 Ethnicity = [value: EthnicityType],
                 Excommunication,
-                FirstCommunion,
+                FirstCommunion (display = "First Communion"),
                 Funeral,
                 Gender = [value: GenderType],
-                GenerationNumber = [value: u64],
+                GenerationNumber = [value: u64] (display = "Generational Number"),
                 Graduation = [value: Group],
                 Heimat,
                 Immigration,
                 Imprisonment,
                 Inquest,
-                LandTransaction,
-                /// Indicates a language spoken by a [`Person`].
-                Language = [value: LanguageTag],
-                MaritalStatus = [value: MaritalStatusType],
+                LandTransaction (display = "Land Transaction"),
+                Language = [value: LanguageTag] (display = "Language Spoken"),
+                MaritalStatus = [value: MaritalStatusType] (display = "Marital Status"),
                 Medical = [value: TextValue],
-                MilitaryAward = [value: MilitaryAwardType],
-                MilitaryDischarge = [value: MilitaryDischargeType],
-                MilitaryDraftRegistration,
-                MilitaryInduction,
-                MilitaryService = [value: MilitaryServiceType],
+                MilitaryAward = [value: MilitaryAwardType] (display = "Military Award"),
+                MilitaryDischarge = [value: MilitaryDischargeType] (display = "Military Discharge"),
+                MilitaryDraftRegistration (display = "Military Draft Registration"),
+                MilitaryInduction (display = "Military Induction"),
+                MilitaryService = [value: MilitaryServiceType] (display = "Military Service"),
                 Mission = [value: Group],
-                MoveFrom,
-                MoveTo,
-                MultipleBirth = [value: u64],
-                NationalId = [value: TextValue],
+                MoveFrom (display = "Move from"),
+                MoveTo (display = "Move to"),
+                /// Indicates that this person was born as a set (eg, twins, triplets, etc)
+                MultipleBirth = [value: u64] (display = "Multiple Birth"),
+                /// Any form of national identification, eg a  Social Security Number.
+                NationalId = [value: TextValue] (display = "National ID"),
                 Nationality = [value: NationalityType],
                 Naturalization = [value: NationalityType],
-                NumberOfChildren = [value: u64],
-                NumberOfMarriages = [value: u64],
+                /// How many children this person gave birth to or fathered.
+                NumberOfChildren = [value: u64] (display = "Number of Children"),
+                NumberOfMarriages = [value: u64] (display = "Number of Marriages"),
                 Obituary,
-                OfficialPosition = [value: OfficialPositionType],
+                OfficialPosition = [value: OfficialPositionType] (display = "Official Position"),
                 Occupation = [value: OccupationType],
                 Ordination = [value: OfficialPositionType],
                 Pardon,
-                PhysicalDescription = [value: TextValue],
+                PhysicalDescription = [value: TextValue] (display = "Physical Description"),
                 Probate,
                 Property = [value: TextValue],
                 Race = [value: RaceType],
@@ -473,50 +505,55 @@ fn main() {
                 Residence,
                 Retirement,
                 Stillbirth,
-                TaxAssessment,
+                TaxAssessment (display = "Tax Assessment"),
                 Tribe = [value: TribeType],
                 Will,
                 Visit,
                 Yahrzeit
             },
 
-            CoupleFact {
+            CoupleFact (display = "Couple Fact Type") {
                 Annulment,
-                CommonLawMarriage,
-                CivilUnion,
+                CommonLawMarriage (display = "Common-law Marriage"),
+                CivilUnion (display = "Civil Union"),
                 Divorce,
-                DivorceFiling,
-                DomesticPartnership,
+                DivorceFiling (display = "Divorce Filing"),
+                DomesticPartnership (display = "Domestic Partnership"),
                 Engagement,
                 Marriage,
-                MarriageBanns,
-                MarriageContract,
-                MarriageLicense,
-                MarriageNotice,
-                NumberOfChildren = [value: u64],
+                MarriageBanns (display = "Marriage Banns"),
+                MarriageContract = [value: TextValue] (display = "Marriage Contract"),
+                MarriageLicense (display = "Marriage License"),
+                MarriageNotice (display = "Marriage Notice"),
+                /// How many children this couple had.
+                NumberOfChildren = [value: u64] (display = "Number of Children"),
                 Separation
             },
 
-            ParentChildFact {
-                AdoptiveParent,
-                BiologicalParent,
-                ChildOrder = [value: u64],
-                EnteringHeir,
-                ExitingHeir,
-                FosterParent,
-                GuardianParent,
-                StepParent,
-                SociologicalParent,
-                SurrogateParent
+            ParentChildFact (display = "Parent/Child Fact Type") {
+                AdoptiveParent (display = "Adoptive Parent"),
+                BiologicalParent (default, display = "Biological Parent"),
+                /// What number child this was born to the parent.
+                ChildOrder = [value: u64] (display = "Child Order"),
+                /// An entering heir is received from another parent as an "exiting heir" for designation of inheritance.
+                EnteringHeir (display = "Entering Heir"),
+                /// An exiting heir is given as an "entering heir" to another parent for designation of inheritance.
+                ExitingHeir (display = "Exiting Heir"),
+                FosterParent (display = "Foster Parent"),
+                GuardianParent (display = "Guardian"),
+                StepParent (display = "Step-parent"),
+                /// Indicates a sociological relationship between a parent and child which is not biological or legal.
+                SociologicalParent (display = "Sociological/Generic Parent"),
+                SurrogateParent (display = "Surrogate Parent")
             }
         }
 
-        type FactValue {
+        type FactValue (display = "Fact Value Type") {
             Gender {
                 Male, Female, Intersex
             },
-            MaritalStatus {
-                Single, Married, Divorced, Widowed, Separated, DomesticPartnership
+            MaritalStatus (display = "Marital Status") {
+                Single, Married, Divorced, Widowed, Separated, DomesticPartnership (display = "Domestic Partnership")
             },
             Ethnicity {},
             Nationality {},
@@ -527,14 +564,15 @@ fn main() {
             Caste {},
             Branch {},
             Award {},
-            MilitaryAward {},
-            MilitaryDischarge {
+            MilitaryAward (display = "Military Award") {},
+            MilitaryDischarge (display = "Military Discharge") {
                 Honorable, Dishonorable, General, Medical
             },
-            MilitaryService {},
-            OfficialPosition {},
+            MilitaryService (display = "Military Service") {},
+            OfficialPosition (display = "Official Position") {},
             Transport {},
-            Religion {}
+            Religion {},
+            FactCause (display = "Fact Cause") {}
         }
 
         entity Address {
