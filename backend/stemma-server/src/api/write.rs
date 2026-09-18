@@ -8,7 +8,7 @@ use crate::api::{AppError, IntoApiResult};
 use crate::objects::{self, FieldPatch};
 use crate::schema;
 use crate::AppState;
-use anyhow::anyhow;
+use anyhow::{anyhow, Context};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -21,15 +21,24 @@ pub async fn create_object(
     Path(entity): Path<String>,
     Json(payload): Json<Json_>,
 ) -> Result<Json<Json_>, AppError> {
-    if !schema::entity_exists(&state.db, &entity).await.internal()? {
+    let ctx = || format!("create_object: failed to create a new '{entity}'");
+
+    if !schema::entity_exists(&state.db, &entity)
+        .await
+        .with_context(ctx)
+        .internal()?
+    {
         return Err(AppError {
             status: StatusCode::NOT_FOUND,
-            error: anyhow!("unknown entity `{entity}`"),
+            error: anyhow!("'{entity}' is not a known entity type").context(ctx()),
         });
     }
+
     let node_id = objects::create_instance(&state.db, &entity, &payload)
         .await
+        .with_context(ctx)
         .with_status(StatusCode::BAD_REQUEST)?;
+
     Ok(Json(json!({ "_ref": node_id })))
 }
 
@@ -47,22 +56,27 @@ pub async fn patch_field(
     if !schema::entity_exists(&state.db, &entity).await.internal()? {
         return Err(AppError {
             status: StatusCode::NOT_FOUND,
-            error: anyhow!("unknown entity `{entity}`"),
+            error: anyhow!("patch_field: '{entity}' is not a known entity type"),
         });
     }
     let node = schema::resolve(&state.db, &entity, &identifier)
         .await
+        .with_context(|| format!("patch_field: failed to find '{entity}' '{identifier}'"))
         .with_status(StatusCode::NOT_FOUND)?;
 
-    let fields = schema::entity_fields(&state.db, &entity).await.internal()?;
+    let fields = schema::entity_fields(&state.db, &entity)
+        .await
+        .with_context(|| format!("patch_field: failed to read the fields of '{entity}'"))
+        .internal()?;
     let def = fields
         .iter()
         .find(|f| f.name == field)
-        .ok_or_else(|| anyhow!("`{entity}` has no field `{field}`"))
+        .ok_or_else(|| anyhow!("patch_field: '{entity}' has no field '{field}'"))
         .with_status(StatusCode::BAD_REQUEST)?;
 
     objects::apply_patch(&state.db, node.id, def, &patch)
         .await
+        .with_context(|| format!("patch_field: failed to update '{field}' on '{entity}'"))
         .with_status(StatusCode::BAD_REQUEST)?;
     Ok(Json(json!({ "ok": true })))
 }
