@@ -6,157 +6,244 @@
 
 /// # Declarations
 ///
-/// What follows is nothing more than a run of `type`, `entity`, and
-/// `edge` declarations, given one after another.
+/// What follows is nothing more than a run of `scalar`, `type`, `entity`,
+/// `edge`, and `trigger` declarations, given one after another.
 ///
 /// ```ignore
 /// scheme!(
+///     scalar LanguageTag = "bcp47" (display = "Language Tag")
+///
 ///     type EventRole {
 ///         Principal, Participant, Official, Witness
 ///     }
 ///
 ///     /// A person, organisation, or software acting on genealogical data.
 ///     entity Agent {
-///         identifiers: [Identifier] ref,
+///         identifiers: [Identifier] identify,
 ///         name: String opt,
 ///     }
+///
+///     trigger PARTICIPANT_IN via EventRole
 /// );
 /// ```
 ///
-/// Every one of the three kinds may be preceded by a doc comment
-/// (`///`), which is thereby taken as its `description` — and this,
-/// rather than the meta block below, is the preferred manner of
-/// furnishing one — and by an optional `(key = "value", flag, ...)`
-/// block trailing the name, for whatever else wants saying (at present:
-/// `display`, and the bare `exhaustive` flag, the latter permitted on
-/// `type` alone). Where a `description` is set explicitly in such a
-/// block, it is to prevail over any doc comment given on the same item.
+/// Every declaration may be preceded by a doc comment (`///`), which is
+/// thereby taken as its `description` (this, rather than the meta block
+/// below, is the preferred manner of furnishing one), and, where the kind
+/// of declaration allows one, by a trailing `(key = "value", flag, ...)`
+/// block for whatever else wants saying (at present: `display` on a
+/// `scalar`, the bare `exhaustive` flag or `default` flag on a `type` or
+/// one of its variants, and `kind` on an `on`-form `trigger`). Where a
+/// `description` is set explicitly in such a block, it is to prevail
+/// over any doc comment given on the same item.
+///
+/// # `scalar`
+///
+/// Declares a single leaf value type, in the form `scalar Name =
+/// "format"`. A field naming `Name` is thereby resolved to a
+/// `:SchemeScalar` node carrying that `format` string, which a client or
+/// server may consult when it wants to validate or render the field's
+/// value: a `"date"` scalar might be checked against a calendar, a
+/// `"uri"` scalar against a URI grammar, and so on.
+///
+/// A scalar's `name` need bear no relation whatsoever to any Rust type.
+/// Nothing here ever constructs a `Name` at the Rust level, or expects
+/// one to exist; a scalar exists purely so that a field may be given a
+/// format worth naming, and the choice of name is the schema author's
+/// alone (`scalar Coordinates = "point"` is exactly as legitimate as
+/// `scalar String = "string"`, and no more privileged for happening to
+/// share a name with a real Rust type).
+///
+/// A scalar may carry an optional `(display = "...")` in its meta block,
+/// giving a human-facing label distinct from its schema name, and, as
+/// with any other declaration, a `///` doc comment furnishing its
+/// `description`.
 ///
 /// # `type`
 ///
 /// Sets out a vocabulary of variants to be entered into the schema
-/// graph. The body is a comma-separated list of variants, of which
-/// there are three kinds:
+/// graph. The body is a comma-separated list of variants, of which there
+/// are three kinds:
 ///
-/// - `Name` — a bare variant, carrying nothing.
-/// - `Name = [field: RustType, ...]` — a struct-style variant, bearing
-///   named fields of whatever Rust type one likes (tuples, generics,
-///   and so on).
-/// - `Name = [RustType, ...]` — a tuple-style variant, bearing one or
-///   more unnamed fields taken in order. A variant's fields are to be
-///   uniformly named or uniformly positional; to mingle the two within
-///   one variant (`[a: A, B]`) is a hard panic at generation time,
-///   there being no principled way of telling whether the bare entry
-///   was meant as a name or a type.
-/// - `Name { ... }` — a group variant: a nested vocabulary, entered
-///   into the schema graph as a child type (and this recursively, to
-///   whatever depth is wanted).
+/// - `Name`: a bare variant, carrying nothing.
+/// - `Name = [field: TypeName, ...]`: a struct-style variant, bearing
+///   named fields.
+/// - `Name = [TypeName, ...]`: a tuple-style variant, bearing one or
+///   more unnamed fields, taken in order.
+/// - `Name { ... }`: a group variant, a nested vocabulary entered into
+///   the schema graph as a child type (and this recursively, to whatever
+///   depth is wanted).
 ///
-/// A variant may carry its own doc comment or `(meta)` block, exactly
-/// as a top-level declaration may.
+/// A variant's field list is to be uniformly named or uniformly
+/// positional; to mingle the two within one variant (`[a: A, B]`) is a
+/// hard panic at generation time, there being no principled way of
+/// telling whether the bare entry was meant as a name or a type.
 ///
-/// Unless marked `(exhaustive)`, every generated type is given an
-/// automatic catch-all `Other` variant in the schema graph, against
-/// those values for which the vocabulary as yet has no named place.
+/// A variant may carry its own doc comment or `(meta)` block, exactly as
+/// a top-level declaration may, and this block may carry the bare
+/// `default` flag, as in `Primary(default)`, marking that variant (or
+/// group) as the one a consumer should fall back to when none is
+/// otherwise given. This is recorded on the `HAS_TYPE` relationship
+/// joining the variant to its parent, not on the variant's own node,
+/// since a variant's "default-ness" is a property of its place *under
+/// that particular parent*, not of the variant itself. At most one
+/// child of a given parent may be marked `default`; marking two is a
+/// hard panic at generation time. At most one field per `entity`/`edge`
+/// may itself be marked `identify`, and identify markers are described
+/// fully below, under `entity` and `edge`.
+///
+/// A `type` may also carry the bare `exhaustive` flag. Generation does
+/// nothing further with it; no automatic catch-all variant is ever
+/// inserted, exhaustive or not. It is recorded purely as a property on
+/// the type's own `SchemeType` node, for whatever later consumes the
+/// schema graph to act on (an API validator deciding whether to accept
+/// an unrecognised variant name, say).
 ///
 /// # `entity` and `edge`
 ///
 /// Both describe a node of the schema graph, together with its fields,
 /// and both are generated in exactly the same manner. `edge` exists
-/// solely to tell a reader "this is here to annotate a connection
-/// between two things, and is not meant to be looked up on its own
-/// account" (compare `Relationship` against an `EventRole`-style edge
-/// in the domain model, for the distinction this is meant to draw).
+/// solely to say "this is here to annotate a connection between two
+/// things, and is not meant to be looked up on its own account" (compare
+/// `Relationship` against an `EventRole`-style edge in the domain model,
+/// for the distinction this is meant to draw). Only an `edge` may name a
+/// field `kind`, for the reason given below.
+///
 /// The body is a comma-separated list of `name: Type [modifiers]`
 /// fields:
 ///
-/// | DSL                          | Meaning                              |
-/// |-------------------------------|---------------------------------------|
-/// | `field: Type`                 | required, single-valued               |
-/// | `field: Type opt`             | optional, single-valued                |
-/// | `field: Type ref`             | required, resolvable reference         |
-/// | `field: Type ref opt`         | optional, resolvable reference          |
-/// | `field: [Type]`               | required, multi-valued (non-empty)     |
-/// | `field: [Type] opt`           | optional, multi-valued                 |
-/// | `field: [Type] ref`           | required, resolvable multi-reference    |
-/// | `field: [Type] ref opt`       | optional, resolvable multi-reference    |
-/// | `field: Type via Edge`        | resolvable reference, annotated by an edge |
-/// | `field: Type via Edge opt`    | as above, optional                     |
-/// | `field: [Type] via Edge`      | resolvable multi-reference via an edge  |
-/// | `field: [Type] via Edge opt`  | as above, optional                     |
+/// | DSL                          | Meaning                            |
+/// |-------------------------------|-------------------------------------|
+/// | `field: Type`                 | required, single-valued             |
+/// | `field: Type opt`             | optional, single-valued              |
+/// | `field: [Type]`               | required, multi-valued (non-empty)   |
+/// | `field: [Type] opt`           | optional, multi-valued               |
+/// | `field: Type via Edge`        | a reference to `Type`, mediated by `Edge` |
+/// | `field: Type via Edge opt`    | as above, optional                  |
+/// | `field: [Type] via Edge`      | a multi-valued reference via an edge |
+/// | `field: [Type] via Edge opt`  | as above, optional                  |
 ///
-/// `identifiers` is granted no special standing — it goes into the
-/// schema graph exactly as any other field would, and nothing here
-/// treats it otherwise.
+/// `Type` is always a single, bare name. There is no generic or tuple
+/// syntax in field position; a value that would once have been written
+/// `(usize, usize)` is better given its own `scalar`, as `Point`, say.
 ///
-/// `inherit` marks a `ref` field as invariably loaded, i.e. required.
-/// Its one remaining effect is upon the Cypher emitted: an `inherit
-/// ref` field yields an `INHERITS_FROM` relationship, where an
-/// ordinary field would yield `HAS_FIELD`.
+/// A field's target resolves in this order: first to a declared `entity`
+/// or `edge`, failing that to a declared `type`, and failing both, to a
+/// declared `scalar`. A name matching none of these is a hard panic at
+/// generation time; there is no catch-all left for it to fall through
+/// to.
 ///
-/// `via EdgeName` signifies that a field is not a plain reference to
-/// `Type`, but a reference to `Type` *by way of* `EdgeName` — which
-/// carries whatever is true of that particular connection (a role, a
-/// date, and so forth), and has no standing of its own in the
-/// vocabulary. `via` carries `ref` with it; one writes `field: Type
-/// via Edge`, never `field: Type ref via Edge`. Should two
-/// structurally distinct `via` fields of the same name collide
-/// elsewhere in the schema, this is a hard panic at generation time,
-/// and no mere defect to be silently absorbed.
+/// `identify` marks the one field, if any, through which an instance's
+/// identity is to be found. At most one field per `entity`/`edge` may
+/// carry it, and it may never be combined with `opt`: an identify field
+/// is, by what it means, always there. It may be marked on a field of
+/// any shape, entity, list of entities, or scalar alike, and the
+/// intended use is a chain of them: `Person.subject identify` says "an
+/// instance's identity is to be found by way of its `subject`",
+/// `Subject.identifiers identify` says the same of `identifiers`, and
+/// `Identifier.value identify` marks the scalar at the very end of that
+/// chain as the identity value itself.
 ///
-/// Where the thing being modelled has a standing of its own —
-/// something worth citing a source for, or referring to independently,
-/// rather than metadata confined to a single connection — it is better
-/// made a plain entity, and referred to by an ordinary (non-`via`)
-/// `ref` field from each side (`Relationship`, within the domain
-/// model, furnishes the worked example).
+/// `kind` marks the one field, if any, that discriminates what an
+/// `edge` instance actually represents (`EventRole.type`, choosing
+/// between `Principal`, `Witness`, and so on). It is legal only inside
+/// an `edge`'s own body; a `kind` field on a plain `entity` is a hard
+/// panic, there being no cross-entity search for a `trigger` to expose
+/// it through. At most one field per edge may carry it, and, unlike
+/// `identify`, it may be `opt`. Its target must itself resolve to a
+/// declared `type`.
+///
+/// `via EdgeName` says that a field is not a plain reference to `Type`,
+/// but a reference to `Type` by way of `EdgeName`, which carries
+/// whatever is true of that particular connection (a role, a date, and
+/// so forth), and has no standing of its own in the vocabulary. Every
+/// `edge` named this way may be reached through one field only, anywhere
+/// in the whole `scheme!` invocation; a second field naming the same
+/// edge in a `via` is a hard panic, there being no longer any way to say
+/// which of the two the edge's endpoints actually belong to. Where the
+/// thing being modelled has a standing of its own, something worth
+/// citing a source for, or referring to independently, rather than
+/// metadata confined to a single connection, it is better made a plain
+/// entity, and referred to by an ordinary (non-`via`) field from each
+/// side (`Relationship`, in the domain model, furnishes the worked
+/// example).
+///
+/// A scalar-valued field may carry `generate("name")`, saying that, on
+/// creation, a value absent from the client's payload is to be filled
+/// in by whatever generator `"name"` names (`generate("uuid")`, say).
+/// `generate` is meaningless on anything but a scalar field, and is a
+/// hard panic elsewhere.
+///
+/// # `trigger`
+///
+/// A `trigger` declares nothing new about any entity, edge, or type; it
+/// says, of a connection already expressed elsewhere in the schema, "and
+/// this connection is worth naming for search." It comes in two shapes.
+///
+/// `trigger LABEL via EdgeName` names a connection already made by some
+/// field's `via EdgeName`. Since an edge may be reached through one
+/// field only, that field, and hence the connection's two endpoints,
+/// need not be, and must not be, restated: the field that owns
+/// `EdgeName` gives the "from" side, that field's own resolved type
+/// gives the "to" side, and, if `EdgeName` marks one of its own fields
+/// `kind`, that field's own name and type give the trigger a filterable
+/// discriminant, recorded as a `HAS_KIND` relationship from the trigger
+/// to that type, carrying the discriminating field's own camelCase name
+/// as a `property`.
+///
+/// `trigger LABEL on Entity from field1 to field2` names a connection
+/// made directly by two of `Entity`'s own fields, neither of them a
+/// `via` field (`Relationship`'s `person1`/`person2` pairing is the
+/// worked example: there is no edge entity standing between them, so
+/// the fields must be named explicitly). It is a hard panic for either
+/// field to not exist on `Entity`, to be a `via` field, or to not
+/// resolve to a declared entity or type; and, as with the `via` form, at
+/// most one `trigger` may claim a given `(Entity, field1, field2)`
+/// triple. Since there is no edge here for a `kind`-marked field to live
+/// on, this form may instead carry an explicit `(kind = TypeName)` in
+/// its own meta block, naming the `type` that discriminates the
+/// connection directly. `TypeName` must itself resolve to a declared
+/// `type`; where some field of `Entity` happens to hold that very type,
+/// that field's camelCase name is recorded as the `HAS_KIND` edge's
+/// `property`, exactly as in the `via` form, and where none does, the
+/// `HAS_KIND` edge is still recorded, simply without a `property`.
+///
+/// A `trigger`'s `LABEL` is recorded exactly as written; any prefix a
+/// server wants on its native relationships (`X_`, say) is applied
+/// there, not here. `scheme!` itself does nothing further with a
+/// `trigger` beyond recording it as a `:SchemeTrigger` node linked to
+/// whatever it names; assembling an actual multi-hop search out of a set
+/// of these is a separate concern, left to whatever later reads the
+/// schema graph.
 ///
 /// # Cypher Output
 ///
-/// Upon invocation, `scheme!` yields a `String` holding a run of
-/// Cypher queries, sufficient to populate a graph database with the
-/// schema vocabulary. What comes out is divided into six parts:
+/// Upon invocation, `scheme!` yields a `String` holding a run of Cypher
+/// queries, sufficient to populate a graph database with the schema
+/// vocabulary. What comes out is divided into six parts:
 ///
-/// 1. **Scalar definitions** — `:SchemeScalar` nodes for the primitive
-///    types.
-/// 2. **Entity skeletons** — `:SchemeEntity` nodes, one for each
-///    `entity` and `edge` declared.
-/// 3. **Type skeletons** — `:SchemeType` nodes, one for each `type`
+/// 1. **Scalar definitions**: `:SchemeScalar` nodes for every declared
+///    scalar.
+/// 2. **Entity skeletons**: `:SchemeEntity` nodes, one for each `entity`
+///    and `edge` declared.
+/// 3. **Type skeletons**: `:SchemeType` nodes, one for each `type`
 ///    declared and for its variants.
-/// 4. **Type hierarchy** — `HAS_TYPE` relationships, joining parent
-///    types to their child variants.
-/// 5. **Payload fields** — `HAS_FIELD` relationships, from
-///    payload-bearing variants to whatever `SchemeScalar` or
-///    `SchemeEntity` they target.
-/// 6. **Entity fields** — `HAS_FIELD` and `INHERITS_FROM`
-///    relationships, from entities to their field targets and to
-///    whatever they inherit from.
+/// 4. **Entity fields**: `HAS_FIELD` relationships, from entities and
+///    edges to whatever `SchemeScalar`, `SchemeEntity`, or `SchemeType`
+///    they target, and `HAS_TARGET` relationships from a `via` field's
+///    edge to that field's own ultimate target.
+/// 5. **Type hierarchies and payload fields**: `HAS_TYPE` relationships,
+///    joining parent types to their child variants (carrying `default`
+///    where a child is so marked), and `HAS_FIELD` relationships from
+///    payload-bearing variants to whatever they target.
+/// 6. **Triggers**: `:SchemeTrigger` nodes, linked to whatever entity,
+///    edge, and endpoint types each one names, and, where applicable, a
+///    `HAS_KIND` relationship to the type that discriminates it.
 ///
-/// The Cypher thus produced is meant to be run against a fresh graph,
-/// or else idempotently, by way of `MERGE`, against one already
-/// populated — either way it stands as the complete schema vocabulary
-/// of the Stemma domain model.
-///
-/// # Scalars
-///
-/// A field's target resolves, in this order: first to a declared
-/// `entity`/`edge`, failing that to a declared `type`, and failing
-/// both, to a scalar. No whitelist of admissible scalar Rust types is
-/// kept anywhere for this purpose: whatsoever is not among the names
-/// declared as `entity`, `edge`, or `type` within the same `scheme!`
-/// block is taken to be a scalar, and that is the end of the matter. A
-/// `SchemeScalar` node is known by its `format` alone — scalars,
-/// unlike entities and types, carry no separate `name`.
-/// `scalar_format` merely regularises a small number of types whose
-/// Rust spelling is not itself the interesting format (`Vec<u8>`
-/// becomes `"bytes"`, `LanguageTag` becomes `"bcp47"`, `DateRepr`
-/// becomes `"date"`, and so on); every other type — every numeric Rust
-/// type (`u64`, `i32`, `f64`, ...) included, and arbitrary composites
-/// such as `(usize, usize)` besides — keeps its own literal Rust
-/// spelling as its format, so that `u8` and `i64` remain distinct
-/// rather than being lumped as one generic `"integer"`. To add some
-/// type to `scalar_format`'s list is an improvement one may make at
-/// leisure; it is never required to avert a panic.
+/// The Cypher thus produced is meant to be run against a fresh graph, or
+/// else idempotently, by way of `MERGE`, against one already populated,
+/// either way standing as the complete schema vocabulary of the Stemma
+/// domain model.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! scheme {
@@ -166,11 +253,11 @@ macro_rules! scheme {
     }};
 }
 
-/// A convenience for declaring a single, standalone `entity` outside
-/// of a `scheme!` block. Better, where it can be managed, to fold
-/// one's entities into a single `scheme!` call — see its documentation
-/// above — since each separate use of this macro still pays for its
-/// own full `crabtime` invocation.
+/// A convenience for declaring a single, standalone `entity` outside of
+/// a `scheme!` block. Better, where it can be managed, to fold one's
+/// entities into a single `scheme!` call (see its documentation above),
+/// since each separate use of this macro still pays for its own full
+/// `crabtime` invocation.
 #[macro_export]
 #[doc(hidden)]
 macro_rules! entity {
@@ -209,13 +296,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
     // `stringify!` flattens everything down to whitespace-separated text,
     // and so the first order of business is to recover genuine tokens out
-    // of it. Punctuation (`< > [ ] ( ) { } , : = #`) is always split off
-    // into its own token, whatever whitespace surrounds it; string
-    // literals — plain `"..."`, and the raw `r#"..."#` form that
-    // `stringify!` sometimes resorts to for text holding an em dash or a
-    // backtick — are kept whole, as one token apiece. Splitting off
-    // punctuation this way spares everything further down the need to
-    // reckon with however `stringify!` happened to space things.
+    // of it. Punctuation is always split off into its own token, whatever
+    // whitespace surrounds it; string literals, plain `"..."`, and the
+    // raw `r#"..."#` form that `stringify!` sometimes resorts to for text
+    // holding an em dash or a backtick, are kept whole, as one token
+    // apiece.
     fn tokenize(input: &str) -> Vec<String> {
         let chars: Vec<char> = input.chars().collect();
         let n = chars.len();
@@ -239,9 +324,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             // mid-identifier, as with `region`), and only where the
             // hashes give way to `"` rather than a letter (so as not to
             // trample a raw identifier such as `r#type`, dealt with
-            // below). It is folded down into a plain `"..."` token, so
-            // that nothing further on need know raw strings exist at
-            // all.
+            // below).
             if ch == 'r' && current.is_empty() {
                 let mut j = i + 1;
                 let mut hashes = 0usize;
@@ -281,7 +364,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     tokens.push(chars[start..i].iter().collect());
                     continue;
                 }
-                '<' | '>' | '[' | ']' | '(' | ')' | '{' | '}' | ',' | ':' | '=' | '#' => {
+                '[' | ']' | '(' | ')' | '{' | '}' | ',' | ':' | '=' | '#' => {
                     flush!();
                     tokens.push(ch.to_string());
                 }
@@ -293,7 +376,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         flush!();
 
         // `stringify!` renders the raw identifier `r#type` as three
-        // separate tokens — `r`, `#`, `type` — and these are merged back
+        // separate tokens, `r`, `#`, `type`, and these are merged back
         // into one, here.
         let mut merged: Vec<String> = Vec::with_capacity(tokens.len());
         let mut i = 0;
@@ -323,25 +406,18 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     }
 
     /// Escapes text so that it may be embedded within a generated Rust
-    /// string literal. This is wanted because `scheme_generator`'s
-    /// return value is spliced back in as Rust source: the Cypher it
-    /// produces must itself be wrapped up as a Rust string constant, and
-    /// whatever is inside that string — quotes, backslashes, literal
-    /// newlines carried over from a multi-line doc comment — wants
-    /// escaping for that outer Rust literal, and not merely for
-    /// Cypher's sake.
+    /// string literal, since `scheme_generator`'s return value is
+    /// spliced back in as a Rust string constant.
     fn escape_str(s: &str) -> String {
         s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n")
     }
 
     /// Escapes text for embedding within a Cypher string literal.
-    /// Cypher's strings are double-quoted, so it is backslashes and
-    /// double quotes alone that want escaping.
     fn escape_cypher_str(s: &str) -> String {
         s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
     }
 
-    /// Renders a Rust string as a Cypher string literal — or, should it
+    /// Renders a Rust string as a Cypher string literal, or, should it
     /// be empty, as `null`.
     fn cypher_string_literal(s: &str) -> String {
         if s.is_empty() {
@@ -351,13 +427,9 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         }
     }
 
-    /// Turns a Rust field identifier — `snake_case`, and now and again
-    /// `r#`-prefixed where it collides with a keyword, as `r#type` does
-    /// — into the `camelCase` form that Serde actually puts on the wire
-    /// under `#[serde(rename_all = "camelCase")]`. It is applied
-    /// wherever a field's name goes into the schema graph, so that the
-    /// graph carries the same names a consumer of the serialized data
-    /// would see, and not the bare Rust identifier underneath.
+    /// Turns a Rust field identifier, `snake_case`, and now and again
+    /// `r#`-prefixed where it collides with a keyword, into the
+    /// `camelCase` form that a serialized field carries on the wire.
     fn to_camel_case(s: &str) -> String {
         let base = s.strip_prefix("r#").unwrap_or(s);
         let mut result = String::with_capacity(base.len());
@@ -379,8 +451,8 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     }
 
     /// Where `tokens[*i]` amounts to one or more `#[doc = "..."]`
-    /// attributes — the shape `stringify!` gives to `///` comments —
-    /// this consumes them and hands back their text, joined by `\n`;
+    /// attributes, the shape `stringify!` gives to `///` comments, this
+    /// consumes them and hands back their text, joined by `\n`;
     /// otherwise it leaves `*i` as it found it.
     fn consume_doc_comments(tokens: &[String], i: &mut usize) -> Option<String> {
         let mut lines: Vec<String> = Vec::new();
@@ -462,84 +534,28 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         meta
     }
 
-    struct Decl {
-        kind: String,
-        name: String,
-        meta: Vec<(String, String)>,
-        body: Vec<String>,
-    }
-
-    /// Cuts the whole body of a `scheme!` invocation into its individual
-    /// `type`/`entity`/`edge` declarations, each of which may be
-    /// preceded by a doc comment.
-    fn parse_declarations(tokens: &[String]) -> Vec<Decl> {
-        let mut decls = Vec::new();
-        let mut i = 0;
-        while i < tokens.len() {
-            if tokens[i] == "," || tokens[i] == ";" { i += 1; continue; }
-
-            let doc = consume_doc_comments(tokens, &mut i);
-            if i >= tokens.len() { break; }
-
-            let kind = tokens[i].clone();
-            if kind != "entity" && kind != "edge" && kind != "type" {
-                panic!(
-                    "scheme!: expected `entity`, `edge`, or `type`, found `{kind}` \
-                     near token {i} (context: {:?})",
-                    &tokens[i.saturating_sub(3)..(i + 3).min(tokens.len())]
-                );
-            }
-            i += 1;
-
-            let name = tokens.get(i).cloned().unwrap_or_default();
-            i += 1;
-
-            let mut explicit_meta = Vec::new();
-            if i < tokens.len() && tokens[i] == "(" {
-                let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
-                explicit_meta = parse_meta_tokens(&meta_tokens);
-            }
-            let meta = merge_description(doc, explicit_meta);
-
-            let body = if i < tokens.len() && tokens[i] == "{" {
-                collect_balanced(tokens, &mut i, "{", "}")
-            } else {
-                Vec::new()
-            };
-
-            decls.push(Decl { kind, name, meta, body });
-        }
-        decls
-    }
-
     // =========================================================================
-    // Entity/edge field parsing
+    // Field parsing
     // =========================================================================
 
     #[derive(Debug, Clone)]
-    struct Field {
+    struct FieldDecl {
         name: String,
-        /// For an ordinary field, this is simply the field's type. For a
-        /// `via` field, it is the *target's* type instead — `via` does
-        /// not push this aside, but sets a second type (`via_edge`)
-        /// beside it.
         core: String,
         is_vec: bool,
-        is_ref: bool,
         is_opt: bool,
-        is_inherit: bool,
+        is_identify: bool,
+        is_kind: bool,
         via_edge: Option<String>,
-        /// This field's own doc comment, where it has one — the
-        /// `/// ...` sitting directly above it in the entity/edge body.
+        generate: Option<String>,
         description: Option<String>,
     }
 
     /// Parses an entity/edge body already broken into tokens: a
-    /// comma-separated run of `name: [Type] modifiers` fields, the
-    /// modifiers on offer being `ref`, `opt`, `inherit`, and `via
-    /// EdgeName`. `via` carries `ref` along with it, whether or not
-    /// `ref` is also written out.
-    fn parse_entity_fields(tokens: &[String]) -> Vec<Field> {
+    /// comma-separated run of `name: [Type] modifiers` fields. `Type` is
+    /// always a single, bare token; there is no generic or tuple syntax
+    /// in field position.
+    fn parse_fields(tokens: &[String]) -> Vec<FieldDecl> {
         let mut fields = Vec::new();
         let mut i = 0;
 
@@ -552,53 +568,75 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
             let field_name = tokens[i].clone();
             i += 1;
-            if i >= tokens.len() || tokens[i] != ":" { continue; }
+            if tokens.get(i).map(|s| s.as_str()) != Some(":") {
+                panic!("scheme!: field `{field_name}` is missing its `:`");
+            }
             i += 1;
 
-            let mut is_vec = false;
-            let mut core_tokens: Vec<String> = Vec::new();
-
-            if i < tokens.len() && tokens[i] == "[" {
-                is_vec = true;
+            let is_vec = tokens.get(i).map(|s| s.as_str()) == Some("[");
+            if is_vec { i += 1; }
+            let core = tokens.get(i)
+                .unwrap_or_else(|| panic!("scheme!: field `{field_name}` is missing its type"))
+                .clone();
+            i += 1;
+            if is_vec {
+                if tokens.get(i).map(|s| s.as_str()) != Some("]") {
+                    panic!("scheme!: field `{field_name}`'s list type is missing its closing `]`");
+                }
                 i += 1;
-                let mut depth = 0usize;
-                while i < tokens.len() {
-                    match tokens[i].as_str() {
-                        "<" => { depth += 1; core_tokens.push(tokens[i].clone()); i += 1; }
-                        ">" => { if depth > 0 { depth -= 1; } core_tokens.push(tokens[i].clone()); i += 1; }
-                        "]" if depth == 0 => { i += 1; break; }
-                        _   => { core_tokens.push(tokens[i].clone()); i += 1; }
-                    }
-                }
-            } else {
-                let mut depth = 0usize;
-                while i < tokens.len() {
-                    match tokens[i].as_str() {
-                        "<" => { depth += 1; core_tokens.push(tokens[i].clone()); i += 1; }
-                        ">" => { if depth > 0 { depth -= 1; } core_tokens.push(tokens[i].clone()); i += 1; }
-                        "," if depth == 0 => break,
-                        _ if depth == 0 && !core_tokens.is_empty() => break,
-                        _ => { core_tokens.push(tokens[i].clone()); i += 1; }
-                    }
-                }
             }
-            let core = core_tokens.join("");
 
-            let mut modifiers: Vec<String> = Vec::new();
+            let mut is_opt = false;
+            let mut is_identify = false;
+            let mut is_kind = false;
+            let mut via_edge: Option<String> = None;
+            let mut generate: Option<String> = None;
+
             while i < tokens.len() && tokens[i] != "," {
-                modifiers.push(tokens[i].clone());
-                i += 1;
+                match tokens[i].as_str() {
+                    "opt" => { is_opt = true; i += 1; }
+                    "identify" => { is_identify = true; i += 1; }
+                    "kind" => { is_kind = true; i += 1; }
+                    "via" => {
+                        i += 1;
+                        let edge = tokens.get(i)
+                            .unwrap_or_else(|| panic!("scheme!: field `{field_name}`'s `via` is missing the edge it names"))
+                            .clone();
+                        i += 1;
+                        via_edge = Some(edge);
+                    }
+                    "generate" => {
+                        i += 1;
+                        if tokens.get(i).map(|s| s.as_str()) != Some("(") {
+                            panic!("scheme!: field `{field_name}`'s `generate` needs a parenthesised generator name, as in `generate(\"uuid\")`");
+                        }
+                        i += 1;
+                        let name = unquote(
+                            tokens.get(i).unwrap_or_else(|| panic!("scheme!: field `{field_name}`'s `generate` is missing a generator name"))
+                        );
+                        i += 1;
+                        if tokens.get(i).map(|s| s.as_str()) != Some(")") {
+                            panic!("scheme!: field `{field_name}`'s `generate` is missing its closing `)`");
+                        }
+                        i += 1;
+                        generate = Some(name);
+                    }
+                    "ref" | "inherit" => panic!(
+                        "scheme!: field `{field_name}` uses `{}`, which is no longer part of the grammar; \
+                         a field's target is resolved by name alone, and an identity chain is expressed with `identify`",
+                        tokens[i]
+                    ),
+                    other => panic!("scheme!: field `{field_name}` has an unrecognised modifier `{other}`"),
+                }
             }
 
-            let is_opt  = modifiers.iter().any(|m| m == "opt");
-            let is_inherit = modifiers.iter().any(|m| m == "inherit");
-            let via_edge = modifiers.iter()
-                .position(|m| m == "via")
-                .and_then(|pos| modifiers.get(pos + 1))
-                .cloned();
-            let is_ref = via_edge.is_some() || modifiers.iter().any(|m| m == "ref");
+            if is_identify && is_opt {
+                panic!("scheme!: field `{field_name}` marks `identify` and `opt` together; an identify field is always required");
+            }
 
-            fields.push(Field { name: field_name, core, is_vec, is_ref, is_opt, is_inherit, via_edge, description });
+            fields.push(FieldDecl {
+                name: field_name, core, is_vec, is_opt, is_identify, is_kind, via_edge, generate, description,
+            });
         }
 
         fields
@@ -611,9 +649,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     #[derive(Debug, Clone)]
     enum VariantFields {
         Unit,
-        /// Payload fields in struct style: `(field name, type)` pairs.
         Struct(Vec<(String, String)>),
-        /// Payload fields in tuple style: bare types, taken in order.
         Tuple(Vec<String>),
     }
 
@@ -631,24 +667,29 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         },
     }
 
-    /// Takes a variant's field list, already stripped of its enclosing
-    /// `[...]`, and splits it into top-level comma-separated groups
-    /// (mindful of `<...>` nesting), then sorts each group as `name:
-    /// Type` (struct-style) or bare `Type` (tuple-style). To mix the two
-    /// within a single variant is a hard panic, as `scheme!`'s grammar
-    /// requires.
+    /// A variant or group's own name and meta, regardless of which of
+    /// the two it is; used wherever the two need handling uniformly
+    /// (default-uniqueness checking, chiefly).
+    fn variant_name_and_meta(v: &VariantInfo) -> (&str, &[(String, String)]) {
+        match v {
+            VariantInfo::Variant { name, meta, .. } => (name.as_str(), meta.as_slice()),
+            VariantInfo::Group { name, meta, .. } => (name.as_str(), meta.as_slice()),
+        }
+    }
+
+    /// Splits a variant's field list, already stripped of its enclosing
+    /// `[...]`, into top-level comma-separated groups, then sorts each
+    /// as `name: Type` (struct-style) or bare `Type` (tuple-style).
+    /// Since a type is always a single token, no nesting is possible
+    /// within a group, and none is tracked.
     fn parse_variant_field_list(tokens: &[String], variant_name: &str) -> VariantFields {
         let mut groups: Vec<Vec<String>> = Vec::new();
         let mut current: Vec<String> = Vec::new();
-        let mut depth = 0usize;
         for t in tokens {
-            match t.as_str() {
-                "<" | "(" | "[" => { depth += 1; current.push(t.clone()); }
-                ">" | ")" | "]" => { if depth > 0 { depth -= 1; } current.push(t.clone()); }
-                "," if depth == 0 => {
-                    if !current.is_empty() { groups.push(std::mem::take(&mut current)); }
-                }
-                _ => current.push(t.clone()),
+            if t == "," {
+                if !current.is_empty() { groups.push(std::mem::take(&mut current)); }
+            } else {
+                current.push(t.clone());
             }
         }
         if !current.is_empty() { groups.push(current); }
@@ -656,28 +697,32 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         let mut struct_fields = Vec::new();
         let mut tuple_fields = Vec::new();
         for g in &groups {
-            if g.len() > 1 && g[1] == ":" {
-                struct_fields.push((g[0].clone(), g[2..].join("")));
+            if g.len() == 3 && g[1] == ":" {
+                struct_fields.push((g[0].clone(), g[2].clone()));
+            } else if g.len() == 1 {
+                tuple_fields.push(g[0].clone());
             } else {
-                tuple_fields.push(g.join(""));
+                panic!("scheme!: variant `{variant_name}` has a malformed field, expected `name: Type` or a bare `Type`");
             }
         }
 
         match (struct_fields.is_empty(), tuple_fields.is_empty()) {
             (false, false) => panic!(
-                "scheme!: variant `{variant_name}` mingles named and positional \
-                 fields within a single field list — a variant's field list \
-                 must be uniformly named or uniformly positional"
+                "scheme!: variant `{variant_name}` mingles named and positional fields within a single field list; \
+                 a variant's field list must be uniformly named or uniformly positional"
             ),
             (false, true) => VariantFields::Struct(struct_fields),
             _ => VariantFields::Tuple(tuple_fields),
         }
     }
 
-    /// Parses the body of a `type` block into its variants — bare
+    /// Parses the body of a `type` block into its variants, bare
     /// (`Name`), payload-carrying (`Name = [...]`), or a nested group
-    /// (`Name { ... }`); the full grammar is set out above, under
-    /// `scheme!`.
+    /// (`Name { ... }`). Also enforces, over this one sibling list (and
+    /// so, by recursion, over every nested `Group`'s own body too), that
+    /// at most one child is marked `default`: two defaults under the
+    /// same parent is a hard panic at generation time, there being no
+    /// principled way to say which a consumer ought to fall back to.
     fn parse_variant_list(tokens: &[String]) -> Vec<VariantInfo> {
         let mut variants = Vec::new();
         let mut i = 0;
@@ -710,358 +755,407 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 variants.push(VariantInfo::Variant { name, meta, fields: VariantFields::Unit });
             }
         }
+
+        let default_names: Vec<&str> = variants.iter()
+            .filter_map(|v| {
+                let (name, meta) = variant_name_and_meta(v);
+                let is_default = meta_map(meta).get("default").map(|&x| x == "true").unwrap_or(false);
+                is_default.then_some(name)
+            })
+            .collect();
+        if default_names.len() > 1 {
+            panic!(
+                "scheme!: {:?} are all marked `default` under the same parent; \
+                 at most one child of a given type may be the default",
+                default_names
+            );
+        }
+
         variants
     }
 
     // =========================================================================
-    // Cypher-specific helpers
+    // Top-level declarations
     // =========================================================================
 
-    /// A small handful of scalar types are, by their literal Rust names,
-    /// established and curated enough to be worth a stable `name` in
-    /// the schema graph — matching the nodes already seeded in section
-    /// 1 — rather than being handled as some unrecognised type met with
-    /// by chance. Gives back `(name, format)`. The names follow the
-    /// same PascalCase convention as `SchemeEntity`/`SchemeType` names
-    /// do — which is to say, the declared Rust identifier, verbatim —
-    /// rather than the camelCase kept for *field* names by
-    /// `to_camel_case`: for most of these the name simply *is* the Rust
-    /// type's name (`String`, `LanguageTag`, `DateRepr`, `Timestamp`);
-    /// `Vec<u8>` and `Uri<String>` are given the PascalCase names
-    /// `Bytes` and `Uri` instead, their generic Rust spelling being no
-    /// use as a graph identifier as it stands.
-    ///
-    /// Left out on purpose: `u64`, `usize`, `i64`, `i32`, `u32`, `u8`,
-    /// `f64`, `f32`. An earlier draft of this macro swept every integer
-    /// type into one generic `"integer"` scalar, and every float into
-    /// `"decimal"` — which erases just the distinction a reader of the
-    /// schema graph would want kept (a `u8` is not the same thing as an
-    /// `i64`, whatever the graph might otherwise suggest). These types,
-    /// and anything else this list does not name, fall instead to
-    /// `FieldTarget::AnonymousScalar` — see the doc comment given
-    /// there.
-    fn known_scalar(type_name: &str) -> Option<(&'static str, &'static str)> {
-        match type_name {
-            "String" => Some(("string", "string")),
-            "Vec<u8>" => Some(("bytes", "bytes")),
-            "Uri<String>" => Some(("uri", "uri")),
-            "LanguageTag" => Some(("LanguageTag", "bcp47")),
-            "DateRepr" => Some(("date", "date")),
-            "Timestamp" => Some(("timestamp", "epoch")),
-            _ => None,
-        }
+    struct ScalarDecl {
+        name: String,
+        format: String,
+        meta: Vec<(String, String)>,
     }
 
+    struct EntityDecl {
+        is_edge: bool,
+        name: String,
+        meta: Vec<(String, String)>,
+        fields: Vec<FieldDecl>,
+    }
+
+    struct TypeDecl {
+        name: String,
+        meta: Vec<(String, String)>,
+        body: Vec<String>,
+    }
+
+    enum TriggerDecl {
+        Via { label: String, edge: String },
+        On { label: String, entity: String, from_field: String, to_field: String, kind: Option<String> },
+    }
+
+    struct Declarations {
+        scalars: Vec<ScalarDecl>,
+        entities: Vec<EntityDecl>,
+        types: Vec<TypeDecl>,
+        triggers: Vec<TriggerDecl>,
+    }
+
+    /// Walks the whole of a `scheme!` invocation's tokens, dispatching
+    /// each declaration to its own parser by its leading keyword.
+    /// Fields are parsed for an `entity`/`edge` right here, so that the
+    /// per-entity `identify`/`kind` cardinality rules below can be
+    /// checked once, immediately, rather than deferred to Cypher
+    /// generation.
+    fn parse_declarations(tokens: &[String]) -> Declarations {
+        let mut decls = Declarations {
+            scalars: Vec::new(),
+            entities: Vec::new(),
+            types: Vec::new(),
+            triggers: Vec::new(),
+        };
+        let mut i = 0;
+
+        while i < tokens.len() {
+            if tokens[i] == "," || tokens[i] == ";" { i += 1; continue; }
+
+            let doc = consume_doc_comments(tokens, &mut i);
+            if i >= tokens.len() { break; }
+            if tokens[i] == "," { i += 1; continue; }
+
+            let keyword = tokens[i].clone();
+            i += 1;
+
+            match keyword.as_str() {
+                "scalar" => {
+                    let name = tokens.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                    if tokens.get(i).map(|s| s.as_str()) != Some("=") {
+                        panic!("scheme!: scalar `{name}` needs `= \"format\"`");
+                    }
+                    i += 1;
+                    let format = unquote(
+                        tokens.get(i).unwrap_or_else(|| panic!("scheme!: scalar `{name}` is missing its format string"))
+                    );
+                    i += 1;
+                    let mut explicit_meta = Vec::new();
+                    if tokens.get(i).map(|s| s.as_str()) == Some("(") {
+                        let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
+                        explicit_meta = parse_meta_tokens(&meta_tokens);
+                    }
+                    let meta = merge_description(doc, explicit_meta);
+                    decls.scalars.push(ScalarDecl { name, format, meta });
+                }
+                "entity" | "edge" => {
+                    let is_edge = keyword == "edge";
+                    let name = tokens.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                    let mut explicit_meta = Vec::new();
+                    if tokens.get(i).map(|s| s.as_str()) == Some("(") {
+                        let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
+                        explicit_meta = parse_meta_tokens(&meta_tokens);
+                    }
+                    let meta = merge_description(doc, explicit_meta);
+                    let body = if tokens.get(i).map(|s| s.as_str()) == Some("{") {
+                        collect_balanced(tokens, &mut i, "{", "}")
+                    } else {
+                        Vec::new()
+                    };
+
+                    let fields = parse_fields(&body);
+
+                    let kind_count = fields.iter().filter(|f| f.is_kind).count();
+                    if kind_count > 1 {
+                        panic!("scheme!: `{name}` marks more than one field `kind`; an edge can have only one discriminant");
+                    }
+                    if !is_edge {
+                        if let Some(f) = fields.iter().find(|f| f.is_kind) {
+                            panic!(
+                                "scheme!: field `{}` on `{name}` marks `kind`, but `kind` only makes sense on an edge's own discriminant field",
+                                f.name
+                            );
+                        }
+                    }
+                    let identify_count = fields.iter().filter(|f| f.is_identify).count();
+                    if identify_count > 1 {
+                        panic!("scheme!: `{name}` marks more than one field `identify`; an entity can have only one identity path");
+                    }
+
+                    decls.entities.push(EntityDecl { is_edge, name, meta, fields });
+                }
+                "type" => {
+                    let name = tokens.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                    let mut explicit_meta = Vec::new();
+                    if tokens.get(i).map(|s| s.as_str()) == Some("(") {
+                        let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
+                        explicit_meta = parse_meta_tokens(&meta_tokens);
+                    }
+                    let meta = merge_description(doc, explicit_meta);
+                    let body = if tokens.get(i).map(|s| s.as_str()) == Some("{") {
+                        collect_balanced(tokens, &mut i, "{", "}")
+                    } else {
+                        Vec::new()
+                    };
+                    decls.types.push(TypeDecl { name, meta, body });
+                }
+                "trigger" => {
+                    let label = tokens.get(i).cloned().unwrap_or_default();
+                    i += 1;
+                    match tokens.get(i).map(|s| s.as_str()) {
+                        Some("via") => {
+                            i += 1;
+                            let edge = tokens.get(i)
+                                .unwrap_or_else(|| panic!("scheme!: trigger `{label}` is missing the edge named by `via`"))
+                                .clone();
+                            i += 1;
+                            decls.triggers.push(TriggerDecl::Via { label, edge });
+                        }
+                        Some("on") => {
+                            i += 1;
+                            let entity = tokens.get(i)
+                                .unwrap_or_else(|| panic!("scheme!: trigger `{label}` is missing the entity named by `on`"))
+                                .clone();
+                            i += 1;
+                            if tokens.get(i).map(|s| s.as_str()) != Some("from") {
+                                panic!("scheme!: trigger `{label}` needs `from <field>` after its entity");
+                            }
+                            i += 1;
+                            let from_field = tokens.get(i)
+                                .unwrap_or_else(|| panic!("scheme!: trigger `{label}` is missing the field named by `from`"))
+                                .clone();
+                            i += 1;
+                            if tokens.get(i).map(|s| s.as_str()) != Some("to") {
+                                panic!("scheme!: trigger `{label}` needs `to <field>` after its `from` field");
+                            }
+                            i += 1;
+                            let to_field = tokens.get(i)
+                                .unwrap_or_else(|| panic!("scheme!: trigger `{label}` is missing the field named by `to`"))
+                                .clone();
+                            i += 1;
+
+                            // An `on` trigger has no edge of its own for a
+                            // `kind`-marked field to live on, so its
+                            // discriminant, if wanted, is named explicitly
+                            // here: `(kind = TypeName)`.
+                            let mut kind: Option<String> = None;
+                            if tokens.get(i).map(|s| s.as_str()) == Some("(") {
+                                let meta_tokens = collect_balanced(tokens, &mut i, "(", ")");
+                                for (k, v) in parse_meta_tokens(&meta_tokens) {
+                                    match k.as_str() {
+                                        "kind" => kind = Some(v),
+                                        other => panic!(
+                                            "scheme!: trigger `{label}` has an unrecognised meta key `{other}`; \
+                                             only `kind` is supported on an `on`-form trigger"
+                                        ),
+                                    }
+                                }
+                            }
+
+                            decls.triggers.push(TriggerDecl::On { label, entity, from_field, to_field, kind });
+                        }
+                        other => panic!(
+                            "scheme!: trigger `{label}` needs either `via <edge>` or `on <entity> from <field> to <field>`, found {other:?}"
+                        ),
+                    }
+                }
+                other => panic!("scheme!: expected `scalar`, `entity`, `edge`, `type`, or `trigger`, found `{other}`"),
+            }
+        }
+
+        decls
+    }
+
+    // =========================================================================
+    // Resolution
+    // =========================================================================
 
     /// What a field's type actually comes to, once resolved, in the
-    /// schema graph.
+    /// schema graph. A name resolves first to a declared `entity`/`edge`
+    /// or `type`, and failing that to a declared `scalar`; a name
+    /// matching none of these is a hard panic, there being no catch-all
+    /// left for it to fall through to.
     #[derive(Clone, PartialEq, Eq)]
     enum FieldTarget {
         /// A declared `entity`/`edge` or `type`. This already exists,
         /// courtesy of the bulk skeleton passes, and so is MATCHed by
         /// its declared `name` rather than created afresh.
         Graph { kind: &'static str, name: String },
-        /// One of the small, canonical set of scalar types that
-        /// `known_scalar` recognises. MERGEd on both `name` and
-        /// `format` together, so that it lands on the very node the
-        /// section-1 seed already put down.
-        NamedScalar { name: String, format: String },
-        /// Any other type whatsoever — declared nowhere in the schema,
-        /// and none of the canonical scalars either (a bare numeric
-        /// type, a tuple such as `(usize, usize)`, some bespoke
-        /// newtype). MERGEd the first time it turns up, and only then,
-        /// carrying *no* `name` at all — `format` alone, set to the
-        /// type's own literal text — so that a type nobody troubled to
-        /// curate can never pass itself off as one that was.
-        AnonymousScalar { format: String },
+        /// A declared `scalar`. MERGEd on `name` alone, so that it lands
+        /// on the node the scalar-definitions pass already seeded.
+        Scalar { name: String },
     }
 
     impl FieldTarget {
-        /// Resolves a type name down to what it actually points at: a
-        /// declared entity or edge, a declared type, a canonical
-        /// scalar, or, failing every one of those, an anonymous one.
         fn resolve(
             type_name: &str,
             entity_names: &std::collections::HashSet<String>,
             type_names: &std::collections::HashSet<String>,
+            scalar_names: &std::collections::HashSet<String>,
         ) -> FieldTarget {
             if entity_names.contains(type_name) {
                 FieldTarget::Graph { kind: "SchemeEntity", name: type_name.to_string() }
             } else if type_names.contains(type_name) {
                 FieldTarget::Graph { kind: "SchemeType", name: type_name.to_string() }
-            } else if let Some((name, format)) = known_scalar(type_name) {
-                FieldTarget::NamedScalar { name: name.to_string(), format: format.to_string() }
+            } else if scalar_names.contains(type_name) {
+                FieldTarget::Scalar { name: type_name.to_string() }
             } else {
-                FieldTarget::AnonymousScalar { format: type_name.to_string() }
+                panic!(
+                    "scheme!: `{type_name}` does not resolve to any declared scalar, entity, edge, or type"
+                );
             }
         }
 
         fn is_scalar(&self) -> bool {
-            !matches!(self, FieldTarget::Graph { .. })
+            matches!(self, FieldTarget::Scalar { .. })
         }
 
         /// The `(var:Kind {name:"...", scheme:1})` fragment used when
-        /// this target is folded into a larger MATCH clause, comma-joined
-        /// alongside other graph targets. Meaningful only for `Graph`.
+        /// this target is folded into a larger MATCH clause. Meaningful
+        /// only for `Graph`.
         fn pattern(&self, var: &str) -> String {
             match self {
                 FieldTarget::Graph { kind, name } => format!(
                     "({var}:{kind} {{name:\"{}\", scheme:1}})",
                     escape_cypher_str(name)
                 ),
-                _ => unreachable!("only Graph targets are folded into a combined MATCH pattern"),
+                FieldTarget::Scalar { .. } => unreachable!("only Graph targets are folded into a combined MATCH pattern"),
             }
         }
 
         /// This target's own MERGE line, standing alone. Meaningful
-        /// only for the two scalar variants.
+        /// only for `Scalar`.
         fn merge_line(&self, var: &str) -> String {
             match self {
-                FieldTarget::NamedScalar { name, format } => format!(
-                    "MERGE ({var}:SchemeScalar {{scheme:1, name:\"{}\", format:\"{}\"}})\n",
-                    escape_cypher_str(name),
-                    escape_cypher_str(format)
-                ),
-                FieldTarget::AnonymousScalar { format } => format!(
-                    "MERGE ({var}:SchemeScalar {{scheme:1, format:\"{}\"}})\n",
-                    escape_cypher_str(format)
+                FieldTarget::Scalar { name } => format!(
+                    "MERGE ({var}:SchemeScalar {{scheme:1, name:\"{}\"}})\n",
+                    escape_cypher_str(name)
                 ),
                 FieldTarget::Graph { .. } => unreachable!("Graph targets are MATCHed, not MERGEd"),
             }
         }
 
-        /// This target's own MATCH line, standing alone — as against
-        /// `pattern`, a bare fragment meant for a combined clause.
-        /// Meaningful only for `Graph`.
+        /// This target's own MATCH line, standing alone. Meaningful
+        /// only for `Graph`.
         fn match_line(&self, var: &str) -> String {
             match self {
                 FieldTarget::Graph { kind, name } => format!(
                     "MATCH ({var}:{kind} {{name:\"{}\", scheme:1}})\n",
                     escape_cypher_str(name)
                 ),
-                _ => unreachable!("only Graph targets get a standalone MATCH line"),
+                FieldTarget::Scalar { .. } => unreachable!("only Graph targets get a standalone MATCH line"),
             }
         }
     }
 
-    /// Turns a field's cardinality and optionality into Cypher
-    /// properties. Cardinality is taken as a plain argument, rather
-    /// than read directly off `Field::is_vec`, since a few fields
-    /// resolve to an effective cardinality other than what their DSL
-    /// spelling would suggest — witness the `[u8]` handling within
-    /// `generate_entity_cypher`. Gives back `(cardinality_str,
-    /// optional_bool)`.
-    fn field_cardinality(is_vec: bool, is_opt: bool) -> (&'static str, bool) {
-        let cardinality = if is_vec { "many" } else { "one" };
-        (cardinality, is_opt)
+    fn get_or_add_target(
+        targets: &mut Vec<(String, FieldTarget)>,
+        target: FieldTarget,
+        scalar_counter: &mut usize,
+        graph_counter: &mut usize,
+    ) -> String {
+        if let Some((var, _)) = targets.iter().find(|(_, t)| t == &target) {
+            return var.clone();
+        }
+        let var = if target.is_scalar() {
+            let v = format!("scalar{}", *scalar_counter);
+            *scalar_counter += 1;
+            v
+        } else {
+            let v = format!("tgt{}", *graph_counter);
+            *graph_counter += 1;
+            v
+        };
+        targets.push((var.clone(), target));
+        var
     }
 
     // =========================================================================
     // Cypher generation for entity / edge declarations
     // =========================================================================
-    /// Generates the Cypher for a single `entity` or `edge`
-    /// declaration's *fields*. The node itself is not made here — every
-    /// entity/edge skeleton is made once only, in bulk, under the
-    /// "Entity skeletons" heading of the main orchestration below —
-    /// what this function gives back is only the field-relationship
-    /// queries hanging off that node:
-    ///
-    /// ```cypher
-    /// // Name
-    ///
-    /// MATCH (owner:SchemeEntity {name:"Name", scheme:1}), (tgt0:SchemeType {name:"TypeName", scheme:1}), ...
-    /// MERGE (owner)-[:HAS_FIELD {name:"field", cardinality:"one", optional:false}]->(tgt0)
-    /// MERGE (owner)-[:INHERITS_FROM {name:"parent"}]->(tgt1)
-    /// ...;
-    /// ```
-    ///
-    /// `MERGE` is used throughout in preference to `CREATE`, so that
-    /// running the seed script a second time against a database
-    /// already carrying the schema is harmless, rather than
-    /// duplicating every node and relationship afresh each time.
+
+    /// Generates the Cypher for a single `entity` or `edge` declaration's
+    /// fields. The node itself is not made here; every entity/edge
+    /// skeleton is made once, in bulk, under the "Entity skeletons"
+    /// heading of the main orchestration below.
     fn generate_entity_cypher(
-        name: &str,
-        _meta: &[(String, String)],
-        body: &[String],
+        entity: &EntityDecl,
         entity_names: &std::collections::HashSet<String>,
         type_names: &std::collections::HashSet<String>,
-        via_targets: &mut std::collections::HashMap<String, String>
+        scalar_names: &std::collections::HashSet<String>,
     ) -> String {
-        let fields = parse_entity_fields(body);
-
         let mut output = String::new();
+        output.push_str(&format!("// {}\n\n", entity.name));
 
-        // The entity node is already made, once, in bulk, by the
-        // "Entity skeletons" UNWIND further down — it is left uncreated
-        // here on purpose, since to do otherwise would duplicate it, and,
-        // by way of the by-name MATCH clause below, would fan every
-        // relationship touching it out across both copies.
-        output.push_str(&format!("// {}\n\n", name));
-
-        if fields.is_empty() {
+        if entity.fields.is_empty() {
             return output;
         }
 
-        // Every field resolves to a `FieldTarget` (its doc comment says
-        // more) — a graph node MATCHed by its declared `name`, a
-        // canonical scalar MERGEd as needed on `name` and `format`
-        // together so as to land on the node section 1 already seeded,
-        // or an anonymous scalar MERGEd as needed on `format` alone.
         let mut targets: Vec<(String, FieldTarget)> = Vec::new();
         let mut scalar_counter = 0usize;
         let mut graph_counter = 0usize;
 
-        fn get_or_add_target(
-            targets: &mut Vec<(String, FieldTarget)>,
-            target: FieldTarget,
-            scalar_counter: &mut usize,
-            graph_counter: &mut usize,
-        ) -> String {
-            if let Some((var, _)) = targets.iter().find(|(_, t)| t == &target) {
-                return var.clone();
-            }
-            let var = if target.is_scalar() {
-                let v = format!("scalar{}", *scalar_counter);
-                *scalar_counter += 1;
-                v
-            } else {
-                let v = format!("tgt{}", *graph_counter);
-                *graph_counter += 1;
-                v
-            };
-            targets.push((var.clone(), target));
-            var
-        }
-
-        fn resolve_graph_kind(
-            type_name: &str,
-            entity_names: &std::collections::HashSet<String>,
-            type_names: &std::collections::HashSet<String>,
-            context: &str,
-        ) -> &'static str {
-            if entity_names.contains(type_name) {
-                "SchemeEntity"
-            } else if type_names.contains(type_name) {
-                "SchemeType"
-            } else {
-                panic!(
-                    "scheme!: {context} of type `{type_name}` does not resolve to any \
-                     declared entity, edge, or type. A `ref`/`via` field is a genuine \
-                     graph reference, so its target must be something actually \
-                     declared with `entity`, `edge`, or `type` — not a bare scalar."
-                );
-            }
-        }
-
-        // Resolve every field's own target, and (where present) its
-        // via-edge target, in a single pass — recording each field's
-        // resolved variable name(s), and its *effective* cardinality, so
-        // the relationship clauses below use exactly what was just
-        // MERGEd/MATCHed, with no risk of the steps drifting out of sync.
         struct Resolved<'a> {
-            field: &'a Field,
+            field: &'a FieldDecl,
             var_name: String,
             edge_var: Option<String>,
-            /// Whether this field is truly many-valued within the schema
-            /// graph. Ordinarily this is nothing more than
-            /// `field.is_vec`, save for the one documented exception
-            /// below: a `[u8]` field is a single blob of bytes, not a
-            /// many-valued run of individual byte scalars, whatever the
-            /// DSL's spelling might suggest.
-            is_many: bool,
-            /// The resolved name of `field`'s core type (e.g. `"Event"`),
-            /// when it names a graph entity/type. Only used by via fields,
-            /// to check `HAS_TARGET` consistency across every place the
-            /// same edge entity is used.
-            target_name: Option<String>,
         }
 
         let mut resolved: Vec<Resolved> = Vec::new();
 
-        for field in &fields {
-            // A `[u8]` field — a byte array, that is, a blob — is not a
-            // many-valued field of individual `u8` scalars; it is a
-            // single value, precisely as though it had been written
-            // `Vec<u8>` outright (which resolves, via `known_scalar`, to
-            // this very same canonical `bytes` scalar). Both spellings
-            // are made to fall onto the one `bytes` `SchemeScalar` node,
-            // cardinality `"one"`, rather than letting `[u8]` alone
-            // produce some many-valued relationship to a generic,
-            // uncurated `u8` scalar.
-            if !field.is_ref && field.is_vec && field.core == "u8" {
-                let (name, format) = known_scalar("Vec<u8>").expect("Vec<u8> is a known_scalar entry");
-                let target = FieldTarget::NamedScalar { name: name.to_string(), format: format.to_string() };
-                let var_name = get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
-                resolved.push(Resolved { field, var_name, edge_var: None, is_many: false, target_name: None });
-                continue;
-            }
+        for f in &entity.fields {
+            let target = FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names);
 
-            // What a field targets is decided by what its type text
-            // actually names — precisely as with a `type`-variant's
-            // payload fields — and not by whether `ref` happens to be
-            // written. A great many fields in this schema
-            // (`r#type: RelationshipType`, `r#type: EventType`, and so
-            // on) name a declared `type` without `ref` at all, since
-            // `ref` denotes a reference resolvable by identifier, and
-            // these enum values are simply embedded inline — but the
-            // graph ought still to record them against the genuine
-            // `SchemeType` node for `RelationshipType`, rather than
-            // press them into some unrelated scalar. `ref` still governs
-            // *how* a true graph reference behaves — `INHERITS_FROM`,
-            // via-edges, the strict "resolve or panic" rule below — it
-            // no longer decides *whether* a field's type counts as a
-            // graph node in the first place.
-            let target = FieldTarget::resolve(&field.core, entity_names, type_names);
-            if target.is_scalar() && field.is_ref {
-                // Marked `ref` in plain terms, yet the type is declared
-                // nowhere at all — a genuine error in the schema, and
-                // not something to be quietly papered over as a scalar.
+            if f.is_kind && !matches!(target, FieldTarget::Graph { kind: "SchemeType", .. }) {
                 panic!(
-                    "scheme!: `ref` field of type `{}` does not resolve to any \
-                     declared entity, edge, or type. A `ref`/`via` field is a \
-                     genuine graph reference, so its target must be something \
-                     actually declared with `entity`, `edge`, or `type` — not a \
-                     bare scalar.",
-                    field.core
+                    "scheme!: `{}`'s `kind` field `{}` must name a declared `type`, not `{}`",
+                    entity.name, f.name, f.core
                 );
             }
+            if let Some(r#gen) = &f.generate {
+                if !target.is_scalar() {
+                    panic!(
+                        "scheme!: `{}`'s field `{}` marks `generate(\"{gen}\")`, but `{}` is not a declared scalar",
+                        entity.name, f.name, f.core
+                    );
+                }
+            }
 
-            let target_name = match &target {
-                FieldTarget::Graph { name, .. } => Some(name.clone()),
-                _ => None
+            let var_name = get_or_add_target(&mut targets, target.clone(), &mut scalar_counter, &mut graph_counter);
+
+            let edge_var = if let Some(edge_name) = &f.via_edge {
+                if target.is_scalar() {
+                    panic!(
+                        "scheme!: `{}`'s field `{}` uses `via`, but `{}` does not resolve to a declared entity or type",
+                        entity.name, f.name, f.core
+                    );
+                }
+                let edge_target = FieldTarget::Graph { kind: "SchemeEntity", name: edge_name.clone() };
+                Some(get_or_add_target(&mut targets, edge_target, &mut scalar_counter, &mut graph_counter))
+            } else {
+                None
             };
 
-            let var_name = get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
-
-            let edge_var = field.via_edge.as_ref().map(|edge| {
-                let kind = resolve_graph_kind(edge, entity_names, type_names, "`via` target");
-                let target = FieldTarget::Graph { kind, name: edge.clone() };
-                get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter)
-            });
-
-            resolved.push(Resolved { field, var_name, edge_var, is_many: field.is_vec, target_name });
+            resolved.push(Resolved { field: f, var_name, edge_var });
         }
 
-        // Scalars, as they turn up, are MERGEd right here.
         for (var, target) in targets.iter().filter(|(_, t)| t.is_scalar()) {
             output.push_str(&target.merge_line(var));
         }
-
-        // Cypher wants a `WITH` set between a write clause and a read
-        // clause following it in the same query — lacking one, the
-        // planner cannot tell whether the MATCH below is meant to see
-        // what the MERGEs above just laid down. `WITH *` simply carries
-        // every scalar variable forward untouched, so that the MERGEs
-        // further on may still call on them by name.
         if targets.iter().any(|(_, t)| t.is_scalar()) {
             output.push_str("WITH *\n");
         }
 
-        // The owner, and every graph (entity or type) target besides, is
-        // already made in bulk elsewhere, and so each is MATCHed rather
-        // than MERGEd.
         let mut match_parts = vec![
-            format!("(owner:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(name))
+            format!("(owner:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(&entity.name))
         ];
         for (var, target) in targets.iter().filter(|(_, t)| !t.is_scalar()) {
             match_parts.push(target.pattern(var));
@@ -1070,78 +1164,39 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         output.push_str(&match_parts.join(",\n      "));
         output.push('\n');
 
-        // The MERGE clauses follow, one after another, with no
-        // semicolons between them.
         let mut create_clauses: Vec<String> = Vec::new();
-
         for r in &resolved {
-            let field = r.field;
-            let (cardinality, optional) = field_cardinality(r.is_many, field.is_opt);
-            let opt_str = if optional { "true" } else { "false" };
+            let f = r.field;
+            let (cardinality, optional) = (if f.is_vec { "many" } else { "one" }, f.is_opt);
 
-            if field.is_inherit && field.is_ref && field.via_edge.is_none() {
-                // An INHERITS_FROM relationship, this one.
-                create_clauses.push(format!(
-                    "MERGE (owner)-[:INHERITS_FROM {{name:\"{}\"}}]->({})",
-                    escape_cypher_str(&to_camel_case(&field.name)),
-                    r.var_name
-                ));
-            } else if let Some(ref edge_var) = r.edge_var {
-                // A `via` field: this points at the edge entity, marked
-                // via:true.
-                let desc_attr = if let Some(ref desc) = field.description {
-                    format!(",\n  description:\"{}\"", escape_cypher_str(desc))
-                } else {
-                    String::new()
-                };
+            let mut props = vec![
+                format!("name:\"{}\"", escape_cypher_str(&to_camel_case(&f.name))),
+                format!("cardinality:\"{cardinality}\""),
+                format!("optional:{}", optional),
+            ];
+            if r.edge_var.is_some() {
+                props.push("via:true".to_string());
+            }
+            if f.is_identify {
+                props.push("identify:true".to_string());
+            }
+            if f.is_kind {
+                props.push("kind:true".to_string());
+            }
+            if let Some(r#gen) = &f.generate {
+                props.push(format!("generate:\"{}\"", escape_cypher_str(r#gen)));
+            }
+            if let Some(desc) = &f.description {
+                props.push(format!("description:\"{}\"", escape_cypher_str(desc)));
+            }
 
-                create_clauses.push(format!(
-                    "MERGE (owner)-[:HAS_FIELD {{name:\"{}\", cardinality:\"{}\", optional:{}, via:true{}}}]->({edge_var})",
-                    escape_cypher_str(&to_camel_case(&field.name)),
-                    cardinality,
-                    opt_str,
-                    desc_attr
-                ));
-
-                // `HAS_TARGET` is intrinsic to the edge entity itself
-                // (`EventRole` always targets `Event`), not to any one
-                // field that routes through it — so it's checked globally,
-                // across every entity/edge declaration in this `scheme!`
-                // block, not just within this one.
-                let edge_name = field.via_edge.as_ref()
-                   .expect("via field always carries a via_edge name");
-                let target_name = r.target_name.as_ref()
-                   .expect("a via field's core always resolves to a named graph target");
-
-                match via_targets.get(edge_name) {
-                   Some(existing) if existing != target_name => panic!(
-                       "scheme!: edge `{edge_name}` is used as a `via` target by \
-                        multiple fields that disagree on what it points at \
-                        (`{existing}` vs `{target_name}`) — an edge's `HAS_TARGET` \
-                        is intrinsic to the edge type and must be the same \
-                        everywhere it's used"
-                   ),
-                   Some(_) => {}
-                   None => { via_targets.insert(edge_name.clone(), target_name.clone()); }
-                }
-
+            let field_target_var: &str = r.edge_var.as_deref().unwrap_or(&r.var_name);
+            create_clauses.push(format!(
+                "MERGE (owner)-[:HAS_FIELD {{{}}}]->({field_target_var})",
+                props.join(", ")
+            ));
+            if let Some(edge_var) = &r.edge_var {
                 create_clauses.push(format!("MERGE ({edge_var})-[:HAS_TARGET]->({})", r.var_name));
-            } else {
-                // An ordinary HAS_FIELD relationship.
-                let desc_attr = if let Some(ref desc) = field.description {
-                    format!(",\n  description:\"{}\"", escape_cypher_str(desc))
-                } else {
-                    String::new()
-                };
-
-                create_clauses.push(format!(
-                    "MERGE (owner)-[:HAS_FIELD {{name:\"{}\", cardinality:\"{}\", optional:{}{}}}]->({})",
-                    escape_cypher_str(&to_camel_case(&field.name)),
-                    cardinality,
-                    opt_str,
-                    desc_attr,
-                    r.var_name
-                ));
             }
         }
 
@@ -1155,14 +1210,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     // Cypher generation for `type` declarations
     // =========================================================================
 
-    /// Generates the Cypher for a `type` declaration, and for
-    /// everything nested inside it besides.
-    fn generate_types_cypher(
+    fn generate_type_cypher(
         name: &str,
         meta: &[(String, String)],
         body: &[String],
         entity_names: &std::collections::HashSet<String>,
         type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
     ) -> String {
         let m = meta_map(meta);
         let description = m.get("description").copied().unwrap_or("");
@@ -1170,10 +1224,10 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         let type_name = format!("{}Type", name);
 
         let variants = parse_variant_list(body);
-        generate_all_cypher(&type_name, &variants, description, exhaustive, true, entity_names, type_names)
+        generate_variant_cypher(&type_name, &variants, description, exhaustive, true, entity_names, type_names, scalar_names)
     }
 
-    fn generate_all_cypher(
+    fn generate_variant_cypher(
         type_name: &str,
         variants: &[VariantInfo],
         description: &str,
@@ -1181,10 +1235,10 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         is_top_level: bool,
         entity_names: &std::collections::HashSet<String>,
         type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
     ) -> String {
         let mut output = String::new();
 
-        // Nested group types are emitted first, depth-first.
         for v in variants {
             if let VariantInfo::Group { name, meta, children } = v {
                 let m = meta_map(meta);
@@ -1192,20 +1246,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 let child_desc = m.get("description").unwrap_or(&"");
                 let child_exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
 
-                output.push_str(&generate_all_cypher(
+                output.push_str(&generate_variant_cypher(
                     &child_type_name, children, child_desc, child_exhaustive, false,
-                    entity_names, type_names,
+                    entity_names, type_names, scalar_names,
                 ));
             }
         }
 
-        // The top-level parent type is already made, once, in bulk, by
-        // the "Type skeletons" UNWIND below — it is left uncreated here
-        // on purpose, for the same reason as with entity skeletons: to
-        // do otherwise would duplicate the node and fan every
-        // relationship out across both copies. Nested group types have
-        // no such bulk counterpart, and so their skeleton is still
-        // emitted here, where it must be.
         if is_top_level {
             output.push_str(&format!("// {}\n\n", type_name));
         } else {
@@ -1218,64 +1265,45 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             ));
         }
 
-        // Each variant follows now, as a child of this type.
         for v in variants {
             match v {
                 VariantInfo::Variant { name: vname, meta, fields } => {
                     let m = meta_map(meta);
                     let vdesc = m.get("description").unwrap_or(&"");
+                    let is_default = m.get("default").map(|&v| v == "true").unwrap_or(false);
+
+                    // `description` stays on the variant's own node, since
+                    // it describes the variant itself regardless of which
+                    // parent points at it. `default`, by contrast, is a
+                    // property of this particular parent/child edge (a
+                    // variant could in principle be the default under one
+                    // parent and not another, were it ever reachable from
+                    // more than one), and so is carried on the `HAS_TYPE`
+                    // relationship instead.
+                    let mut node_props = String::new();
+                    if !vdesc.is_empty() {
+                        node_props.push_str(&format!(", description:\"{}\"", escape_cypher_str(vdesc)));
+                    }
+                    let rel_props = if is_default { " {default:true}" } else { "" };
 
                     match fields {
                         VariantFields::Unit => {
-                            // A bare variant: nothing more than
-                            // HAS_TYPE, back to the parent.
                             output.push_str(&format!(
-                                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
-                                escape_cypher_str(type_name)
+                                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n\
+                                 MERGE (:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent);\n\n",
+                                escape_cypher_str(type_name),
+                                escape_cypher_str(vname),
+                                node_props,
+                                rel_props
                             ));
-                            if !vdesc.is_empty() {
-                                output.push_str(&format!(
-                                    "MERGE (:SchemeType {{scheme:1, name:\"{}\", description:\"{}\"}})<-[:HAS_TYPE]-(parent);\n\n",
-                                    escape_cypher_str(vname),
-                                    escape_cypher_str(vdesc)
-                                ));
-                            } else {
-                                output.push_str(&format!(
-                                    "MERGE (:SchemeType {{scheme:1, name:\"{}\"}})<-[:HAS_TYPE]-(parent);\n\n",
-                                    escape_cypher_str(vname)
-                                ));
-                            }
                         }
                         VariantFields::Struct(fs) => {
-                            // A struct variant, carrying a payload.
                             let mut targets: Vec<(String, FieldTarget)> = Vec::new();
                             let mut scalar_counter = 0usize;
                             let mut graph_counter = 0usize;
 
-                            fn get_or_add_target(
-                                targets: &mut Vec<(String, FieldTarget)>,
-                                target: FieldTarget,
-                                scalar_counter: &mut usize,
-                                graph_counter: &mut usize,
-                            ) -> String {
-                                if let Some((var, _)) = targets.iter().find(|(_, t)| t == &target) {
-                                    return var.clone();
-                                }
-                                let var = if target.is_scalar() {
-                                    let v = format!("scalar{}", *scalar_counter);
-                                    *scalar_counter += 1;
-                                    v
-                                } else {
-                                    let v = format!("tgt{}", *graph_counter);
-                                    *graph_counter += 1;
-                                    v
-                                };
-                                targets.push((var.clone(), target));
-                                var
-                            }
-
                             for (_, ftype) in fs {
-                                let target = FieldTarget::resolve(ftype, entity_names, type_names);
+                                let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
                             }
 
@@ -1283,15 +1311,6 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
                                 escape_cypher_str(type_name)
                             ));
-                            // Scalar targets are MERGEd as needed — no
-                            // bulk pass pre-creates these — and every
-                            // MERGE must come ahead of the MATCHes for
-                            // the entity/type targets that follow, since
-                            // Cypher wants a `WITH` set between a write
-                            // and the read clause that comes after it in
-                            // the same query. So the writes are gathered
-                            // first, and a single `WITH *` bridges
-                            // across into the reads.
                             let has_scalar_targets = targets.iter().any(|(_, t)| t.is_scalar());
                             for (var, target) in targets.iter().filter(|(_, t)| t.is_scalar()) {
                                 output.push_str(&target.merge_line(var));
@@ -1303,25 +1322,15 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 output.push_str(&target.match_line(var));
                             }
 
-                            let desc_prop = if !vdesc.is_empty() {
-                                format!(", description:\"{}\"", escape_cypher_str(vdesc))
-                            } else {
-                                String::new()
-                            };
-
-                            // The first MERGE here is the variant node
-                            // itself.
                             output.push_str(&format!(
-                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE]-(parent)\n",
+                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
                                 escape_cypher_str(vname),
-                                desc_prop
+                                node_props,
+                                rel_props
                             ));
 
-                            // The MERGEs that follow give HAS_FIELD for
-                            // each struct field, again with no
-                            // semicolons between them.
                             for (fname, ftype) in fs {
-                                let target = FieldTarget::resolve(ftype, entity_names, type_names);
+                                let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 let var_name = targets.iter()
                                     .find(|(_, t)| t == &target)
                                     .map(|(v, _)| v.clone())
@@ -1332,41 +1341,15 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                     escape_cypher_str(&to_camel_case(fname))
                                 ));
                             }
-                            // A semicolon only at the very end.
                             output.push_str(";\n\n");
                         }
                         VariantFields::Tuple(ts) => {
-                            // A tuple variant — much as the struct case
-                            // above, save that fields are taken by
-                            // position.
                             let mut targets: Vec<(String, FieldTarget)> = Vec::new();
                             let mut scalar_counter = 0usize;
                             let mut graph_counter = 0usize;
 
-                            fn get_or_add_target(
-                                targets: &mut Vec<(String, FieldTarget)>,
-                                target: FieldTarget,
-                                scalar_counter: &mut usize,
-                                graph_counter: &mut usize,
-                            ) -> String {
-                                if let Some((var, _)) = targets.iter().find(|(_, t)| t == &target) {
-                                    return var.clone();
-                                }
-                                let var = if target.is_scalar() {
-                                    let v = format!("scalar{}", *scalar_counter);
-                                    *scalar_counter += 1;
-                                    v
-                                } else {
-                                    let v = format!("tgt{}", *graph_counter);
-                                    *graph_counter += 1;
-                                    v
-                                };
-                                targets.push((var.clone(), target));
-                                var
-                            }
-
                             for ftype in ts {
-                                let target = FieldTarget::resolve(ftype, entity_names, type_names);
+                                let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
                             }
 
@@ -1374,10 +1357,6 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
                                 escape_cypher_str(type_name)
                             ));
-                            // The same write-before-read arrangement as
-                            // in the struct branch above: scalar targets
-                            // MERGEd first, `WITH *` bridging across, and
-                            // then the entity/type targets MATCHed.
                             let has_scalar_targets = targets.iter().any(|(_, t)| t.is_scalar());
                             for (var, target) in targets.iter().filter(|(_, t)| t.is_scalar()) {
                                 output.push_str(&target.merge_line(var));
@@ -1389,20 +1368,15 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 output.push_str(&target.match_line(var));
                             }
 
-                            let desc_prop = if !vdesc.is_empty() {
-                                format!(", description:\"{}\"", escape_cypher_str(vdesc))
-                            } else {
-                                String::new()
-                            };
-
                             output.push_str(&format!(
-                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE]-(parent)\n",
+                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
                                 escape_cypher_str(vname),
-                                desc_prop
+                                node_props,
+                                rel_props
                             ));
 
                             for (idx, ftype) in ts.iter().enumerate() {
-                                let target = FieldTarget::resolve(ftype, entity_names, type_names);
+                                let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 let var_name = targets.iter()
                                     .find(|(_, t)| t == &target)
                                     .map(|(v, _)| v.clone())
@@ -1420,6 +1394,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 VariantInfo::Group { name: gname, meta, .. } => {
                     let m = meta_map(meta);
                     let gdesc = m.get("description").unwrap_or(&"");
+                    let is_default = m.get("default").map(|&v| v == "true").unwrap_or(false);
                     let child_type_name = format!("{}Type", gname);
 
                     output.push_str(&format!(
@@ -1428,10 +1403,23 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         escape_cypher_str(&child_type_name)
                     ));
 
+                    // As with a plain variant, `description` (of the
+                    // group/child relationship, here) and `default` both
+                    // belong on the `HAS_TYPE` edge, since a group's own
+                    // node already carries its own description by way of
+                    // the recursive `generate_variant_cypher` call above.
+                    let mut rel_props: Vec<String> = Vec::new();
                     if !gdesc.is_empty() {
+                        rel_props.push(format!("description:\"{}\"", escape_cypher_str(gdesc)));
+                    }
+                    if is_default {
+                        rel_props.push("default:true".to_string());
+                    }
+
+                    if !rel_props.is_empty() {
                         output.push_str(&format!(
-                            "MERGE (child)<-[:HAS_TYPE {{description:\"{}\"}}]-(parent);\n\n",
-                            escape_cypher_str(gdesc)
+                            "MERGE (child)<-[:HAS_TYPE {{{}}}]-(parent);\n\n",
+                            rel_props.join(", ")
                         ));
                     } else {
                         output.push_str("MERGE (child)<-[:HAS_TYPE]-(parent);\n\n");
@@ -1440,16 +1428,212 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             }
         }
 
-        // Where the type is not exhaustive, the automatic catch-all
-        // `Other` variant is added in below.
-        if !exhaustive {
-            output.push_str(&format!(
-                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
-                escape_cypher_str(type_name)
-            ));
-            output.push_str(
-                "MERGE (:SchemeType {scheme:1, name:\"Other\"})<-[:HAS_TYPE]-(parent);\n\n",
-            );
+        output
+    }
+
+    // =========================================================================
+    // Cypher generation for `trigger` declarations
+    // =========================================================================
+
+    fn graph_endpoint(target: &FieldTarget, context: &str) -> (&'static str, String) {
+        match target {
+            FieldTarget::Graph { kind, name } => (*kind, name.clone()),
+            FieldTarget::Scalar { name } => panic!(
+                "scheme!: {context} resolves to the scalar `{name}`, but a trigger's endpoints must be declared entities or types"
+            ),
+        }
+    }
+
+    fn generate_trigger_cypher(
+        triggers: &[TriggerDecl],
+        entities: &[EntityDecl],
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+    ) -> String {
+        let mut output = String::new();
+
+        let entities_by_name: std::collections::HashMap<&str, &EntityDecl> =
+            entities.iter().map(|e| (e.name.as_str(), e)).collect();
+
+        // An edge may be reached by `via` from one field only, so the
+        // owning entity and field can be recovered unambiguously.
+        let mut via_usage: std::collections::HashMap<String, (String, String)> = std::collections::HashMap::new();
+        for e in entities {
+            for f in &e.fields {
+                if let Some(edge) = &f.via_edge {
+                    if let Some((prev_owner, prev_field)) = via_usage.get(edge) {
+                        panic!(
+                            "scheme!: edge `{edge}` is used as a `via` target by both `{prev_owner}.{prev_field}` \
+                             and `{}.{}`; an edge may only ever be reached through one field",
+                            e.name, f.name
+                        );
+                    }
+                    via_usage.insert(edge.clone(), (e.name.clone(), f.name.clone()));
+                }
+            }
+        }
+
+        let mut kind_field_of_edge: std::collections::HashMap<String, FieldDecl> = std::collections::HashMap::new();
+        for e in entities {
+            if e.is_edge {
+                if let Some(f) = e.fields.iter().find(|f| f.is_kind) {
+                    kind_field_of_edge.insert(e.name.clone(), f.clone());
+                }
+            }
+        }
+
+        let mut triggers_by_edge: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let mut triggers_by_on: std::collections::HashMap<(String, String, String), String> = std::collections::HashMap::new();
+
+        for t in triggers {
+            match t {
+                TriggerDecl::Via { label, edge } => {
+                    if let Some(prev) = triggers_by_edge.get(edge) {
+                        panic!("scheme!: both `{prev}` and `{label}` are defined as triggers for the edge `{edge}`; an edge may only carry one trigger");
+                    }
+                    triggers_by_edge.insert(edge.clone(), label.clone());
+
+                    let (from_entity, from_field) = via_usage.get(edge).unwrap_or_else(|| panic!(
+                        "scheme!: trigger `{label}` names the edge `{edge}`, but no field anywhere uses `via {edge}`"
+                    ));
+                    let owning_field = entities_by_name[from_entity.as_str()]
+                        .fields.iter().find(|f| &f.name == from_field)
+                        .expect("via_usage only ever records a field that actually exists");
+
+                    let to_target = FieldTarget::resolve(&owning_field.core, entity_names, type_names, scalar_names);
+                    let (to_kind, to_name) = graph_endpoint(&to_target, &format!("trigger `{label}`'s edge `{edge}`"));
+
+                    let kind_field = kind_field_of_edge.get(edge);
+                    let kind_type_name = kind_field.map(|kf| {
+                        let kind_target = FieldTarget::resolve(&kf.core, entity_names, type_names, scalar_names);
+                        graph_endpoint(&kind_target, &format!("trigger `{label}`'s kind field `{}`", kf.name)).1
+                    });
+
+                    let mut match_parts = vec![
+                        format!("(edge:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(edge)),
+                        format!("(from:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(from_entity)),
+                        format!("(to:{to_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&to_name)),
+                    ];
+                    if let Some(kt) = &kind_type_name {
+                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", scheme:1}})", escape_cypher_str(kt)));
+                    }
+
+                    output.push_str(&format!("// {label}\n\n"));
+                    output.push_str("MATCH ");
+                    output.push_str(&match_parts.join(",\n      "));
+                    output.push('\n');
+                    output.push_str(&format!(
+                        "MERGE (t:SchemeTrigger {{scheme:1, label:\"{}\"}})\n\
+                         SET t.via = true\n\
+                         MERGE (t)-[:ON_EDGE]->(edge)\n\
+                         MERGE (t)-[:FROM]->(from)\n\
+                         MERGE (t)-[:TO]->(to)\n",
+                        escape_cypher_str(label)
+                    ));
+                    if let Some(kf) = kind_field {
+                        output.push_str(&format!(
+                            "MERGE (t)-[:HAS_KIND {{property:\"{}\"}}]->(kind)",
+                            escape_cypher_str(&to_camel_case(&kf.name))
+                        ));
+                    } else {
+                        output.pop(); // drop the trailing newline before the semicolon
+                    }
+                    output.push_str(";\n\n");
+                }
+                TriggerDecl::On { label, entity, from_field, to_field, kind } => {
+                    let key = (entity.clone(), from_field.clone(), to_field.clone());
+                    if let Some(prev) = triggers_by_on.get(&key) {
+                        panic!(
+                            "scheme!: both `{prev}` and `{label}` are defined as triggers for `{entity}.{from_field}`/`{to_field}`; \
+                             that pair may only carry one trigger"
+                        );
+                    }
+                    triggers_by_on.insert(key, label.clone());
+
+                    let owner = entities_by_name.get(entity.as_str()).unwrap_or_else(|| panic!(
+                        "scheme!: trigger `{label}` names `{entity}`, which is not a declared entity or edge"
+                    ));
+                    let from_decl = owner.fields.iter().find(|f| &f.name == from_field).unwrap_or_else(|| panic!(
+                        "scheme!: trigger `{label}` names `{entity}.{from_field}`, which is not a declared field"
+                    ));
+                    let to_decl = owner.fields.iter().find(|f| &f.name == to_field).unwrap_or_else(|| panic!(
+                        "scheme!: trigger `{label}` names `{entity}.{to_field}`, which is not a declared field"
+                    ));
+                    if from_decl.via_edge.is_some() || to_decl.via_edge.is_some() {
+                        panic!(
+                            "scheme!: trigger `{label}` names a `via` field; an `on` trigger connects two direct \
+                             references, not one mediated by an edge (use `trigger ... via ...` for that instead)"
+                        );
+                    }
+
+                    let from_target = FieldTarget::resolve(&from_decl.core, entity_names, type_names, scalar_names);
+                    let to_target = FieldTarget::resolve(&to_decl.core, entity_names, type_names, scalar_names);
+                    let (from_kind, from_name) = graph_endpoint(&from_target, &format!("trigger `{label}`'s `from` field"));
+                    let (to_kind, to_name) = graph_endpoint(&to_target, &format!("trigger `{label}`'s `to` field"));
+
+                    // An `on` trigger has no edge entity to carry a
+                    // `kind`-marked field, so its discriminant, if any,
+                    // comes from an explicit `(kind = TypeName)` on the
+                    // trigger itself. Where some field of the owning
+                    // entity happens to hold that very type, that field's
+                    // camelCase name is recorded as the `HAS_KIND` edge's
+                    // `property`, exactly as the `via` form does; where
+                    // none does, the `HAS_KIND` edge is still recorded,
+                    // simply without a `property`.
+                    let kind_info: Option<(String, Option<String>)> = kind.as_ref().map(|kind_name| {
+                        let kind_target = FieldTarget::resolve(kind_name, entity_names, type_names, scalar_names);
+                        let (resolved_kind, resolved_name) = graph_endpoint(
+                            &kind_target,
+                            &format!("trigger `{label}`'s `kind`"),
+                        );
+                        if resolved_kind != "SchemeType" {
+                            panic!(
+                                "scheme!: trigger `{label}`'s `kind` names `{kind_name}`, which is not a declared `type`"
+                            );
+                        }
+                        let property = owner.fields.iter()
+                            .find(|f| FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names) == kind_target)
+                            .map(|f| to_camel_case(&f.name));
+                        (resolved_name, property)
+                    });
+
+                    let mut match_parts = vec![
+                        format!("(owner:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(entity)),
+                        format!("(from:{from_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&from_name)),
+                        format!("(to:{to_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&to_name)),
+                    ];
+                    if let Some((kind_name, _)) = &kind_info {
+                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", scheme:1}})", escape_cypher_str(kind_name)));
+                    }
+
+                    output.push_str(&format!("// {label}\n\n"));
+                    output.push_str("MATCH ");
+                    output.push_str(&match_parts.join(",\n      "));
+                    output.push('\n');
+                    output.push_str(&format!(
+                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\"}})\n\
+                         SET t.via = false \n\
+                         MERGE (t)-[:ON_ENTITY]->(owner)\n\
+                         MERGE (t)-[:FROM]->(from)\n\
+                         MERGE (t)-[:TO]->(to)",
+                        escape_cypher_str(label),
+                        escape_cypher_str(entity),
+                        escape_cypher_str(&to_camel_case(from_field)),
+                        escape_cypher_str(&to_camel_case(to_field)),
+                    ));
+                    if let Some((_, property)) = &kind_info {
+                        match property {
+                            Some(p) => output.push_str(&format!(
+                                "\nMERGE (t)-[:HAS_KIND {{property:\"{}\"}}]->(kind)",
+                                escape_cypher_str(p)
+                            )),
+                            None => output.push_str("\nMERGE (t)-[:HAS_KIND]->(kind)"),
+                        }
+                    }
+                    output.push_str(";\n\n");
+                }
+            }
         }
 
         output
@@ -1459,30 +1643,34 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     // Scalar definitions
     // =========================================================================
 
-    /// Sets down the static `:SchemeScalar` node definitions for the
-    /// primitive formats worth seeding ahead of time — one apiece for
-    /// each entry in `known_scalar`, matched on both `name` and
-    /// `format` together, so that a field of, say, `DateRepr` MERGEs
-    /// onto this very node rather than some disconnected duplicate.
-    /// Anonymous, unrecognised scalars are seeded nowhere here, on
-    /// purpose: there is no fixed list of these worth keeping in step,
-    /// and so each is simply MERGEd as it is met with, keyed by its own
-    /// literal type text as `format` alone — see
-    /// `FieldTarget::AnonymousScalar`.
-    fn emit_scalar_definitions() -> String {
+    fn emit_scalar_definitions(scalars: &[ScalarDecl]) -> String {
         let mut output = String::new();
         output.push_str("// -----------------------------------------------------------------------------\n");
         output.push_str("// 1. Scalar definitions\n");
         output.push_str("// -----------------------------------------------------------------------------\n");
+
+        if scalars.is_empty() {
+            return output;
+        }
+
+        let rows: Vec<String> = scalars.iter().map(|s| {
+            let m = meta_map(&s.meta);
+            let description = m.get("description").copied().unwrap_or("");
+            let display = m.get("display").copied().unwrap_or("");
+            format!(
+                "  {{name:\"{}\", format:\"{}\", description:{}, display:{}}}",
+                escape_cypher_str(&s.name),
+                escape_cypher_str(&s.format),
+                cypher_string_literal(description),
+                cypher_string_literal(display),
+            )
+        }).collect();
+
         output.push_str("UNWIND [\n");
-        output.push_str("  {name:\"string\",      format:\"string\"},\n");
-        output.push_str("  {name:\"bytes\",       format:\"bytes\"},\n");
-        output.push_str("  {name:\"uri\",         format:\"uri\"},\n");
-        output.push_str("  {name:\"LanguageTag\", format:\"bcp47\"},\n");
-        output.push_str("  {name:\"date\",    format:\"date\"},\n");
-        output.push_str("  {name:\"timestamp\",   format:\"epoch\"}\n");
-        output.push_str("] AS s\n");
-        output.push_str("MERGE (:SchemeScalar {scheme:1, name:s.name, format:s.format});\n\n");
+        output.push_str(&rows.join(",\n"));
+        output.push_str("\n] AS s\n");
+        output.push_str("MERGE (n:SchemeScalar {scheme:1, name:s.name})\n");
+        output.push_str("SET n.format = s.format, n.description = s.description, n.display = s.display;\n\n");
         output
     }
 
@@ -1494,59 +1682,62 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     let tokens = tokenize(&raw);
     let decls = parse_declarations(&tokens);
 
-    // Entity and type names are gathered here, for lookup as generation
-    // proceeds.
-    let mut entity_names: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut type_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let scalar_names: std::collections::HashSet<String> =
+        decls.scalars.iter().map(|s| s.name.clone()).collect();
+    let entity_names: std::collections::HashSet<String> =
+        decls.entities.iter().map(|e| e.name.clone()).collect();
+    let edge_names: std::collections::HashSet<String> =
+        decls.entities.iter().filter(|e| e.is_edge).map(|e| e.name.clone()).collect();
 
-    for decl in &decls {
-        match decl.kind.as_str() {
-            "entity" | "edge" => { entity_names.insert(decl.name.clone()); }
-            "type" => { type_names.insert(format!("{}Type", decl.name)); }
-            _ => {}
-        }
-    }
+    let mut type_names: std::collections::HashSet<String> =
+        decls.types.iter().map(|t| format!("{}Type", t.name)).collect();
 
-    // Nested type names, drawn out from the type declarations, are
-    // added in besides.
-    for decl in &decls {
-        if decl.kind == "type" {
-            let variants = parse_variant_list(&decl.body);
-            fn collect_group_names(variants: &[VariantInfo], names: &mut std::collections::HashSet<String>) {
-                for v in variants {
-                    if let VariantInfo::Group { name, children, .. } = v {
-                        names.insert(format!("{}Type", name));
-                        collect_group_names(children, names);
-                    }
+    for t in &decls.types {
+        let variants = parse_variant_list(&t.body);
+        fn collect_group_names(variants: &[VariantInfo], names: &mut std::collections::HashSet<String>) {
+            for v in variants {
+                if let VariantInfo::Group { name, children, .. } = v {
+                    names.insert(format!("{}Type", name));
+                    collect_group_names(children, names);
                 }
             }
-            collect_group_names(&variants, &mut type_names);
+        }
+        collect_group_names(&variants, &mut type_names);
+    }
+
+    for e in &decls.entities {
+        for f in &e.fields {
+            if let Some(edge) = &f.via_edge {
+                if !edge_names.contains(edge) {
+                    panic!(
+                        "scheme!: `{}.{}` uses `via {edge}`, but `{edge}` was not declared with `edge`",
+                        e.name, f.name
+                    );
+                }
+            }
         }
     }
 
-    // The whole of the Cypher output is assembled from here on.
     let mut cypher = String::new();
 
-    // A header, first.
     cypher.push_str("// =============================================================================\n");
     cypher.push_str("// Auto-generated Cypher schema seed\n");
     cypher.push_str("// =============================================================================\n\n");
 
     // 1. Scalar definitions
-    cypher.push_str(&emit_scalar_definitions());
+    cypher.push_str(&emit_scalar_definitions(&decls.scalars));
 
     // 2. Entity skeletons
     cypher.push_str("// -----------------------------------------------------------------------------\n");
     cypher.push_str("// 2. Entity skeletons\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    let entity_skeletons: Vec<String> = decls.iter()
-        .filter(|d| d.kind == "entity" || d.kind == "edge")
-        .map(|d| {
-            let m = meta_map(&d.meta);
+    let entity_skeletons: Vec<String> = decls.entities.iter()
+        .map(|e| {
+            let m = meta_map(&e.meta);
             let desc = m.get("description").copied().unwrap_or("");
             format!(
                 "  {{name:\"{}\", description:{}}}",
-                escape_cypher_str(&d.name),
+                escape_cypher_str(&e.name),
                 cypher_string_literal(desc)
             )
         })
@@ -1564,15 +1755,14 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     cypher.push_str("// -----------------------------------------------------------------------------\n");
     cypher.push_str("// 3. Type skeletons\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    let type_skeletons: Vec<String> = decls.iter()
-        .filter(|d| d.kind == "type")
-        .map(|d| {
-            let m = meta_map(&d.meta);
+    let type_skeletons: Vec<String> = decls.types.iter()
+        .map(|t| {
+            let m = meta_map(&t.meta);
             let exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
             let desc = m.get("description").copied().unwrap_or("");
             format!(
                 "  {{name:\"{}Type\", exhaustive:{}, description:{}}}",
-                escape_cypher_str(&d.name),
+                escape_cypher_str(&t.name),
                 exhaustive,
                 cypher_string_literal(desc)
             )
@@ -1587,37 +1777,28 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str("SET n.exhaustive = s.exhaustive, n.description = s.description;\n\n");
     }
 
-    // 4. Entity fields and inheritance
+    // 4. Entity fields
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    cypher.push_str("// 4. Entity fields and inheritance\n");
+    cypher.push_str("// 4. Entity fields\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    let mut via_targets: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for decl in &decls {
-        if decl.kind == "entity" || decl.kind == "edge" {
-            let code = generate_entity_cypher(&decl.name, &decl.meta, &decl.body, &entity_names, &type_names, &mut via_targets);
-            cypher.push_str(&code);
-        }
+    for e in &decls.entities {
+        cypher.push_str(&generate_entity_cypher(e, &entity_names, &type_names, &scalar_names));
     }
 
     // 5. Type hierarchies and payload fields
     cypher.push_str("// -----------------------------------------------------------------------------\n");
     cypher.push_str("// 5. Type hierarchies and payload fields\n");
     cypher.push_str("// -----------------------------------------------------------------------------\n");
-    for decl in &decls {
-        if decl.kind == "type" {
-            let code = generate_types_cypher(&decl.name, &decl.meta, &decl.body, &entity_names, &type_names);
-            cypher.push_str(&code);
-        }
+    for t in &decls.types {
+        cypher.push_str(&generate_type_cypher(&t.name, &t.meta, &t.body, &entity_names, &type_names, &scalar_names));
     }
 
-    // `scheme_generator`'s return value is spliced back in as Rust source
-    // at the macro's own call site, and the macro crabtime generates
-    // will only take an item or a statement there, never a bare
-    // expression. So what comes back must be an item — a const
-    // declaration — rather than a plain string literal; `scheme!` wraps
-    // the call in a block and trails off with the const's name, which is
-    // what lets `scheme!(...)` be used as an expression at all, wherever
-    // it is called.
+    // 6. Triggers
+    cypher.push_str("// -----------------------------------------------------------------------------\n");
+    cypher.push_str("// 6. Triggers\n");
+    cypher.push_str("// -----------------------------------------------------------------------------\n");
+    cypher.push_str(&generate_trigger_cypher(&decls.triggers, &decls.entities, &entity_names, &type_names, &scalar_names));
+
     format!(
         "const SCHEME_CYPHER: &str = \"{}\";\n",
         escape_str(&cypher)

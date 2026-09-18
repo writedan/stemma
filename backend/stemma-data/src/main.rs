@@ -6,44 +6,52 @@
 
 pub mod scheme;
 
-use serde::{Serialize, Deserialize};
-use fluent_uri::Uri;
-use language_tags::LanguageTag;
-use vec1::Vec1;
-use stemma_date::DateRepr;
 use crate::scheme::*;
 
-type Timestamp = isize;
+// Scalar names are plain schema vocabulary, not Rust types, so nothing
+// here needs to be imported to back them; `Uri`, `LanguageTag`, `Bytes`,
+// and the rest below are simply names the fields further down refer to.
 
 fn main() {
     let cypher = scheme!(
+        scalar String = "string"
+        scalar Bytes = "bytes"
+        scalar Uri = "uri"
+        scalar LanguageTag = "bcp47" (display = "language tag")
+        scalar DateRepr = "date" (display = "date")
+        scalar Timestamp = "epoch"
+        scalar u64 = "u64"
+        scalar usize = "usize"
+        scalar f64 = "f64"
+        scalar Point = "point"
+
         entity Identifier {
             r#type: IdentifierType,
-            value: Uri<String>
+            value: Uri identify generate("uuid")
         }
 
         type Identifier {
-            Primary,
+            Primary(default),
             Deprecated,
             External
         }
 
         /// The description of a genealogical person.
         entity Person {
-            subject: Subject ref inherit,
-            names: [Name] ref opt,
-            facts: [Fact] ref opt,
+            subject: Subject identify,
+            names: [Name] opt,
+            facts: [Fact] opt,
             events: [Event] via EventRole opt,
             roles: [Group] via GroupRole opt
         }
 
         /// The description of a genealogical relationship from `person1` to `person2`.
         entity Relationship {
-            subject: Subject ref inherit,
+            subject: Subject identify,
             r#type: RelationshipType opt,
-            person1: Person ref,
-            person2: Person ref,
-            facts: [Fact] ref opt
+            person1: Person,
+            person2: Person,
+            facts: [Fact] opt
         }
 
         type Relationship {
@@ -52,10 +60,10 @@ fn main() {
 
         /// The description of a genealogical event.
         entity Event {
-            subject: Subject ref inherit,
+            subject: Subject identify,
             r#type: EventType opt,
             date: Date opt,
-            place: Place ref opt
+            place: Place opt
         }
 
         type Event {
@@ -97,48 +105,48 @@ fn main() {
 
         /// The description of a genealogical place.
         entity Place {
-            subject: Subject ref inherit,
-            names: [TextValue] ref,
+            subject: Subject identify,
+            names: [TextValue],
             r#type: PlaceType opt,
             jurisdictions: [PlaceReference] via Jurisdiction opt,
             latitude: f64 opt,
             longitude: f64 opt,
-            temporal_description: Date ref opt,
-            spatial_description: Uri<String> opt,
-            address: Address ref opt
+            temporal_description: Date opt,
+            spatial_description: Uri opt,
+            address: Address opt
         }
 
         type Place {}
 
         /// The description of a group or institution.
         entity Group {
-            subject: Subject ref inherit,
-            names: [TextValue] ref opt,
-            date: Date ref opt,
+            subject: Subject identify,
+            names: [TextValue] opt,
+            date: Date opt,
             /// The [`Place`]s associated with this group as bounded by time.
             ///
             /// For example, a parish might have had one location for the first X years and another church for the last Y years.
-            places: [PlaceReference] ref opt,
+            places: [PlaceReference] opt,
             /// A reference to a containing, parent, or other supervisory body of this group.
-            parent: [GroupReference] ref opt
+            parent: [GroupReference] opt
         }
 
         /// A reference to a [`Group`] bounded by some [`Date`].
         entity GroupReference {
-            conclusion: Conclusion ref inherit,
-            date: Date opt ref,
-            group: Group ref
+            conclusion: Conclusion,
+            date: Date opt,
+            group: Group
         }
 
         /// A digital representation of an [`Artifact`].
         entity Media {
-            identifiers: [Identifier] ref,
+            identifiers: [Identifier] identify,
             lang: LanguageTag opt,
             mime: String,
             /// Within a given [`Artifact`], only one [`Media`] instance, if any, should be marked as [`RepresentationType::Canonical`]. That such marked will be considered the basis of any [`RegionQualiferType`]s or other citations.
             types: [RepresentationType] opt,
-            data: [u8],
-            attribution: Attribution ref opt
+            data: Bytes,
+            attribution: Attribution opt
         }
 
         type Representation {
@@ -153,12 +161,12 @@ fn main() {
 
         /// A distinct physical or digital object existing in the world, which may have digital representations.
         entity Artifact {
-            identifiers: [Identifier] ref,
-            titles: [TextValue] ref opt,
+            identifiers: [Identifier] identify,
+            titles: [TextValue] opt,
             r#type: ResourceType,
             /// The actual [`Media`] digital encodings of this artifact.
-            media: [Media] ref opt,
-            attribution: Attribution ref opt
+            media: [Media] opt,
+            attribution: Attribution opt
         }
 
         type Resource {
@@ -174,22 +182,22 @@ fn main() {
 
         /// An object, record, or other resource identified as evidence for genealogical research.
         ///
-        /// A source is the smallest unit of information a researcher can independently cite. For example, it could be an individual birth record, a census entry, a newspaper article, a photograph, a letter, a video or interview recording, etc. 
+        /// A source is the smallest unit of information a researcher can independently cite. For example, it could be an individual birth record, a census entry, a newspaper article, a photograph, a letter, a video or interview recording, etc.
         entity Source {
-            identifiers: [Identifier] ref,
-            about: Uri<String> opt,
-            mediator: Agent ref opt,
-            publisher: Agent ref opt,
-            authors: [Agent] ref opt,
-            rights: Uri<String> opt,
-            repository: Agent ref opt,
-            created: Date ref opt,
-            modified: Date ref opt,
-            published: Date ref opt,
-            titles: [TextValue] ref opt,
-            descriptions: [TextValue] ref opt,
-            artifact: Artifact ref opt,
-            component_of: Citation ref opt
+            identifiers: [Identifier] identify,
+            about: Uri opt,
+            mediator: Agent opt,
+            publisher: Agent opt,
+            authors: [Agent] opt,
+            rights: Uri opt,
+            repository: Agent opt,
+            created: Date opt,
+            modified: Date opt,
+            published: Date opt,
+            titles: [TextValue] opt,
+            descriptions: [TextValue] opt,
+            artifact: Artifact opt,
+            component_of: Citation opt
         }
 
         // qualifiers
@@ -197,7 +205,7 @@ fn main() {
         type Qualifier {
             RegionQualifier {
                 CharacterRegion = [start: usize, end: usize],
-                RectangleRegion = [point1: (usize, usize), point2: (usize, usize)],
+                RectangleRegion = [point1: Point, point2: Point],
                 TimeRegion = [start: usize, end: usize],
                 PageRegion = [start: usize, end: usize]
             },
@@ -218,10 +226,10 @@ fn main() {
         // ancestral data structures
 
         entity Subject {
-            conclusion: Conclusion ref inherit,
-            identifiers: [Identifier] ref,
+            conclusion: Conclusion,
+            identifiers: [Identifier] identify,
             /// References to media representations of this subject, such as images, videos, audio recordings, but which are *not* evidence or sources for this subject.
-            artifacts: [ArtifactReference] ref opt,
+            artifacts: [ArtifactReference] opt,
 
         }
 
@@ -229,11 +237,11 @@ fn main() {
         entity Conclusion {
             lang: LanguageTag opt,
             confidence: ConfidenceType opt,
-            attribution: Attribution ref opt,
+            attribution: Attribution opt,
             /// A list of citations to the sources supporting this conclusion.
-            sources: [Citation] opt ref,
-            analyses: [Artifact] ref opt,
-            notes: [Note] ref opt
+            sources: [Citation] opt,
+            analyses: [Artifact] opt,
+            notes: [Note] opt
         }
 
         type Confidence {
@@ -241,26 +249,26 @@ fn main() {
         }
 
         entity Agent {
-            identifiers: [Identifier] ref,
-            names: [TextValue] ref opt,
-            homepage: Uri<String> opt,
-            openid: Uri<String> opt,
-            accounts: [OnlineAccount] ref opt,
-            emails: [Uri<String>] opt,
-            phones: [Uri<String>] opt,
-            addresses: [Address] ref opt,
-            person: Person ref opt
+            identifiers: [Identifier] identify,
+            names: [TextValue] opt,
+            homepage: Uri opt,
+            openid: Uri opt,
+            accounts: [OnlineAccount] opt,
+            emails: [Uri] opt,
+            phones: [Uri] opt,
+            addresses: [Address] opt,
+            person: Person opt
         }
 
         // component-level data structures
 
         /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
         edge EventRole {
-            conclusion: Conclusion ref inherit,
-            r#type: EventRoleType opt,
-            details: TextValue ref opt,
+            conclusion: Conclusion,
+            r#type: EventRoleType opt kind,
+            details: TextValue opt,
             /// The proper title for the role this person played in the event.
-            title: TextValue ref opt,
+            title: TextValue opt,
         }
 
         type EventRole {
@@ -272,8 +280,8 @@ fn main() {
 
         /// An edge-node connecting a [`Place`] to another [`Place`], describing the type of jurisdiction the second is over the first.
         edge Jurisdiction {
-            conclusion: Conclusion ref inherit,
-            r#type: JurisdictionType opt
+            conclusion: Conclusion,
+            r#type: JurisdictionType opt kind
         }
 
         type Jurisdiction {
@@ -290,12 +298,12 @@ fn main() {
 
         /// An edge-node connecting a [`Person`] to a [`Group`], describing what role he played in that group.
         edge GroupRole {
-            conclusion: Conclusion ref inherit,
-            r#type: GroupRoleType opt,
-            date: Date ref opt,
-            details: TextValue ref opt,
+            conclusion: Conclusion,
+            r#type: GroupRoleType opt kind,
+            date: Date opt,
+            details: TextValue opt,
             /// The proper title for the role this person played in the group.
-            title: TextValue ref opt,
+            title: TextValue opt,
         }
 
         type GroupRole {}
@@ -306,16 +314,16 @@ fn main() {
         }
 
         entity Citation {
-            source: Source ref,
-            locator: [Locator] opt ref,
-            attribution: Attribution ref opt,
+            source: Source,
+            locator: [Locator] opt,
+            attribution: Attribution opt,
             /// The qualification is given to the canonical [`Media`] representation. If there is no attached [`Artifact`] to the source, or no [`Media`] attached to that artifiact marked with [`RepresentationType::Canonical`] then this should be blank.
             qualifiers: [RegionQualifierType] opt
         }
 
         entity Locator {
             r#type: LocatorType,
-            value: TextValue ref
+            value: TextValue
         }
 
         type Locator {
@@ -328,8 +336,8 @@ fn main() {
         }
 
         entity ArtifactReference {
-            target: Artifact ref opt,
-            attribution: Attribution ref opt,
+            target: Artifact opt,
+            attribution: Attribution opt,
             /// The qualification is given to the canonical [`Media`] representation.
             qualifiers: [RegionQualifierType] opt
         }
@@ -339,21 +347,21 @@ fn main() {
             /// The date of applicability for this place.
             ///
             /// For example, a [`Place`] may be under the jurisdiction of a particular diocese for one time period, then under another for a different time period.
-            date: Date opt ref,
-            place: Place ref
+            date: Date opt,
+            place: Place
         }
 
         entity OnlineAccount {
-            service_homepage: Uri<String>,
+            service_homepage: Uri,
             account_name: String
         }
 
         /// A single variant of a [`Person`]'s name.
         entity Name {
-            conclusion: Conclusion ref inherit,
+            conclusion: Conclusion,
             r#type: NameType opt,
-            date: Date opt ref,
-            name_forms: [NameForm] ref
+            date: Date opt,
+            name_forms: [NameForm]
         }
 
         type Name {
@@ -370,7 +378,7 @@ fn main() {
         entity NameForm {
             lang: LanguageTag opt,
             full_text: String opt,
-            parts: [NamePart] ref opt
+            parts: [NamePart] opt
         }
 
         entity NamePart {
@@ -384,24 +392,24 @@ fn main() {
         }
 
         entity Fact {
-            conclusion: Conclusion ref inherit,
-            date: Date opt ref,
-            place: Place ref opt,
+            conclusion: Conclusion,
+            date: Date opt,
+            place: Place opt,
             r#type: FactType,
             qualifiers: [FactQualifierType] opt
         }
 
         type Fact {
             PersonalFact {
-                Adoption, 
-                AdultChristening, 
-                Amnesty, 
-                AncestralHall, 
-                AncestralPoem = [value: TextValue], 
-                Apprenticeship = [value: OccupationType], 
-                Arrest, 
-                Award = [value: AwardType], 
-                Baptism, 
+                Adoption,
+                AdultChristening,
+                Amnesty,
+                AncestralHall,
+                AncestralPoem = [value: TextValue],
+                Apprenticeship = [value: OccupationType],
+                Arrest,
+                Award = [value: AwardType],
+                Baptism,
                 /// This should be understood to be inclusive of bat mitzvah.
                 BarMitzvah,
                 Birth,
@@ -467,7 +475,7 @@ fn main() {
                 Stillbirth,
                 TaxAssessment,
                 Tribe = [value: TribeType],
-                Will, 
+                Will,
                 Visit,
                 Yahrzeit
             },
@@ -543,10 +551,10 @@ fn main() {
         }
 
         entity Attribution {
-            contributor: Agent ref opt,
+            contributor: Agent opt,
             modified: Timestamp opt,
-            change_message: TextValue ref opt,
-            creator: Agent ref opt,
+            change_message: TextValue opt,
+            creator: Agent opt,
             created: Timestamp opt
         }
 
@@ -554,9 +562,14 @@ fn main() {
             lang: LanguageTag opt,
             title: String opt,
             text: String,
-            attribution: Attribution ref opt,
+            attribution: Attribution opt,
         }
+
+        trigger PARTICIPANT_IN via EventRole
+        trigger MEMBER_OF via GroupRole
+        trigger JURISDICTION_OF via Jurisdiction
+        trigger RELATIONSHIP on Relationship from person1 to person2 (kind = RelationshipType)
     );
 
-println!("{}", cypher);
+    println!("{}", cypher);
 }
