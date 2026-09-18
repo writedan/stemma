@@ -210,11 +210,21 @@
 ///
 /// A `trigger`'s `LABEL` is recorded exactly as written; any prefix a
 /// server wants on its native relationships (`X_`, say) is applied
-/// there, not here. `scheme!` itself does nothing further with a
-/// `trigger` beyond recording it as a `:SchemeTrigger` node linked to
-/// whatever it names; assembling an actual multi-hop search out of a set
-/// of these is a separate concern, left to whatever later reads the
-/// schema graph.
+/// there, not here. Both trigger shapes record it under the same
+/// property key, `name`, on the `:SchemeTrigger` node itself, so a
+/// consumer never has to know which shape produced a given trigger just
+/// to read its label back out. Likewise, both shapes record which of
+/// the connection's two endpoints is "from" and which is "to" as a
+/// `field` property directly on the trigger's own `FROM`/`TO`
+/// relationships — exactly the way a `HAS_FIELD` relationship carries
+/// its own field's camelCase `name` — since the endpoints' *target
+/// types* alone don't say which field is which whenever two fields
+/// happen to target the same type (`Relationship.person1`/`person2`,
+/// both `Person`, is the worked example). `scheme!` itself does nothing
+/// further with a `trigger` beyond recording it as a `:SchemeTrigger`
+/// node linked to whatever it names; assembling an actual multi-hop
+/// search out of a set of these is a separate concern, left to whatever
+/// later reads the schema graph.
 ///
 /// # Cypher Output
 ///
@@ -1523,13 +1533,28 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     output.push_str("MATCH ");
                     output.push_str(&match_parts.join(",\n      "));
                     output.push('\n');
+                    // Both trigger shapes record their label under the
+                    // same property, `name` (previously this branch used
+                    // `label` while the `on`-form below used `name` -- an
+                    // inconsistency that made a single, shape-agnostic
+                    // server-side lookup impossible; now fixed). The
+                    // `FROM`/`TO` relationships each carry the connection's
+                    // owning field, as `field`, in exactly the manner a
+                    // `HAS_FIELD` relationship carries its own field's
+                    // camelCase `name` -- here there is only one such field
+                    // (an edge is reachable through one field only), so
+                    // both ends record it for a consumer that wants to
+                    // recover "which field made this connection" without
+                    // having to know it's a `via`-form trigger to do so.
                     output.push_str(&format!(
-                        "MERGE (t:SchemeTrigger {{scheme:1, label:\"{}\"}})\n\
+                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\"}})\n\
                          SET t.via = true\n\
                          MERGE (t)-[:ON_EDGE]->(edge)\n\
-                         MERGE (t)-[:FROM]->(from)\n\
-                         MERGE (t)-[:TO]->(to)\n",
-                        escape_cypher_str(label)
+                         MERGE (t)-[:FROM {{field:\"{}\"}}]->(from)\n\
+                         MERGE (t)-[:TO {{field:\"{}\"}}]->(to)\n",
+                        escape_cypher_str(label),
+                        escape_cypher_str(&to_camel_case(from_field)),
+                        escape_cypher_str(&to_camel_case(from_field))
                     ));
                     if let Some(kf) = kind_field {
                         output.push_str(&format!(
@@ -1611,12 +1636,22 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     output.push_str("MATCH ");
                     output.push_str(&match_parts.join(",\n      "));
                     output.push('\n');
+                    // `FROM`/`TO` each carry the specific field on `entity`
+                    // that owns that endpoint, as `field` -- previously
+                    // absent, so that two fields targeting the same type
+                    // (`Relationship.person1`/`person2`, both `Person`,
+                    // being the case in point) were indistinguishable from
+                    // the graph alone. This is also, not incidentally, the
+                    // fix for a latent bug in this exact call: `entity`,
+                    // `from_field`, and `to_field` were already being
+                    // formatted in below every time, but the format string
+                    // itself had nowhere for the last two to land.
                     output.push_str(&format!(
-                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\"}})\n\
+                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\", entity:\"{}\"}})\n\
                          SET t.via = false \n\
                          MERGE (t)-[:ON_ENTITY]->(owner)\n\
-                         MERGE (t)-[:FROM]->(from)\n\
-                         MERGE (t)-[:TO]->(to)",
+                         MERGE (t)-[:FROM {{field:\"{}\"}}]->(from)\n\
+                         MERGE (t)-[:TO {{field:\"{}\"}}]->(to)",
                         escape_cypher_str(label),
                         escape_cypher_str(entity),
                         escape_cypher_str(&to_camel_case(from_field)),
