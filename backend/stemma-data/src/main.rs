@@ -140,7 +140,7 @@ fn main() {
 
         /// A digital representation of an [`Artifact`].
         entity Media {
-            identifiers: [Identifier] identify,
+            identifiers: [Identifier] identify auto,
             lang: LanguageTag opt,
             mime: String,
             /// Within a given [`Artifact`], only one [`Media`] instance, if any, should be marked as [`RepresentationType::Canonical`]. That such marked will be considered the basis of any [`RegionQualiferType`]s or other citations.
@@ -161,7 +161,7 @@ fn main() {
 
         /// A distinct physical or digital object existing in the world, which may have digital representations.
         entity Artifact {
-            identifiers: [Identifier] identify,
+            identifiers: [Identifier] identify auto,
             titles: [TextValue] opt,
             r#type: ResourceType,
             /// The actual [`Media`] digital encodings of this artifact.
@@ -184,7 +184,7 @@ fn main() {
         ///
         /// A source is the smallest unit of information a researcher can independently cite. For example, it could be an individual birth record, a census entry, a newspaper article, a photograph, a letter, a video or interview recording, etc.
         entity Source {
-            identifiers: [Identifier] identify,
+            identifiers: [Identifier] identify auto,
             about: Uri opt,
             mediator: Agent opt,
             publisher: Agent opt,
@@ -227,7 +227,7 @@ fn main() {
 
         entity Subject {
             conclusion: Conclusion,
-            identifiers: [Identifier] identify,
+            identifiers: [Identifier] identify auto,
             /// References to media representations of this subject, such as images, videos, audio recordings, but which are *not* evidence or sources for this subject.
             artifacts: [ArtifactReference] opt,
 
@@ -249,7 +249,7 @@ fn main() {
         }
 
         entity Agent {
-            identifiers: [Identifier] identify,
+            identifiers: [Identifier] identify auto,
             names: [TextValue] opt,
             homepage: Uri opt,
             openid: Uri opt,

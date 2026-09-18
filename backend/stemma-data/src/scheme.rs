@@ -174,6 +174,21 @@
 /// `generate` is meaningless on anything but a scalar field, and is a
 /// hard panic elsewhere.
 ///
+/// A field targeting a declared `entity`/`edge` or `type` may instead
+/// carry the bare `auto` flag, saying that a value absent from the
+/// client's payload is not an error, but is to be filled in by
+/// constructing the target itself, with no data from the caller. This
+/// is only ever legitimate where the target can, in fact, build itself
+/// unaided: an `auto` entity/edge target must have every one of its own
+/// required fields be similarly self-sufficient (a required scalar
+/// field by way of `generate`, a required entity/type field
+/// recursively by this same rule), and an `auto` type target must carry
+/// an unambiguous `default` variant whose own payload fields, if any,
+/// are likewise self-sufficient. `auto` on a field resolving to a
+/// scalar, or on a target that cannot in fact be built this way, is a
+/// hard panic at generation time, checked once, eagerly, over the whole
+/// schema, rather than deferred to whatever later tries to act on it.
+///
 /// # `trigger`
 ///
 /// A `trigger` declares nothing new about any entity, edge, or type; it
@@ -249,6 +264,12 @@
 /// 6. **Triggers**: `:SchemeTrigger` nodes, linked to whatever entity,
 ///    edge, and endpoint types each one names, and, where applicable, a
 ///    `HAS_KIND` relationship to the type that discriminates it.
+///
+/// Before any of this is emitted, every field marked `auto` is checked,
+/// eagerly, for whether its target can actually be built with no data
+/// from the caller (see `auto`, above, under `entity` and `edge`); a
+/// field that fails this check is a hard panic, not a malformed node
+/// left for something downstream to trip over.
 ///
 /// The Cypher thus produced is meant to be run against a fresh graph, or
 /// else idempotently, by way of `MERGE`, against one already populated,
@@ -555,6 +576,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         is_vec: bool,
         is_opt: bool,
         is_identify: bool,
+        is_auto: bool,
         is_kind: bool,
         via_edge: Option<String>,
         generate: Option<String>,
@@ -598,6 +620,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
             let mut is_opt = false;
             let mut is_identify = false;
+            let mut is_auto = false;
             let mut is_kind = false;
             let mut via_edge: Option<String> = None;
             let mut generate: Option<String> = None;
@@ -606,6 +629,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 match tokens[i].as_str() {
                     "opt" => { is_opt = true; i += 1; }
                     "identify" => { is_identify = true; i += 1; }
+                    "auto" => { is_auto = true; i += 1; }
                     "kind" => { is_kind = true; i += 1; }
                     "via" => {
                         i += 1;
@@ -645,7 +669,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             }
 
             fields.push(FieldDecl {
-                name: field_name, core, is_vec, is_opt, is_identify, is_kind, via_edge, generate, description,
+                name: field_name, core, is_vec, is_opt, is_identify, is_auto, is_kind, via_edge, generate, description,
             });
         }
 
@@ -782,6 +806,31 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         }
 
         variants
+    }
+
+    /// Maps every declared type name, top-level and nested `Group`
+    /// alike, to its own parsed variant list, so that a `default`-variant
+    /// lookup (as `is_auto_generatable` below needs to make, arbitrarily
+    /// deep into a chain of `auto` targets) need not care whether it's
+    /// chasing a top-level `type` or a `Group` buried inside one.
+    fn collect_type_variants(types: &[TypeDecl]) -> std::collections::HashMap<String, Vec<VariantInfo>> {
+        fn walk(
+            type_name: String,
+            variants: Vec<VariantInfo>,
+            map: &mut std::collections::HashMap<String, Vec<VariantInfo>>,
+        ) {
+            for v in &variants {
+                if let VariantInfo::Group { name, children, .. } = v {
+                    walk(format!("{}Type", name), children.clone(), map);
+                }
+            }
+            map.insert(type_name, variants);
+        }
+        let mut map = std::collections::HashMap::new();
+        for t in types {
+            walk(format!("{}Type", t.name), parse_variant_list(&t.body), &mut map);
+        }
+        map
     }
 
     // =========================================================================
@@ -1089,6 +1138,150 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     }
 
     // =========================================================================
+    // `auto` generatability validation
+    // =========================================================================
+
+    /// Whether `target` can be filled in without the caller supplying a
+    /// value: an entity/edge qualifies if every one of its own required
+    /// fields is generatable (a required scalar field by way of
+    /// `generate`, a required entity/type field by recursing on this
+    /// same rule), and a type qualifies if it has an unambiguous
+    /// `default` variant whose own payload fields, if any, are likewise
+    /// generatable (a variant field, unlike a `FieldDecl`, has no
+    /// `generate` of its own to lean on, so a scalar payload field
+    /// always fails this check). `seen` breaks any cycle — an entity
+    /// that (directly or by way of some chain of defaults) requires
+    /// itself — by treating a repeat visit as already satisfied, rather
+    /// than recursing forever.
+    fn is_auto_generatable(
+        target: &FieldTarget,
+        entities_by_name: &std::collections::HashMap<String, &EntityDecl>,
+        type_variants: &std::collections::HashMap<String, Vec<VariantInfo>>,
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+        seen: &mut std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        match target {
+            FieldTarget::Scalar { name } => Err(format!(
+                "`{name}` is a scalar, and a variant payload field has no `generate(...)` of its own"
+            )),
+            FieldTarget::Graph { kind, name } if *kind == "SchemeEntity" => {
+                if !seen.insert(name.clone()) {
+                    return Ok(());
+                }
+                let decl = entities_by_name.get(name.as_str()).unwrap_or_else(|| {
+                    panic!("scheme!: `{name}` resolved as a declared entity, but has no declaration on record")
+                });
+                for f in &decl.fields {
+                    if f.is_opt { continue; }
+                    let ftarget = FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names);
+                    if ftarget.is_scalar() {
+                        if f.generate.is_none() {
+                            return Err(format!(
+                                "entity `{name}`'s required field `{}` is a scalar with no `generate(...)`",
+                                f.name
+                            ));
+                        }
+                    } else {
+                        is_auto_generatable(
+                            &ftarget, entities_by_name, type_variants, entity_names, type_names, scalar_names, seen,
+                        ).map_err(|e| format!(
+                            "entity `{name}`'s required field `{}` can't be auto-filled: {e}", f.name
+                        ))?;
+                    }
+                }
+                Ok(())
+            }
+            FieldTarget::Graph { kind, name } if *kind == "SchemeType" => {
+                if !seen.insert(name.clone()) {
+                    return Ok(());
+                }
+                let variants = type_variants.get(name.as_str()).unwrap_or_else(|| {
+                    panic!("scheme!: `{name}` resolved as a declared type, but has no declaration on record")
+                });
+                let default_variant = variants.iter().find(|v| {
+                    let (_, meta) = variant_name_and_meta(v);
+                    meta_map(meta).get("default").map(|&x| x == "true").unwrap_or(false)
+                }).ok_or_else(|| format!("type `{name}` has no variant marked `default`"))?;
+
+                match default_variant {
+                    VariantInfo::Variant { fields, .. } => {
+                        let field_types: Vec<(String, String)> = match fields {
+                            VariantFields::Unit => Vec::new(),
+                            VariantFields::Struct(fs) => {
+                                fs.iter().map(|(n, t)| (n.clone(), t.clone())).collect()
+                            }
+                            VariantFields::Tuple(ts) => {
+                                ts.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect()
+                            }
+                        };
+                        for (fname, ftype) in field_types {
+                            let ftarget = FieldTarget::resolve(&ftype, entity_names, type_names, scalar_names);
+                            is_auto_generatable(
+                                &ftarget, entities_by_name, type_variants, entity_names, type_names, scalar_names, seen,
+                            ).map_err(|e| format!(
+                                "type `{name}`'s default variant's field `{fname}` can't be auto-filled: {e}"
+                            ))?;
+                        }
+                        Ok(())
+                    }
+                    VariantInfo::Group { name: gname, .. } => {
+                        let gtarget = FieldTarget::Graph { kind: "SchemeType", name: format!("{}Type", gname) };
+                        is_auto_generatable(
+                            &gtarget, entities_by_name, type_variants, entity_names, type_names, scalar_names, seen,
+                        )
+                    }
+                }
+            }
+            _ => unreachable!("FieldTarget::Graph only ever carries \"SchemeEntity\" or \"SchemeType\""),
+        }
+    }
+
+    /// Walks every `entity`/`edge` field marked `auto` and hard-panics,
+    /// at generation time, unless that field's target can actually be
+    /// constructed with no data supplied by the caller. Run once, eagerly,
+    /// over the whole schema, before any Cypher is emitted, so that a bad
+    /// `auto` field is caught up front rather than surfacing later as a
+    /// silently-unfillable node.
+    fn validate_auto_fields(
+        entities: &[EntityDecl],
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+        type_variants: &std::collections::HashMap<String, Vec<VariantInfo>>,
+    ) {
+        let entities_by_name: std::collections::HashMap<String, &EntityDecl> =
+            entities.iter().map(|e| (e.name.clone(), e)).collect();
+
+        for e in entities {
+            for f in &e.fields {
+                if !f.is_auto { continue; }
+
+                let target = FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names);
+                if target.is_scalar() {
+                    panic!(
+                        "scheme!: `{}.{}` marks `auto`, but `{}` is a scalar; a scalar field generates \
+                         itself by way of `generate(...)` instead, and `auto` only applies to a field \
+                         targeting a declared entity or type",
+                        e.name, f.name, f.core
+                    );
+                }
+
+                let mut seen = std::collections::HashSet::new();
+                if let Err(reason) = is_auto_generatable(
+                    &target, &entities_by_name, type_variants, entity_names, type_names, scalar_names, &mut seen,
+                ) {
+                    panic!(
+                        "scheme!: `{}.{}` marks `auto`, but can't actually be generated automatically: {reason}",
+                        e.name, f.name
+                    );
+                }
+            }
+        }
+    }
+
+    // =========================================================================
     // Cypher generation for entity / edge declarations
     // =========================================================================
 
@@ -1189,6 +1382,9 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             }
             if f.is_identify {
                 props.push("identify:true".to_string());
+            }
+            if f.is_auto {
+                props.push("auto:true".to_string());
             }
             if f.is_kind {
                 props.push("kind:true".to_string());
@@ -1752,6 +1948,14 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             }
         }
     }
+
+    // Every field marked `auto` is validated, eagerly, up front: a field
+    // whose target cannot actually be constructed with no data from the
+    // caller is a hard panic here, before any Cypher is emitted, rather
+    // than a malformed `auto:true` field left for something downstream to
+    // trip over.
+    let type_variants = collect_type_variants(&decls.types);
+    validate_auto_fields(&decls.entities, &entity_names, &type_names, &scalar_names, &type_variants);
 
     let mut cypher = String::new();
 
