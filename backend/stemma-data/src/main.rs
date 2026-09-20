@@ -43,16 +43,16 @@ fn main() {
             subject: Subject identify,
             names: [Name] opt,
             facts: [Fact] opt,
-            events: [Event] via EventRole opt,
-            roles: [Group] via GroupRole opt
+            events: [Event ref] via EventRole opt,
+            roles: [Group ref] via GroupRole opt
         }
 
         /// The description of a genealogical relationship from `person1` to `person2`.
         entity Relationship {
             subject: Subject identify,
             r#type: RelationshipType opt,
-            person1: Person,
-            person2: Person,
+            person1: Person ref,
+            person2: Person ref,
             facts: [Fact] opt
         }
 
@@ -71,7 +71,7 @@ fn main() {
             subject: Subject identify,
             r#type: EventType opt,
             date: Date opt,
-            place: Place opt
+            place: Place opt ref
         }
 
         type Event (display = "Event Type") {
@@ -147,14 +147,13 @@ fn main() {
         entity GroupReference {
             conclusion: Conclusion,
             date: Date opt,
-            group: Group
+            group: Group ref
         }
 
         /// A digital representation of an [`Artifact`].
         entity Media {
             lang: LanguageTag opt,
             mime: String,
-            /// Within a given [`Artifact`], only one [`Media`] instance, if any, should be marked as [`RepresentationType::Canonical`]. That such marked will be considered the basis of any [`RegionQualiferType`]s or other citations.
             types: [RepresentationType] opt,
             data: Bytes,
             attribution: Attribution opt
@@ -166,8 +165,6 @@ fn main() {
             Transcription,
             Translation,
             Abstract,
-            /// The authoritative representation.
-            Canonical
         }
 
         /// A distinct physical or digital object existing in the world, which may have digital representations.
@@ -176,6 +173,11 @@ fn main() {
             titles: [TextValue] opt,
             r#type: ResourceType,
             /// The actual [`Media`] digital encodings of this artifact.
+            ///
+            /// A [`Media`] is a weak entity of its owning `Artifact`: it is never created,
+            /// looked up, or referenced independently of the `Artifact.media` list it lives
+            /// in (see [`MediaReference.target`] and [`ArtifactReference.media`], both of
+            /// which are restricted with `within` to this very field).
             media: [Media] opt,
             attribution: Attribution opt
         }
@@ -197,18 +199,21 @@ fn main() {
         entity Source {
             identifiers: [Identifier] identify auto,
             about: Uri opt,
-            mediator: Agent opt,
-            publisher: Agent opt,
-            authors: [Agent] opt,
+            mediator: Agent opt ref,
+            publisher: Agent opt ref,
+            authors: [Agent ref] opt,
             rights: Uri opt,
-            repository: Agent opt,
+            repository: Agent opt ref,
             created: Date opt,
             modified: Date opt,
             published: Date opt,
             titles: [TextValue] opt,
             descriptions: [TextValue] opt,
-            artifact: Artifact opt,
-            component_of: Citation opt
+            /// The [`Artifact`]s cited as evidence, each optionally pinned to one specific
+            /// [`Media`] representation (and a region within it) by way of an
+            /// [`ArtifactReference`].
+            artifacts: [ArtifactReference] opt,
+            component_of: Source ref opt
         }
 
         type Qualifier (display = "Qualifier Type") {
@@ -271,7 +276,7 @@ fn main() {
             attribution: Attribution opt,
             /// A list of citations to the sources supporting this conclusion.
             sources: [Citation] opt,
-            analyses: [Artifact] opt,
+            analyses: [Artifact ref] opt,
             notes: [Note] opt
         }
 
@@ -288,7 +293,7 @@ fn main() {
             emails: [Uri] opt,
             phones: [Uri] opt,
             addresses: [Address] opt,
-            person: Person opt
+            person: Person opt ref
         }
 
         /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
@@ -343,11 +348,9 @@ fn main() {
         }
 
         entity Citation {
-            source: Source,
+            source: Source ref,
             locator: [Locator] opt,
             attribution: Attribution opt,
-            /// The qualification is given to the canonical [`Media`] representation. If there is no attached [`Artifact`] to the source, or no [`Media`] attached to that artifiact marked with [`RepresentationType::Canonical`] then this should be blank.
-            qualifiers: [RegionQualifierType] opt
         }
 
         entity Locator {
@@ -361,13 +364,42 @@ fn main() {
             Entry,
             Line,
             Sheet,
-            Chapter, Paragraph, Column, FrameNumber (display = "Frame Number"), Recto, Verso
+            Chapter, 
+            Paragraph, 
+            Column, 
+            FrameNumber (display = "Frame Number"), 
+            Recto, 
+            Verso
         }
 
+        /// A reference to one [`Media`] representation, optionally addressing a region
+        /// within it. `target` is restricted with `within Artifact.media`: it may only
+        /// ever be resolved against a `Media` already present in some `Artifact`'s own
+        /// `media` list, never minted fresh here, since a `Media` is owned by its
+        /// `Artifact` and has no standing of its own to be created independently. Since
+        /// `within Artifact.media` leaves *which* `Artifact` open, `artifact` recovers it
+        /// by walking back from `target`.
         entity MediaReference (display = "Media Reference") {
-            target: Media opt,
+            target: Media ref within Artifact.media,
             /// The artifact that `target` is a digital representation of.
             artifact: Artifact opt derive(target, inverse Artifact.media),
+            attribution: Attribution opt,
+            qualifiers: [RegionQualifierType] opt
+        }
+
+        /// A reference to an [`Artifact`] cited by a [`Source`], optionally pinned to one
+        /// specific digital [`Media`] representation of it so that `qualifiers` can
+        /// address a region within that representation. Unlike [`MediaReference`], the
+        /// owning `Artifact` is supplied directly rather than derived: `media` is
+        /// restricted with `within artifact.media`, meaning it may only be resolved
+        /// against a `Media` already present in *this citation's own* `artifact`.
+        entity ArtifactReference (display = "Artifact Reference") {
+            /// The artifact being cited.
+            artifact: Artifact ref,
+            /// The specific representation of `artifact` this citation points into, if
+            /// any. Left unset when the citation is to the artifact as a whole, rather
+            /// than to one particular representation of it.
+            media: Media opt ref within artifact.media,
             attribution: Attribution opt,
             qualifiers: [RegionQualifierType] opt
         }
@@ -378,7 +410,7 @@ fn main() {
             ///
             /// For example, a [`Place`] may be under the jurisdiction of a particular diocese for one time period, then under another for a different time period.
             date: Date opt,
-            place: Place
+            place: Place ref
         }
 
         entity OnlineAccount (display = "Online Account") {
@@ -424,7 +456,7 @@ fn main() {
         entity Fact {
             conclusion: Conclusion,
             date: Date opt,
-            place: Place opt,
+            place: Place opt ref,
             r#type: FactType,
             qualifiers: [FactQualifierType] opt
         }
@@ -457,7 +489,7 @@ fn main() {
                 Cremation,
                 Death,
                 Education,
-                EducationEnrollment = [value: Group] (display = "Educational Enrollment"),
+                EducationEnrollment = [value: Group ref] (display = "Educational Enrollment"),
                 Emigration,
                 Enslavement,
                 Ethnicity = [value: EthnicityType],
@@ -466,7 +498,7 @@ fn main() {
                 Funeral,
                 Gender = [value: GenderType],
                 GenerationNumber = [value: u64] (display = "Generational Number"),
-                Graduation = [value: Group],
+                Graduation = [value: Group ref],
                 Heimat,
                 Immigration,
                 Imprisonment,
@@ -480,7 +512,7 @@ fn main() {
                 MilitaryDraftRegistration (display = "Military Draft Registration"),
                 MilitaryInduction (display = "Military Induction"),
                 MilitaryService = [value: MilitaryServiceType] (display = "Military Service"),
-                Mission = [value: Group],
+                Mission = [value: Group ref],
                 MoveFrom (display = "Move from"),
                 MoveTo (display = "Move to"),
                 /// Indicates that this person was born as a set (eg, twins, triplets, etc)
@@ -589,10 +621,10 @@ fn main() {
         }
 
         entity Attribution {
-            contributor: Agent opt,
+            contributor: Agent opt ref,
             modified: Timestamp opt,
             change_message: TextValue opt,
-            creator: Agent opt,
+            creator: Agent opt ref,
             created: Timestamp opt
         }
 

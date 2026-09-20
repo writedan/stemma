@@ -31,9 +31,11 @@
 /// thereby taken as its `description` (this, rather than the meta block
 /// below, is the preferred manner of furnishing one), and, where the kind
 /// of declaration allows one, by a trailing `(key = "value", flag, ...)`
-/// block for whatever else wants saying (at present: `display` on a
-/// `scalar`, the bare `exhaustive` flag or `default` flag on a `type` or
-/// one of its variants, and `kind` on an `on`-form `trigger`). Where a
+/// block for whatever else wants saying (at present: `display`, a
+/// human-facing label, on a `scalar`, an `entity`/`edge`, a `type`, or
+/// one of its variants; the bare `exhaustive` flag or `default` flag on
+/// a `type` or one of its variants; and `kind` on an `on`-form
+/// `trigger`). Where a
 /// `description` is set explicitly in such a block, it is to prevail
 /// over any doc comment given on the same item.
 ///
@@ -73,6 +75,14 @@
 /// - `Name { ... }`: a group variant, a nested vocabulary entered into
 ///   the schema graph as a child type (and this recursively, to whatever
 ///   depth is wanted).
+///
+/// Either payload-bearing form may mark any one of its fields `ref`,
+/// written last, immediately before the field's own comma or the list's
+/// closing `]` (`field: TypeName ref` or bare `TypeName ref`) — the very
+/// same `ref` an entity/edge field carries (see `ref`, below, under
+/// `entity` and `edge`), and, as there, a hard panic on a field
+/// resolving to a scalar (`EducationEnrollment = [value: Group ref]`, in
+/// the domain model, is the worked example).
 ///
 /// A variant's field list is to be uniformly named or uniformly
 /// positional; to mingle the two within one variant (`[a: A, B]`) is a
@@ -125,6 +135,10 @@
 /// | `field: Type via Edge opt`    | as above, optional                  |
 /// | `field: [Type] via Edge`      | a multi-valued reference via an edge |
 /// | `field: [Type] via Edge opt`  | as above, optional                  |
+/// | `field: Type ref`             | not owned: lookup-or-create a `Type` |
+/// | `field: Type ref within Owner.list` | as above, restricted to members of `Owner.list` |
+/// | `field: [Type ref]`           | not owned: a list of lookup-or-create `Type`s |
+/// | `field: [Type ref] via Edge`  | as above, additionally mediated by `Edge` |
 ///
 /// `Type` is always a single, bare name. There is no generic or tuple
 /// syntax in field position; a value that would once have been written
@@ -171,6 +185,55 @@
 /// side (`Relationship`, in the domain model, furnishes the worked
 /// example).
 ///
+/// `ref` marks a field as *not owned* by its container: rather than the
+/// container having sole, exclusive responsibility for the instance the
+/// field points to, the client may either look up an existing instance
+/// of the target (by way of whatever `identify` chain that target
+/// declares) and link it, or supply a fresh payload and have a new one
+/// created and linked. A field with no `ref` is, by contrast, *owned*:
+/// the container is solely responsible for the instance's lifecycle,
+/// and no other field anywhere is expected to point at the very same
+/// one. `ref` is meaningless, and a hard panic, on a field whose target
+/// resolves to a scalar rather than a declared `entity`/`edge`/`type`,
+/// there being no lookup-by-identity to speak of for a scalar value. On
+/// a list field, `ref` is written `[Type ref]`, immediately before the
+/// closing `]`, and marks every element of the list as not owned in
+/// exactly this same sense (`events: [Event ref] via EventRole opt`, in
+/// the domain model, is the worked example).
+///
+/// `within Owner.list` narrows what a `ref` field may be resolved
+/// against, and may only be combined with `ref` (a hard panic
+/// otherwise): rather than the client being free to look up *any*
+/// instance of the target by its own identity, or to create a fresh,
+/// independent one, they may only pick an instance already present in
+/// `Owner.list`, a plain (non-`via`, non-derived) list field whose own
+/// element type matches this field's target exactly. Critically,
+/// `within` grants no create capability of its own: an instance that
+/// does not yet appear in `Owner.list` cannot be minted through the
+/// `within` field at all; it must first be added the ordinary way, by
+/// creating or updating whatever owns `Owner.list`, after which it
+/// becomes a legal target here. This is the shape of a *weak entity*: a
+/// thing meaningful only relative to some owner, never freestanding.
+///
+/// `Owner` in `within Owner.list` resolves in one of two ways. Written
+/// capitalised, matching a declared `entity`, it resolves to *that*
+/// entity's own `list` field, and the owner instance itself is left
+/// undetermined by this field alone (typically recovered separately, as
+/// with a sibling `derive(...)` field walking `inverse Owner.list` back
+/// to it — `MediaReference.target`, restricted to `within
+/// Artifact.media`, paired with `MediaReference.artifact`, `derive`d via
+/// `inverse Artifact.media`, is the worked example). Written in
+/// lowercase, matching a field of *this same entity*, the owner
+/// instance is not undetermined at all: it is whatever that sibling
+/// field itself resolves to, and `list` is looked up as a field of
+/// *that* field's own declared target (`ArtifactReference.media`,
+/// restricted to `within artifact.media` against its own sibling
+/// `artifact` field, is the worked example). Either way, `list` must
+/// name a plain, non-optional-as-to-shape list field — that is, a field
+/// declared `[Type]`, `via` and `derive` alike excluded — whose element
+/// type is exactly this field's own declared target; anything else is a
+/// hard panic at generation time.
+///
 /// A scalar-valued field may carry `generate("name")`, saying that, on
 /// creation, a value absent from the client's payload is to be filled
 /// in by whatever generator `"name"` names (`generate("uuid")`, say).
@@ -200,8 +263,8 @@
 ///
 /// ```ignore
 /// entity MediaReference {
-///     target: Media opt,
-///     artifact: Artifact opt derive(target, inverse Artifact.media),
+///     target: Media opt ref within Artifact.media,
+///     artifact: Artifact opt ref derive(target, inverse Artifact.media),
 /// }
 /// ```
 ///
@@ -214,10 +277,10 @@
 /// A derived field is read-only: it is never accepted from a client
 /// payload and never persisted. It must be `opt` (the walk may find
 /// nothing), and may not be combined with `identify`, `auto`,
-/// `generate`, `kind`, or `via`. No hop may itself be a `via` field
-/// or a derived field, which also rules out cycles. It is recorded as
-/// an ordinary `HAS_FIELD` relationship, additionally carrying
-/// `derived:true` and `path`, a list of strings, one per hop: a
+/// `generate`, `kind`, `via`, `ref`, or `within`. No hop may itself be a
+/// `via` field or a derived field, which also rules out cycles. It is
+/// recorded as an ordinary `HAS_FIELD` relationship, additionally
+/// carrying `derived:true` and `path`, a list of strings, one per hop: a
 /// forward hop is the field's camelCase name, an inverse hop is
 /// `^Entity.fieldName`. This flat summary is the cheap, human-legible
 /// account of the path — good for a schema browser, not for a consumer
@@ -320,10 +383,11 @@
 /// 4. **Entity fields**: `HAS_FIELD` relationships, from entities and
 ///    edges to whatever `SchemeScalar`, `SchemeEntity`, or `SchemeType`
 ///    they target (carrying `derived` and `path` where the field is a
-///    derived one), and `HAS_TARGET` relationships from a `via` field's
-///    edge to that field's own ultimate target. A derived field also
-///    gets its own chain of `:SchemeHop` nodes, one per hop in its
-///    `derive(...)` path, linked from the owning entity by
+///    derived one, and `ref`/`within` where the field is a restricted
+///    or unrestricted reference), and `HAS_TARGET` relationships from a
+///    `via` field's edge to that field's own ultimate target. A derived
+///    field also gets its own chain of `:SchemeHop` nodes, one per hop
+///    in its `derive(...)` path, linked from the owning entity by
 ///    `HAS_DERIVED_PATH` and to one another by `NEXT` — see "Derived
 ///    fields" above for the shape.
 /// 5. **Type hierarchies and payload fields**: `HAS_TYPE` relationships,
@@ -648,6 +712,18 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         field: String,
     }
 
+    /// A `within Owner.list` restriction on a `ref` field. `scope` is
+    /// exactly the text written before the `.`: either a declared
+    /// entity's name, or a sibling field's own name, disambiguated at
+    /// validation time (once every entity's fields are known) rather
+    /// than here. `list` is the text written after the `.`, the owner's
+    /// list field this one is restricted to membership in.
+    #[derive(Debug, Clone)]
+    struct WithinDecl {
+        scope: String,
+        list: String,
+    }
+
     #[derive(Debug, Clone)]
     struct FieldDecl {
         name: String,
@@ -657,6 +733,8 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         is_identify: bool,
         is_auto: bool,
         is_kind: bool,
+        is_ref: bool,
+        within: Option<WithinDecl>,
         via_edge: Option<String>,
         generate: Option<String>,
         derive: Option<Vec<Hop>>,
@@ -701,7 +779,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             let first = parts.next().unwrap_or("").to_string();
             let second = parts.next();
             if parts.next().is_some() || first.is_empty() {
-                panic!("scheme!: field `{field_name}`'s `derive` hop `{joined}` is malformed");
+                panic!("scheme!: field `{field_name}`'s derive hop `{joined}` is malformed");
             }
             match (inverse, second) {
                 (true, Some(f)) if !f.is_empty() => Hop {
@@ -718,6 +796,25 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 ),
             }
         }).collect()
+    }
+
+    /// Parses the single token following `within` (`Artifact.media`, or
+    /// `artifact.media`) into a `WithinDecl`. As with a `derive` hop,
+    /// the text is rejoined before being split on `.`, so it does not
+    /// matter whether `stringify!` happened to isolate the `.` into its
+    /// own token.
+    fn parse_within(raw: &str, field_name: &str) -> WithinDecl {
+        let joined: String = raw.split_whitespace().collect();
+        let mut parts = joined.split('.');
+        let scope = parts.next().unwrap_or("").to_string();
+        let list = parts.next().unwrap_or("").to_string();
+        if parts.next().is_some() || scope.is_empty() || list.is_empty() {
+            panic!(
+                "scheme!: field `{field_name}`'s `within {joined}` is malformed; \
+                 expected `within Owner.list`, naming either a declared entity or a sibling field before the `.`"
+            );
+        }
+        WithinDecl { scope, list }
     }
 
     /// Parses an entity/edge body already broken into tokens: a
@@ -748,6 +845,19 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 .unwrap_or_else(|| panic!("scheme!: field `{field_name}` is missing its type"))
                 .clone();
             i += 1;
+
+            // Inside a list, `ref` may appear directly before the closing
+            // `]` (`[Event ref]`), marking every element of the list as a
+            // not-owned reference, exactly as bare `ref` does for a
+            // single-valued field (`Type ref`). This is the list
+            // counterpart of that same modifier, not a separate one, so it
+            // sets the very same `is_ref` flag a post-bracket `ref` would.
+            let mut is_ref = false;
+            if is_vec && tokens.get(i).map(|s| s.as_str()) == Some("ref") {
+                is_ref = true;
+                i += 1;
+            }
+
             if is_vec {
                 if tokens.get(i).map(|s| s.as_str()) != Some("]") {
                     panic!("scheme!: field `{field_name}`'s list type is missing its closing `]`");
@@ -759,6 +869,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             let mut is_identify = false;
             let mut is_auto = false;
             let mut is_kind = false;
+            let mut within: Option<WithinDecl> = None;
             let mut via_edge: Option<String> = None;
             let mut generate: Option<String> = None;
             let mut derive: Option<Vec<Hop>> = None;
@@ -769,6 +880,20 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     "identify" => { is_identify = true; i += 1; }
                     "auto" => { is_auto = true; i += 1; }
                     "kind" => { is_kind = true; i += 1; }
+                    "ref" => { is_ref = true; i += 1; }
+                    "within" => {
+                        if within.is_some() {
+                            panic!("scheme!: field `{field_name}` has more than one `within`");
+                        }
+                        i += 1;
+                        let raw = tokens.get(i)
+                            .unwrap_or_else(|| panic!(
+                                "scheme!: field `{field_name}`'s `within` is missing its `Owner.list` path"
+                            ))
+                            .clone();
+                        i += 1;
+                        within = Some(parse_within(&raw, &field_name));
+                    }
                     "via" => {
                         i += 1;
                         let edge = tokens.get(i)
@@ -807,7 +932,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         let inner = collect_balanced(tokens, &mut i, "(", ")");
                         derive = Some(parse_hops(&inner, &field_name));
                     }
-                    "ref" | "inherit" => panic!(
+                    "inherit" => panic!(
                         "scheme!: field `{field_name}` uses `{}`, which is no longer part of the grammar; \
                          a field's target is resolved by name alone, and an identity chain is expressed with `identify`",
                         tokens[i]
@@ -820,20 +945,29 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 panic!("scheme!: field `{field_name}` marks `identify` and `opt` together; an identify field is always required");
             }
 
+            if within.is_some() && !is_ref {
+                panic!(
+                    "scheme!: field `{field_name}` marks `within` without `ref`; `within` only narrows what a `ref` \
+                     field may resolve against, and is meaningless on an owned field"
+                );
+            }
+
             if derive.is_some() {
                 if !is_opt {
                     panic!("scheme!: derived field `{field_name}` must be `opt`; the path it walks may find nothing");
                 }
-                if is_identify || is_auto || is_kind || via_edge.is_some() || generate.is_some() {
+                if is_identify || is_auto || is_kind || via_edge.is_some() || generate.is_some() || is_ref || within.is_some() {
                     panic!(
                         "scheme!: derived field `{field_name}` may not also be marked \
-                         `identify`, `auto`, `kind`, `via`, or `generate`; a derived field is read-only and never stored"
+                         `identify`, `auto`, `kind`, `via`, `generate`, `ref`, or `within`; \
+                         a derived field is read-only and never stored"
                     );
                 }
             }
 
             fields.push(FieldDecl {
-                name: field_name, core, is_vec, is_opt, is_identify, is_auto, is_kind, via_edge, generate, derive, description,
+                name: field_name, core, is_vec, is_opt, is_identify, is_auto, is_kind, is_ref, within,
+                via_edge, generate, derive, description,
             });
         }
 
@@ -847,8 +981,10 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     #[derive(Debug, Clone)]
     enum VariantFields {
         Unit,
-        Struct(Vec<(String, String)>),
-        Tuple(Vec<String>),
+        /// (field name, field type, is_ref)
+        Struct(Vec<(String, String, bool)>),
+        /// (field type, is_ref)
+        Tuple(Vec<(String, bool)>),
     }
 
     #[derive(Debug, Clone)]
@@ -877,9 +1013,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
     /// Splits a variant's field list, already stripped of its enclosing
     /// `[...]`, into top-level comma-separated groups, then sorts each
-    /// as `name: Type` (struct-style) or bare `Type` (tuple-style).
-    /// Since a type is always a single token, no nesting is possible
-    /// within a group, and none is tracked.
+    /// as `name: Type` (struct-style) or bare `Type` (tuple-style), in
+    /// either case with an optional trailing `ref` — exactly the `ref`
+    /// modifier an entity/edge field carries, marking that one payload
+    /// field as a not-owned reference rather than something this variant
+    /// owns (`EducationEnrollment = [value: Group ref]`, in the domain
+    /// model, is the worked example). Since a type is always a single
+    /// token, no nesting is possible within a group, and none is tracked.
     fn parse_variant_field_list(tokens: &[String], variant_name: &str) -> VariantFields {
         let mut groups: Vec<Vec<String>> = Vec::new();
         let mut current: Vec<String> = Vec::new();
@@ -895,12 +1035,21 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         let mut struct_fields = Vec::new();
         let mut tuple_fields = Vec::new();
         for g in &groups {
-            if g.len() == 3 && g[1] == ":" {
-                struct_fields.push((g[0].clone(), g[2].clone()));
-            } else if g.len() == 1 {
-                tuple_fields.push(g[0].clone());
+            let (g, is_ref): (&[String], bool) = if g.last().map(|s| s.as_str()) == Some("ref") {
+                (&g[..g.len() - 1], true)
             } else {
-                panic!("scheme!: variant `{variant_name}` has a malformed field, expected `name: Type` or a bare `Type`");
+                (&g[..], false)
+            };
+
+            if g.len() == 3 && g[1] == ":" {
+                struct_fields.push((g[0].clone(), g[2].clone(), is_ref));
+            } else if g.len() == 1 {
+                tuple_fields.push((g[0].clone(), is_ref));
+            } else {
+                panic!(
+                    "scheme!: variant `{variant_name}` has a malformed field, expected `name: Type`, \
+                     `name: Type ref`, a bare `Type`, or `Type ref`"
+                );
             }
         }
 
@@ -1408,10 +1557,10 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         let field_types: Vec<(String, String)> = match fields {
                             VariantFields::Unit => Vec::new(),
                             VariantFields::Struct(fs) => {
-                                fs.iter().map(|(n, t)| (n.clone(), t.clone())).collect()
+                                fs.iter().map(|(n, t, _)| (n.clone(), t.clone())).collect()
                             }
                             VariantFields::Tuple(ts) => {
-                                ts.iter().enumerate().map(|(i, t)| (i.to_string(), t.clone())).collect()
+                                ts.iter().enumerate().map(|(i, (t, _))| (i.to_string(), t.clone())).collect()
                             }
                         };
                         for (fname, ftype) in field_types {
@@ -1577,6 +1726,112 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     }
 
     // =========================================================================
+    // `within` restriction validation
+    // =========================================================================
+
+    /// Walks every `within Owner.list` restriction and hard-panics, at
+    /// generation time, unless it type-checks. `Owner` resolves first
+    /// against a field of the owning entity itself (a lowercase sibling
+    /// field, whose own declared target then supplies the actual owner
+    /// entity), and failing that against a declared entity name
+    /// outright; a scope matching neither is a hard panic. Either way,
+    /// `list` must name a plain (non-`via`, non-derived), list-shaped
+    /// (`[Type]`) field of the resolved owner entity, whose own element
+    /// type is exactly this field's declared target — anything else,
+    /// including a `list` that does not exist at all on the owner, is a
+    /// hard panic.
+    fn validate_within_fields(
+        entities: &[EntityDecl],
+        entity_names: &std::collections::HashSet<String>,
+        type_names: &std::collections::HashSet<String>,
+        scalar_names: &std::collections::HashSet<String>,
+    ) {
+        let entities_by_name: std::collections::HashMap<&str, &EntityDecl> =
+            entities.iter().map(|e| (e.name.as_str(), e)).collect();
+
+        for e in entities {
+            for f in &e.fields {
+                let Some(w) = &f.within else { continue };
+
+                // `ref` (without which `within` is already rejected in
+                // `parse_fields`) is only ever legal on a field whose
+                // target is a declared entity/edge or type, never a
+                // scalar; `within` inherits that same requirement.
+                let declared = FieldTarget::resolve(&f.core, entity_names, type_names, scalar_names);
+                if declared.is_scalar() {
+                    panic!(
+                        "scheme!: `{}.{}` marks `ref within {}.{}`, but `{}` is a scalar; \
+                         `ref`/`within` only make sense on a field targeting a declared entity",
+                        e.name, f.name, w.scope, w.list, f.core
+                    );
+                }
+
+                // Resolve `Owner`: a sibling field of `e` first, since a
+                // lowercase name is meant to read as "the entity that
+                // field points to", and only after that a bare declared
+                // entity name.
+                let owner_name: String = if let Some(sibling) = e.fields.iter().find(|sf| norm(&sf.name) == norm(&w.scope)) {
+                    if sibling.via_edge.is_some() || sibling.derive.is_some() {
+                        panic!(
+                            "scheme!: `{}.{}`'s `within {}.{}` names the sibling field `{}`, but it is a `via` \
+                             or derived field; `within`'s scope must be a plain field",
+                            e.name, f.name, w.scope, w.list, sibling.name
+                        );
+                    }
+                    let sibling_target = FieldTarget::resolve(&sibling.core, entity_names, type_names, scalar_names);
+                    match sibling_target {
+                        FieldTarget::Graph { kind: "SchemeEntity", name } => name,
+                        _ => panic!(
+                            "scheme!: `{}.{}`'s `within {}.{}` names the sibling field `{}`, but it targets `{}`, \
+                             which is not a declared entity; `within`'s scope must resolve to one",
+                            e.name, f.name, w.scope, w.list, sibling.name, sibling.core
+                        ),
+                    }
+                } else if entity_names.contains(&w.scope) {
+                    w.scope.clone()
+                } else {
+                    panic!(
+                        "scheme!: `{}.{}`'s `within {}.{}` names `{}`, which is neither a field of `{}` \
+                         nor a declared entity",
+                        e.name, f.name, w.scope, w.list, w.scope, e.name
+                    );
+                };
+
+                let owner = entities_by_name.get(owner_name.as_str()).unwrap_or_else(|| panic!(
+                    "scheme!: `{}.{}`'s `within {}.{}` resolved to `{owner_name}`, which has no declaration on record",
+                    e.name, f.name, w.scope, w.list
+                ));
+                let list_field = owner.fields.iter().find(|lf| norm(&lf.name) == norm(&w.list)).unwrap_or_else(|| panic!(
+                    "scheme!: `{}.{}`'s `within {}.{}` names `{owner_name}.{}`, which is not a declared field",
+                    e.name, f.name, w.scope, w.list, w.list
+                ));
+                if list_field.via_edge.is_some() || list_field.derive.is_some() {
+                    panic!(
+                        "scheme!: `{}.{}`'s `within {}.{}` names `{owner_name}.{}`, but it is a `via` or derived \
+                         field; `within` must restrict membership in a plain, stored list",
+                        e.name, f.name, w.scope, w.list, list_field.name
+                    );
+                }
+                if !list_field.is_vec {
+                    panic!(
+                        "scheme!: `{}.{}`'s `within {}.{}` names `{owner_name}.{}`, which is not a list (`[{}]`); \
+                         `within` restricts membership in a list field",
+                        e.name, f.name, w.scope, w.list, list_field.name, list_field.core
+                    );
+                }
+                let list_target = FieldTarget::resolve(&list_field.core, entity_names, type_names, scalar_names);
+                if list_target != declared {
+                    panic!(
+                        "scheme!: `{}.{}` is declared as `{}`, but `within {}.{}` names `{owner_name}.{}`, \
+                         whose own element type is `{}`; the two must match",
+                        e.name, f.name, f.core, w.scope, w.list, list_field.name, list_field.core
+                    );
+                }
+            }
+        }
+    }
+
+    // =========================================================================
     // Cypher generation for entity / edge declarations
     // =========================================================================
 
@@ -1625,6 +1880,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         entity.name, f.name, f.core
                     );
                 }
+            }
+            if f.is_ref && target.is_scalar() {
+                panic!(
+                    "scheme!: `{}`'s field `{}` marks `ref`, but `{}` is a scalar; `ref` only makes sense on a \
+                     field targeting a declared entity, since a scalar has no identity to look up by",
+                    entity.name, f.name, f.core
+                );
             }
 
             let var_name = get_or_add_target(&mut targets, target.clone(), &mut scalar_counter, &mut graph_counter);
@@ -1683,6 +1945,14 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             }
             if f.is_kind {
                 props.push("kind:true".to_string());
+            }
+            if f.is_ref {
+                props.push("ref:true".to_string());
+            }
+            if let Some(w) = &f.within {
+                props.push("within:true".to_string());
+                props.push(format!("withinScope:\"{}\"", escape_cypher_str(&w.scope)));
+                props.push(format!("withinList:\"{}\"", escape_cypher_str(&to_camel_case(&w.list))));
             }
             if let Some(r#gen) = &f.generate {
                 props.push(format!("generate:\"{}\"", escape_cypher_str(r#gen)));
@@ -1929,17 +2199,19 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     ) -> String {
         let m = meta_map(meta);
         let description = m.get("description").copied().unwrap_or("");
+        let display = m.get("display").copied().unwrap_or("");
         let exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
         let type_name = format!("{}Type", name);
 
         let variants = parse_variant_list(body);
-        generate_variant_cypher(&type_name, &variants, description, exhaustive, true, entity_names, type_names, scalar_names)
+        generate_variant_cypher(&type_name, &variants, description, display, exhaustive, true, entity_names, type_names, scalar_names)
     }
 
     fn generate_variant_cypher(
         type_name: &str,
         variants: &[VariantInfo],
         description: &str,
+        display: &str,
         exhaustive: bool,
         is_top_level: bool,
         entity_names: &std::collections::HashSet<String>,
@@ -1953,10 +2225,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 let m = meta_map(meta);
                 let child_type_name = format!("{}Type", name);
                 let child_desc = m.get("description").unwrap_or(&"");
+                let child_display = m.get("display").unwrap_or(&"");
                 let child_exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
 
                 output.push_str(&generate_variant_cypher(
-                    &child_type_name, children, child_desc, child_exhaustive, false,
+                    &child_type_name, children, child_desc, child_display, child_exhaustive, false,
                     entity_names, type_names, scalar_names,
                 ));
             }
@@ -1966,11 +2239,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             output.push_str(&format!("// {}\n\n", type_name));
         } else {
             output.push_str(&format!(
-                "// {}\nMERGE (n:SchemeType {{scheme:1, name:\"{}\"}})\nSET n.exhaustive = {}, n.description = {};\n\n",
+                "// {}\nMERGE (n:SchemeType {{scheme:1, name:\"{}\"}})\nSET n.exhaustive = {}, n.description = {}, n.display = {};\n\n",
                 type_name,
                 escape_cypher_str(type_name),
                 exhaustive,
-                cypher_string_literal(description)
+                cypher_string_literal(description),
+                cypher_string_literal(display)
             ));
         }
 
@@ -1979,19 +2253,23 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 VariantInfo::Variant { name: vname, meta, fields } => {
                     let m = meta_map(meta);
                     let vdesc = m.get("description").unwrap_or(&"");
+                    let vdisplay = m.get("display").unwrap_or(&"");
                     let is_default = m.get("default").map(|&v| v == "true").unwrap_or(false);
 
-                    // `description` stays on the variant's own node, since
-                    // it describes the variant itself regardless of which
-                    // parent points at it. `default`, by contrast, is a
-                    // property of this particular parent/child edge (a
-                    // variant could in principle be the default under one
-                    // parent and not another, were it ever reachable from
-                    // more than one), and so is carried on the `HAS_TYPE`
-                    // relationship instead.
+                    // `description` and `display` stay on the variant's own
+                    // node, since they describe the variant itself
+                    // regardless of which parent points at it. `default`,
+                    // by contrast, is a property of this particular
+                    // parent/child edge (a variant could in principle be
+                    // the default under one parent and not another, were
+                    // it ever reachable from more than one), and so is
+                    // carried on the `HAS_TYPE` relationship instead.
                     let mut node_props = String::new();
                     if !vdesc.is_empty() {
                         node_props.push_str(&format!(", description:\"{}\"", escape_cypher_str(vdesc)));
+                    }
+                    if !vdisplay.is_empty() {
+                        node_props.push_str(&format!(", display:\"{}\"", escape_cypher_str(vdisplay)));
                     }
                     let rel_props = if is_default { " {default:true}" } else { "" };
 
@@ -2011,8 +2289,15 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             let mut scalar_counter = 0usize;
                             let mut graph_counter = 0usize;
 
-                            for (_, ftype) in fs {
+                            for (fname, ftype, is_ref) in fs {
                                 let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
+                                if *is_ref && target.is_scalar() {
+                                    panic!(
+                                        "scheme!: variant `{vname}`'s field `{fname}` marks `ref`, but `{ftype}` is a \
+                                         scalar; `ref` only makes sense on a field targeting a declared entity, since \
+                                         a scalar has no identity to look up by"
+                                    );
+                                }
                                 get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
                             }
 
@@ -2038,16 +2323,17 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 rel_props
                             ));
 
-                            for (fname, ftype) in fs {
+                            for (fname, ftype, is_ref) in fs {
                                 let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 let var_name = targets.iter()
                                     .find(|(_, t)| t == &target)
                                     .map(|(v, _)| v.clone())
                                     .unwrap_or_else(|| "tgt".to_string());
+                                let ref_prop = if *is_ref { ", ref:true" } else { "" };
 
                                 output.push_str(&format!(
-                                    "MERGE (v)-[:HAS_FIELD {{name:\"{}\", cardinality:\"one\", optional:false}}]->({var_name})\n",
-                                    escape_cypher_str(&to_camel_case(fname))
+                                    "MERGE (v)-[:HAS_FIELD {{name:\"{}\", cardinality:\"one\", optional:false{}}}]->({var_name})\n",
+                                    escape_cypher_str(&to_camel_case(fname)), ref_prop
                                 ));
                             }
                             output.push_str(";\n\n");
@@ -2057,8 +2343,15 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             let mut scalar_counter = 0usize;
                             let mut graph_counter = 0usize;
 
-                            for ftype in ts {
+                            for (ftype, is_ref) in ts {
                                 let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
+                                if *is_ref && target.is_scalar() {
+                                    panic!(
+                                        "scheme!: variant `{vname}`'s field `{ftype}` marks `ref`, but it is a \
+                                         scalar; `ref` only makes sense on a field targeting a declared entity, \
+                                         since a scalar has no identity to look up by"
+                                    );
+                                }
                                 get_or_add_target(&mut targets, target, &mut scalar_counter, &mut graph_counter);
                             }
 
@@ -2084,16 +2377,17 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                                 rel_props
                             ));
 
-                            for (idx, ftype) in ts.iter().enumerate() {
+                            for (idx, (ftype, is_ref)) in ts.iter().enumerate() {
                                 let target = FieldTarget::resolve(ftype, entity_names, type_names, scalar_names);
                                 let var_name = targets.iter()
                                     .find(|(_, t)| t == &target)
                                     .map(|(v, _)| v.clone())
                                     .unwrap_or_else(|| "tgt".to_string());
+                                let ref_prop = if *is_ref { ", ref:true" } else { "" };
 
                                 output.push_str(&format!(
-                                    "MERGE (v)-[:HAS_FIELD {{name:\"{}\", cardinality:\"one\", optional:false}}]->({var_name})\n",
-                                    idx
+                                    "MERGE (v)-[:HAS_FIELD {{name:\"{}\", cardinality:\"one\", optional:false{}}}]->({var_name})\n",
+                                    idx, ref_prop
                                 ));
                             }
                             output.push_str(";\n\n");
@@ -2102,7 +2396,6 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 }
                 VariantInfo::Group { name: gname, meta, .. } => {
                     let m = meta_map(meta);
-                    let gdesc = m.get("description").unwrap_or(&"");
                     let is_default = m.get("default").map(|&v| v == "true").unwrap_or(false);
                     let child_type_name = format!("{}Type", gname);
 
@@ -2112,24 +2405,14 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                         escape_cypher_str(&child_type_name)
                     ));
 
-                    // As with a plain variant, `description` (of the
-                    // group/child relationship, here) and `default` both
-                    // belong on the `HAS_TYPE` edge, since a group's own
-                    // node already carries its own description by way of
-                    // the recursive `generate_variant_cypher` call above.
-                    let mut rel_props: Vec<String> = Vec::new();
-                    if !gdesc.is_empty() {
-                        rel_props.push(format!("description:\"{}\"", escape_cypher_str(gdesc)));
-                    }
+                    // Only `default` belongs on the `HAS_TYPE` edge here,
+                    // exactly as for a plain variant above: `description`
+                    // and `display` describe the group itself, not this
+                    // particular parent/child relationship, and are
+                    // already set on the group's own node by the recursive
+                    // `generate_variant_cypher` call above.
                     if is_default {
-                        rel_props.push("default:true".to_string());
-                    }
-
-                    if !rel_props.is_empty() {
-                        output.push_str(&format!(
-                            "MERGE (child)<-[:HAS_TYPE {{{}}}]-(parent);\n\n",
-                            rel_props.join(", ")
-                        ));
+                        output.push_str("MERGE (child)<-[:HAS_TYPE {default:true}]-(parent);\n\n");
                     } else {
                         output.push_str("MERGE (child)<-[:HAS_TYPE]-(parent);\n\n");
                     }
@@ -2460,8 +2743,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     let type_variants = collect_type_variants(&decls.types);
     validate_auto_fields(&decls.entities, &entity_names, &type_names, &scalar_names, &type_variants);
 
-    // Likewise every `derive(...)` path is type-checked up front.
+    // Likewise every `derive(...)` path is type-checked up front...
     validate_derived_fields(&decls.entities, &entity_names, &type_names, &scalar_names);
+
+    // ...and every `within` restriction, similarly, before any Cypher is
+    // emitted.
+    validate_within_fields(&decls.entities, &entity_names, &type_names, &scalar_names);
 
     let mut cypher = String::new();
 
@@ -2480,10 +2767,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         .map(|e| {
             let m = meta_map(&e.meta);
             let desc = m.get("description").copied().unwrap_or("");
+            let display = m.get("display").copied().unwrap_or("");
             format!(
-                "  {{name:\"{}\", description:{}}}",
+                "  {{name:\"{}\", description:{}, display:{}}}",
                 escape_cypher_str(&e.name),
-                cypher_string_literal(desc)
+                cypher_string_literal(desc),
+                cypher_string_literal(display)
             )
         })
         .collect();
@@ -2493,7 +2782,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str(&entity_skeletons.join(",\n"));
         cypher.push_str("\n] AS t\n");
         cypher.push_str("MERGE (n:SchemeEntity {scheme:1, name:t.name})\n");
-        cypher.push_str("SET n.description = t.description;\n\n");
+        cypher.push_str("SET n.description = t.description, n.display = t.display;\n\n");
     }
 
     // 3. Type skeletons (top-level types and nested groups, not leaf variants)
@@ -2511,11 +2800,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                 let m = meta_map(meta);
                 let exhaustive = m.get("exhaustive").map(|&x| x == "true").unwrap_or(false);
                 let desc = m.get("description").copied().unwrap_or("");
+                let display = m.get("display").copied().unwrap_or("");
                 rows.push(format!(
-                    "  {{name:\"{}Type\", exhaustive:{}, description:{}}}",
+                    "  {{name:\"{}Type\", exhaustive:{}, description:{}, display:{}}}",
                     escape_cypher_str(name),
                     exhaustive,
-                    cypher_string_literal(desc)
+                    cypher_string_literal(desc),
+                    cypher_string_literal(display)
                 ));
                 collect_group_skeletons(children, rows);
             }
@@ -2527,11 +2818,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             let m = meta_map(&t.meta);
             let exhaustive = m.get("exhaustive").map(|&v| v == "true").unwrap_or(false);
             let desc = m.get("description").copied().unwrap_or("");
+            let display = m.get("display").copied().unwrap_or("");
             format!(
-                "  {{name:\"{}Type\", exhaustive:{}, description:{}}}",
+                "  {{name:\"{}Type\", exhaustive:{}, description:{}, display:{}}}",
                 escape_cypher_str(&t.name),
                 exhaustive,
-                cypher_string_literal(desc)
+                cypher_string_literal(desc),
+                cypher_string_literal(display)
             )
         })
         .collect();
@@ -2544,7 +2837,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str(&type_skeletons.join(",\n"));
         cypher.push_str("\n] AS s\n");
         cypher.push_str("MERGE (n:SchemeType {scheme:1, name:s.name})\n");
-        cypher.push_str("SET n.exhaustive = s.exhaustive, n.description = s.description;\n\n");
+        cypher.push_str("SET n.exhaustive = s.exhaustive, n.description = s.description, n.display = s.display;\n\n");
     }
 
     // 4. Entity fields
