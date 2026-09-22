@@ -19,7 +19,7 @@ fluent-uri = { version = "0", features = ["serde"] }
 vec1 = { version = "1", features = ["serde"] }
 anyhow = "1"
 serde_plain = "1"
-query-builder = { path = "../query-builder", features = ["neo4j"] }
+query-builder = { path = "../query-builder", features = ["neo4rs"] }
 stemma-date = { path = "../stemma-date" }
 crabtime = "1"
 futures = "0"
