@@ -5,9 +5,9 @@
 */
 
 use axum::{
-	Router,
+    Router,
     http::{Method, status::StatusCode},
-	routing::{on, patch, post, any}
+    routing::{on, patch, post, any}
 };
 use axum::response::IntoResponse;
 use neo4rs::{ConfigBuilder, Graph};
@@ -20,7 +20,7 @@ mod api;
 
 #[derive(Clone)]
 pub struct AppState {
-	db: Arc<Graph>
+    db: Arc<Graph>
 }
 
 async fn init_neo4j() -> std::result::Result<Graph, Box<dyn std::error::Error>> {
@@ -41,19 +41,27 @@ async fn init_neo4j() -> std::result::Result<Graph, Box<dyn std::error::Error>> 
     Ok(graph)
 }
 
+/// Routes are all scoped under `/plugins/:plugin/...`, with `:plugin`
+/// deserializing into `schema::PluginId` — there is no default-plugin
+/// fallback here, even though `schema::PluginId::core()` is, today, the
+/// only identity anything actually resolves against. Every caller
+/// (including whatever seeds the bootstrapping schema) passes it
+/// explicitly, so this route shape needs no change once a second real
+/// plugin exists — only what's *behind* `PluginId::core()`'s special
+/// status (install pipeline, permissions, etc.) will.
 fn init_api(db: Arc<Graph>) -> Result<Router> {
     let state = Arc::new(AppState { db });
 
     Ok(Router::new()
-        .route("/objects/{entity}/{identifier}", any(api::read::query_dispatch))
-        .route("/objects/{entity}", post(api::write::create_object))
-        .route("/objects/{entity}/{identifier}/{field}", patch(api::write::patch_field))
+        .route("/plugins/{plugin}/objects/{entity}/{identifier}", any(api::read::query_dispatch))
+        .route("/plugins/{plugin}/objects/{entity}", post(api::write::create_object))
+        .route("/plugins/{plugin}/objects/{entity}/{identifier}/{field}", patch(api::write::patch_field))
         .with_state(state))
 }
 
 #[tokio::main]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
-	println!(
+    println!(
         r#"
         ┌──────────────────────────────────────────────────────────────────┐
         │                          LICENSE NOTICE                          │
