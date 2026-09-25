@@ -74,6 +74,15 @@ pub async fn query_object(
 /// recursion, never what some ancestor's current field definition happens
 /// to expect. A field-pinned version only matters when *creating* or
 /// *validating an update against* a value — see objects.rs.
+///
+/// A field marked `derived` is dispatched to `render_derived_field`
+/// instead of the ordinary per-shape handling below: it isn't stored under
+/// its own name at all (no `HAS_VALUE` edge, no property), so there is
+/// nothing for the ordinary logic to find. Everything else about it — the
+/// selection shape it expects, how its final value is shaped by `many` —
+/// is identical to an ordinary field of the same declared target, which is
+/// exactly what `render_derived_field` falls back on once it reaches the
+/// end of the field's `derive(...)` path.
 fn render<'a>(
     graph: &'a Graph,
     node: &'a Node,
@@ -107,62 +116,66 @@ fn render<'a>(
                 .find(|f| f.name == name)
                 .ok_or_else(|| anyhow!("render: '{entity}' has no field '{name}'"))?;
 
-            let value = match (&def.target, item) {
-                (FieldTarget::Scalar(_), SelectionItem::Leaf(_)) => node
-                    .properties
-                    .get(name)
-                    .cloned()
-                    .map(property_to_json)
-                    .unwrap_or(Json_::Null),
+            let value = if let Some(hops) = &def.derived {
+                render_derived_field(graph, node, def, hops, item)
+                    .await
+                    .with_context(|| format!("render: failed to read '{name}'"))?
+            } else {
+                match (&def.target, item) {
+                    (FieldTarget::Scalar(_), SelectionItem::Leaf(_)) => node
+                        .properties
+                        .get(name)
+                        .cloned()
+                        .map(property_to_json)
+                        .unwrap_or(Json_::Null),
 
-                (FieldTarget::Type { name: type_name, .. }, SelectionItem::Leaf(_)) => {
-                    render_type_field(graph, node, name, type_name, def.many)
+                    (FieldTarget::Type { name: type_name, .. }, SelectionItem::Leaf(_)) => {
+                        render_type_field(graph, node, name, type_name, def.many)
+                            .await
+                            .with_context(|| format!("render: failed to read '{name}'"))?
+                    }
+
+                    (FieldTarget::Entity { name: target_entity, .. }, SelectionItem::Ref(r)) if !def.via => {
+                        render_ref_field(
+                            graph,
+                            node,
+                            name,
+                            target_entity,
+                            "HAS_VALUE",
+                            def.many,
+                            &r.select,
+                        )
                         .await
                         .with_context(|| format!("render: failed to read '{name}'"))?
-                }
+                    }
 
-                (FieldTarget::Entity { name: target_entity, .. }, SelectionItem::Ref(r)) if !def.via => {
-                    let rel = if def.inherit { "IS_A" } else { "HAS_VALUE" };
+                    (FieldTarget::Entity { name: edge_entity, .. }, SelectionItem::Via(v)) if def.via => {
+                        render_via_field(
+                            graph,
+                            node,
+                            name,
+                            def.many,
+                            edge_entity,
+                            &v.edge,
+                            &v.select,
+                        )
+                        .await
+                        .with_context(|| format!("render: failed to read '{name}'"))?
+                    }
 
-                    render_ref_field(
-                        graph,
-                        node,
-                        name,
-                        target_entity,
-                        rel,
-                        def.many,
-                        &r.select,
-                    )
-                    .await
-                    .with_context(|| format!("render: failed to read '{name}'"))?
-                }
+                    _ => {
+                        let expected = match (&def.target, def.via) {
+                            (FieldTarget::Scalar(_), _) | (FieldTarget::Type { .. }, _) => {
+                                "a bare field name"
+                            }
+                            (FieldTarget::Entity { .. }, true) => "{field, select, edge}",
+                            (FieldTarget::Entity { .. }, false) => "{field, select}",
+                        };
 
-                (FieldTarget::Entity { name: edge_entity, .. }, SelectionItem::Via(v)) if def.via => {
-                    render_via_field(
-                        graph,
-                        node,
-                        name,
-                        def.many,
-                        edge_entity,
-                        &v.edge,
-                        &v.select,
-                    )
-                    .await
-                    .with_context(|| format!("render: failed to read '{name}'"))?
-                }
-
-                _ => {
-                    let expected = match (&def.target, def.via) {
-                        (FieldTarget::Scalar(_), _) | (FieldTarget::Type { .. }, _) => {
-                            "a bare field name"
-                        }
-                        (FieldTarget::Entity { .. }, true) => "{field, select, edge}",
-                        (FieldTarget::Entity { .. }, false) => "{field, select}",
-                    };
-
-                    return Err(anyhow!(
-                        "render: '{entity}.{name}' needs {expected}"
-                    ));
+                        return Err(anyhow!(
+                            "render: '{entity}.{name}' needs {expected}"
+                        ));
+                    }
                 }
             };
 
@@ -198,11 +211,7 @@ async fn render_ref_field(
         );
     }
 
-    Ok(if many {
-        Json_::Array(out)
-    } else {
-        out.into_iter().next().unwrap_or(Json_::Null)
-    })
+    Ok(shape_many(out, many))
 }
 
 async fn render_via_field(
@@ -272,11 +281,207 @@ async fn render_via_field(
         }));
     }
 
-    Ok(if many {
+    Ok(shape_many(out, many))
+}
+
+/// Renders a field whose value is computed by walking its `derive(...)`
+/// path (`hops`, the same flat, human-legible strings `scheme!` records on
+/// the field — a forward hop is a bare camelCase field name, an inverse
+/// hop is `^Entity.fieldName`) rather than found under its own name.
+///
+/// The walk always starts at `node` itself. For an entity-targeted
+/// derived field, every hop is a genuine graph step (`step`), fanning out
+/// across however many nodes each one reaches, and the nodes reached after
+/// the *last* hop are rendered exactly as an ordinary `ref` field's targets
+/// would be. For a scalar- or type-targeted derived field, only the hops
+/// *before* the last are graph steps — the last hop names a property (a
+/// scalar value, a unit-variant tag) or a `:HAS_VALUE`-linked `:Value` node
+/// living on/from the node the walk had already reached, exactly as
+/// `render`'s own ordinary scalar/type handling already reads it; only the
+/// starting point differs (every node the walk reached, not just `node`
+/// itself).
+async fn render_derived_field(
+    graph: &Graph,
+    node: &Node,
+    def: &schema::FieldDef,
+    hops: &[String],
+    item: &SelectionItem,
+) -> Result<Json_> {
+    let ctx = || format!("render_derived_field: failed to read '{}'", def.name);
+
+    if hops.is_empty() {
+        return Err(anyhow!("'{}' has an empty derive path", def.name).context(ctx()));
+    }
+
+    match &def.target {
+        FieldTarget::Entity { name: target_entity, .. } => {
+            let SelectionItem::Ref(r) = item else {
+                return Err(anyhow!("'{}' needs {{field, select}}", def.name).context(ctx()));
+            };
+
+            let mut ids = vec![node.id];
+            for hop in hops {
+                ids = step(graph, &ids, hop).await.with_context(ctx)?;
+                if ids.is_empty() {
+                    break;
+                }
+            }
+
+            let mut out = Vec::new();
+            for id in ids {
+                let n = fetch_node_by_id(graph, id).await.with_context(ctx)?;
+                out.push(render(graph, &n, target_entity, &r.select).await.with_context(ctx)?);
+            }
+            Ok(shape_many(out, def.many))
+        }
+
+        FieldTarget::Type { .. } | FieldTarget::Scalar(_) => {
+            let SelectionItem::Leaf(_) = item else {
+                return Err(anyhow!("'{}' needs a bare field name", def.name).context(ctx()));
+            };
+
+            let (init_hops, last) = hops.split_at(hops.len() - 1);
+            let last_hop = &last[0];
+            let prop_name = last_property_name(last_hop).with_context(ctx)?;
+
+            let mut ids = vec![node.id];
+            for hop in init_hops {
+                ids = step(graph, &ids, hop).await.with_context(ctx)?;
+                if ids.is_empty() {
+                    break;
+                }
+            }
+
+            let mut out = Vec::new();
+            for id in ids {
+                let n = fetch_node_by_id(graph, id).await.with_context(ctx)?;
+                match &def.target {
+                    FieldTarget::Scalar(_) => {
+                        if let Some(v) = n.properties.get(&prop_name) {
+                            out.push(property_to_json(v.clone()));
+                        }
+                    }
+                    FieldTarget::Type { .. } => {
+                        out.extend(type_field_values(graph, &n, &prop_name).await.with_context(ctx)?);
+                    }
+                    FieldTarget::Entity { .. } => unreachable!("handled by the outer match arm"),
+                }
+            }
+            Ok(shape_many(out, def.many))
+        }
+    }
+}
+
+/// Takes one step of a derive path for a whole batch of current node ids
+/// at once, forward or inverse, and returns the (deduplicated) ids
+/// reached. A forward hop (`hop` is a bare camelCase field name) walks
+/// `(current)-[:HAS_VALUE {name: hop}]->(next)`. An inverse hop
+/// (`^Entity.field`) walks the same edge backwards, additionally filtering
+/// the candidate by `Entity`'s label — necessary because, unlike a forward
+/// hop (which is always anchored at a specific, already-known node so
+/// there's no ambiguity about which field it means), an inverse hop
+/// searches for *any* node with a same-named field, and two unrelated
+/// entities could happen to give a field the very same camelCase name.
+async fn step(graph: &Graph, ids: &[i64], hop: &str) -> Result<Vec<i64>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let (cy, field, entity_filter): (&str, &str, Option<&str>) = if let Some(rest) = hop.strip_prefix('^') {
+        let mut parts = rest.splitn(2, '.');
+        let entity = parts.next().unwrap_or_default();
+        let field = parts
+            .next()
+            .ok_or_else(|| anyhow!("step: malformed inverse derive hop '{hop}'"))?;
+        (
+            "MATCH (m)-[:HAS_VALUE {name:$field}]->(n) WHERE id(n) IN $ids AND $entity IN labels(m) RETURN DISTINCT m",
+            field,
+            Some(entity),
+        )
+    } else {
+        (
+            "MATCH (n)-[:HAS_VALUE {name:$field}]->(m) WHERE id(n) IN $ids RETURN DISTINCT m",
+            hop,
+            None,
+        )
+    };
+
+    let mut q = query!(cy.to_string())
+        .param("field", PropertyValue::String(field.to_string()))
+        .param("ids", PropertyValue::IntegerArray(ids.to_vec()));
+    if let Some(e) = entity_filter {
+        q = q.param("entity", PropertyValue::String(e.to_string()));
+    }
+
+    let result = execute(graph, &q).await.map_err(|e| anyhow!(e)).context("[step]")?;
+    Ok(result.nodes_for("m").into_iter().map(|n| n.id).collect())
+}
+
+/// The camelCase field name a derive path's *last* hop names, when that
+/// hop is meant to be read as a property/tag rather than walked as a
+/// graph edge (i.e. the field is scalar- or type-targeted). An inverse
+/// hop can never be the reason a derived field lands on a scalar or type
+/// — `scheme!`'s own hop resolution always lands an inverse hop back on
+/// an entity — so a `^Entity.field` here indicates either a schema bug or
+/// a corrupted `path` string; either way, this is refused rather than
+/// silently reading the wrong thing.
+fn last_property_name(hop: &str) -> Result<String> {
+    if hop.starts_with('^') {
+        return Err(anyhow!(
+            "last_property_name: a derived path can't end on a scalar or type by way of an inverse hop ('{hop}')"
+        ));
+    }
+    Ok(hop.to_string())
+}
+
+async fn fetch_node_by_id(graph: &Graph, id: i64) -> Result<Node> {
+    let cy = "MATCH (n) WHERE id(n)=$id RETURN n";
+    let q = query!(cy.to_string()).param("id", PropertyValue::Integer(id));
+    let result = execute(graph, &q).await.map_err(|e| anyhow!(e)).context("[fetch_node_by_id]")?;
+    result
+        .nodes_for("n")
+        .into_iter()
+        .next()
+        .ok_or_else(|| anyhow!("fetch_node_by_id: nothing found for _ref {id}"))
+}
+
+fn shape_many(mut out: Vec<Json_>, many: bool) -> Json_ {
+    if many {
         Json_::Array(out)
     } else {
-        out.into_iter().next().unwrap_or(Json_::Null)
-    })
+        out.drain(..).next().unwrap_or(Json_::Null)
+    }
+}
+
+/// The raw values of a `type`-valued field, unshaped by `many` — either a
+/// single tag property (unit variant) or however many `:HAS_VALUE`-linked
+/// `:Value` nodes there are (payload variant). Split out from
+/// `render_type_field` so `render_derived_field` can collect values across
+/// *several* nodes reached by a derive path's earlier hops and shape the
+/// combined result once, rather than shaping (and thereby wrapping) each
+/// node's own values individually.
+async fn type_field_values(graph: &Graph, node: &Node, field: &str) -> Result<Vec<Json_>> {
+    if let Some(tag) = node.properties.get(field) {
+        return Ok(vec![property_to_json(tag.clone())]);
+    }
+
+    let values = related(graph, node, field, "HAS_VALUE")
+        .await
+        .with_context(|| format!("type_field_values: failed to read '{field}'"))?;
+
+    let mut out = Vec::new();
+    for v in values {
+        let mut payload = serde_json::Map::new();
+        for (k, val) in &v.properties {
+            payload.insert(k.clone(), property_to_json(val.clone()));
+        }
+        out.push(json!({
+            "_ref": v.id,
+            "variant": v.label,
+            "payload": payload,
+        }));
+    }
+    Ok(out)
 }
 
 /// A `type`-valued field: either a plain tag property (unit variant) or one
@@ -288,35 +493,8 @@ async fn render_type_field(
     _type_name: &str,
     many: bool,
 ) -> Result<Json_> {
-    if let Some(tag) = node.properties.get(field) {
-        return Ok(property_to_json(tag.clone()));
-    }
-
-    let values = related(graph, node, field, "HAS_VALUE")
-        .await
-        .with_context(|| format!("render_type_field: failed to read '{field}'"))?;
-
-    let mut out = Vec::new();
-
-    for v in values {
-        let mut payload = serde_json::Map::new();
-
-        for (k, val) in &v.properties {
-            payload.insert(k.clone(), property_to_json(val.clone()));
-        }
-
-        out.push(json!({
-            "_ref": v.id,
-            "variant": v.label,
-            "payload": payload,
-        }));
-    }
-
-    Ok(if many {
-        Json_::Array(out)
-    } else {
-        out.into_iter().next().unwrap_or(Json_::Null)
-    })
+    let out = type_field_values(graph, node, field).await?;
+    Ok(shape_many(out, many))
 }
 
 async fn related(
