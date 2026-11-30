@@ -1,5 +1,5 @@
 use crate::api::{AppError, ApiResult, IntoApiResult};
-use crate::schema::{self, FieldTarget};
+use crate::schema::{self, FieldTarget, PluginId};
 use crate::schema::{Selection, SelectionItem};
 use crate::AppState;
 use anyhow::{anyhow, Context, Result};
@@ -18,7 +18,7 @@ use std::sync::Arc;
 pub async fn query_dispatch(
     method: Method,
     state: State<Arc<AppState>>,
-    path: Path<(String, String)>,
+    path: Path<(PluginId, String, String)>,
     selection: Json<Selection>,
 ) -> Result<Json<Json_>, AppError> {
     if method != Method::from_bytes(b"QUERY").unwrap() {
@@ -31,17 +31,17 @@ pub async fn query_dispatch(
     query_object(state, path, selection).await
 }
 
-/// `QUERY /objects/:entity/:identifier`, body: a [`Selection`].
+/// `QUERY /plugins/:plugin/objects/:entity/:identifier`, body: a [`Selection`].
 pub async fn query_object(
     State(state): State<Arc<AppState>>,
-    Path((entity, identifier)): Path<(String, String)>,
+    Path((plugin, entity, identifier)): Path<(PluginId, String, String)>,
     Json(selection): Json<Selection>,
 ) -> Result<Json<Json_>, AppError> {
-    let version = schema::current_version(&state.db)
+    let version = schema::current_version(&state.db, &plugin)
         .await
         .internal()?;
 
-    if !schema::entity_exists(&state.db, &entity, version)
+    if !schema::entity_exists(&state.db, &plugin, &entity, version)
         .await
         .internal()?
     {
@@ -51,7 +51,7 @@ pub async fn query_object(
         });
     }
 
-    let node = schema::resolve(&state.db, &entity, &identifier)
+    let node = schema::resolve(&state.db, &plugin, &entity, &identifier)
         .await
         .with_context(|| format!("query_object: failed to find '{entity}' '{identifier}'"))
         .with_status(StatusCode::NOT_FOUND)?;
@@ -64,16 +64,20 @@ pub async fn query_object(
     Ok(Json(out))
 }
 
-/// Renders `selection` against `node` (an instance of `entity`), validating
-/// every requested field name (and shape) against the schema version that
-/// the instance itself was created under.
+/// Renders `selection` against `node` (an instance of `entity`),
+/// validating every requested field name (and shape) against the schema
+/// identity — plugin *and* version — that the instance itself was
+/// created under.
 ///
-/// Note this deliberately ignores any `version` carried on a `FieldTarget`
-/// (the version a *field* pins its target to): reading an existing object
-/// always uses the object's own recorded `scheme`, at every level of
-/// recursion, never what some ancestor's current field definition happens
-/// to expect. A field-pinned version only matters when *creating* or
-/// *validating an update against* a value — see objects.rs.
+/// Note this deliberately ignores any `plugin`/`version` carried on a
+/// `FieldTarget` (the identity a *field* pins its target to): reading an
+/// existing object always uses the object's own recorded `(plugin,
+/// scheme)`, at every level of recursion, never what some ancestor's
+/// current field definition happens to expect. A field-pinned identity
+/// only matters when *creating* or *validating an update against* a
+/// value — see objects.rs. Because of this, `render` and everything it
+/// calls take no `plugin` parameter at all: each node's own identity is
+/// re-derived from the node itself, on every recursive call.
 ///
 /// A field marked `derived` is dispatched to `render_derived_field`
 /// instead of the ordinary per-shape handling below: it isn't stored under
@@ -90,15 +94,15 @@ fn render<'a>(
     selection: &'a Selection,
 ) -> Pin<Box<dyn Future<Output = Result<Json_>> + Send + 'a>> {
     Box::pin(async move {
-        let version = node_scheme_version(graph, node.id)
+        let (plugin, version) = node_scheme_and_plugin(graph, node.id)
             .await
-            .with_context(|| format!("render: failed to determine the schema version of '{entity}'"))?;
+            .with_context(|| format!("render: failed to determine the schema identity of '{entity}'"))?;
 
-        let fields = schema::entity_fields(graph, entity, version)
+        let fields = schema::entity_fields(graph, &plugin, entity, version)
             .await
             .with_context(|| {
                 format!(
-                    "render: failed to read the fields of '{entity}' (v{version})"
+                    "render: failed to read the fields of '{entity}' (plugin '{plugin}', v{version})"
                 )
             })?;
 
@@ -122,7 +126,7 @@ fn render<'a>(
                     .with_context(|| format!("render: failed to read '{name}'"))?
             } else {
                 match (&def.target, item) {
-                    (FieldTarget::Scalar(_), SelectionItem::Leaf(_)) => node
+                    (FieldTarget::Scalar { .. }, SelectionItem::Leaf(_)) => node
                         .properties
                         .get(name)
                         .cloned()
@@ -165,7 +169,7 @@ fn render<'a>(
 
                     _ => {
                         let expected = match (&def.target, def.via) {
-                            (FieldTarget::Scalar(_), _) | (FieldTarget::Type { .. }, _) => {
+                            (FieldTarget::Scalar { .. }, _) | (FieldTarget::Type { .. }, _) => {
                                 "a bare field name"
                             }
                             (FieldTarget::Entity { .. }, true) => "{field, select, edge}",
@@ -243,14 +247,16 @@ async fn render_via_field(
         .await
         .with_context(ctx)?;
 
-        // The via target belongs to the same schema version as the edge
-        // instance. Do not use the current schema version here.
-        let edge_version = node_scheme_version(graph, edge_node.id)
+        // The via target belongs to the same plugin/schema version as
+        // the edge instance itself. Do not use the owner's, or any other
+        // ambient, identity here.
+        let (edge_plugin, edge_version) = node_scheme_and_plugin(graph, edge_node.id)
             .await
             .with_context(ctx)?;
 
         let via = schema::via_target(
             graph,
+            &edge_plugin,
             &edge_entity,
             edge_version,
         )
@@ -335,7 +341,7 @@ async fn render_derived_field(
             Ok(shape_many(out, def.many))
         }
 
-        FieldTarget::Type { .. } | FieldTarget::Scalar(_) => {
+        FieldTarget::Type { .. } | FieldTarget::Scalar { .. } => {
             let SelectionItem::Leaf(_) = item else {
                 return Err(anyhow!("'{}' needs a bare field name", def.name).context(ctx()));
             };
@@ -356,7 +362,7 @@ async fn render_derived_field(
             for id in ids {
                 let n = fetch_node_by_id(graph, id).await.with_context(ctx)?;
                 match &def.target {
-                    FieldTarget::Scalar(_) => {
+                    FieldTarget::Scalar { .. } => {
                         if let Some(v) = n.properties.get(&prop_name) {
                             out.push(property_to_json(v.clone()));
                         }
@@ -536,16 +542,17 @@ async fn related_target(
     Ok(result.nodes_for("t").into_iter().next())
 }
 
-/// Reads the schema version recorded on an existing instance.
+/// Reads the schema identity — plugin and version — recorded on an
+/// existing instance.
 ///
 /// This is deliberately local to the read path for now. The important
-/// invariant is that schema lookups for an existing instance use this value,
-/// never `current_version()`.
-async fn node_scheme_version(
+/// invariant is that schema lookups for an existing instance use this
+/// value, never `current_version()`.
+async fn node_scheme_and_plugin(
     graph: &Graph,
     node_id: i64,
-) -> Result<i64> {
-    let cy = "MATCH (n) WHERE id(n)=$id RETURN n.scheme AS scheme";
+) -> Result<(PluginId, i64)> {
+    let cy = "MATCH (n) WHERE id(n)=$id RETURN n.scheme AS scheme, n.plugin AS plugin";
 
     let q = query!(cy.to_string())
         .param("id", PropertyValue::Integer(node_id));
@@ -553,22 +560,34 @@ async fn node_scheme_version(
     let result = execute(graph, &q)
         .await
         .map_err(|e| anyhow!(e))
-        .context("node_scheme_version: failed to read the instance schema version")?;
+        .context("node_scheme_and_plugin: failed to read the instance's schema identity")?;
 
-    result
+    let row = result
         .rows
         .into_iter()
         .next()
-        .and_then(|r| match r.columns.get("scheme") {
-            Some(RowValue::Scalar(PropertyValue::Integer(v))) => Some(*v),
-            _ => None,
-        })
         .ok_or_else(|| {
-            anyhow!(
-                "node_scheme_version: nothing found for _ref {node_id}, \
-                 or it has no schema version"
-            )
-        })
+            anyhow!("node_scheme_and_plugin: nothing found for _ref {node_id}")
+        })?;
+
+    let scheme = match row.columns.get("scheme") {
+        Some(RowValue::Scalar(PropertyValue::Integer(v))) => *v,
+        _ => {
+            return Err(anyhow!(
+                "node_scheme_and_plugin: _ref {node_id} has no schema version"
+            ))
+        }
+    };
+    let plugin = match row.columns.get("plugin") {
+        Some(RowValue::Scalar(PropertyValue::String(s))) => PluginId::new(s.clone()),
+        _ => {
+            return Err(anyhow!(
+                "node_scheme_and_plugin: _ref {node_id} has no recorded plugin"
+            ))
+        }
+    };
+
+    Ok((plugin, scheme))
 }
 
 fn property_to_json(v: PropertyValue) -> Json_ {

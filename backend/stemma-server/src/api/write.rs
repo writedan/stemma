@@ -1,6 +1,6 @@
 use crate::api::{AppError, IntoApiResult};
 use crate::objects::{self, FieldPatch, PatchOutcome};
-use crate::schema;
+use crate::schema::{self, PluginId};
 use crate::AppState;
 use anyhow::{anyhow, Context};
 use axum::extract::{Path, State};
@@ -13,21 +13,22 @@ use query_builder::query;
 use serde_json::{json, Value as Json_};
 use std::sync::Arc;
 
-/// `POST /objects/:entity` — create.
+/// `POST /plugins/:plugin/objects/:entity` — create.
 pub async fn create_object(
     State(state): State<Arc<AppState>>,
-    Path(entity): Path<String>,
+    Path((plugin, entity)): Path<(PluginId, String)>,
     Json(payload): Json<Json_>,
 ) -> Result<Json<Json_>, AppError> {
-    let ctx = || format!("create_object: failed to create a new '{entity}'");
+    let ctx = || format!("create_object: failed to create a new '{entity}' (plugin '{plugin}')");
 
-    // A new top-level object is created against the current schema.
-    let version = schema::current_version(&state.db)
+    // A new top-level object is created against the current schema
+    // version of the named plugin.
+    let version = schema::current_version(&state.db, &plugin)
         .await
         .with_context(ctx)
         .internal()?;
 
-    if !schema::entity_exists(&state.db, &entity, version)
+    if !schema::entity_exists(&state.db, &plugin, &entity, version)
         .await
         .with_context(ctx)
         .internal()?
@@ -38,7 +39,7 @@ pub async fn create_object(
         });
     }
 
-    let node_id = objects::create_instance(&state.db, &entity, &payload)
+    let node_id = objects::create_instance(&state.db, &plugin, &entity, &payload)
         .await
         .with_context(ctx)
         .with_status(StatusCode::BAD_REQUEST)?;
@@ -46,7 +47,7 @@ pub async fn create_object(
     Ok(Json(json!({ "_ref": node_id })))
 }
 
-/// `PATCH /objects/:entity/:identifier/:field` — edit one field.
+/// `PATCH /plugins/:plugin/objects/:entity/:identifier/:field` — edit one field.
 ///
 /// Identifiable-target fields (`Place`, `Agent`, another `Person`, ...) take
 /// `add`/`remove` keyed by `identifier`. Non-identifiable fields (`Fact`,
@@ -54,29 +55,36 @@ pub async fn create_object(
 /// the ephemeral handle a prior `QUERY` response returned for that object.
 /// `remove` isn't wired up yet — see `objects::apply_patch`'s doc comment.
 ///
-/// The field definition itself is loaded from the owner's *own* schema
-/// version, so `def.target`'s pinned version reflects what the owner, as
-/// it actually is, currently expects of this field. `objects::apply_patch`
-/// uses that pinned version for anything newly `add`ed, and — for an
-/// `update` against an existing sub-entity/variant — compares it against
-/// that sub-entity's own recorded version before writing anything. A
-/// mismatch comes back as `PatchOutcome::NeedsMigration`, which this
-/// handler turns into a 409 rather than applying a stale-shaped write.
+/// `:plugin` and `:entity` together pick the route; `plugin` must still
+/// currently be a known entity type of that plugin so this route cannot
+/// silently operate on an obsolete/unknown type name. The field
+/// definition itself, though, is loaded from the resolved *instance's
+/// own* recorded schema identity, not the route's plugin/current version
+/// — see the comment at `node_plugin`/`version` below for why those can,
+/// in principle, ever diverge, and what this handler does about it.
+///
+/// `objects::apply_patch` uses that pinned identity for anything newly
+/// `add`ed, and — for an `update` against an existing sub-entity/variant —
+/// compares it against that sub-entity's own recorded identity before
+/// writing anything. A mismatch comes back as
+/// `PatchOutcome::NeedsMigration`, which this handler turns into a 409
+/// rather than applying a stale-shaped write.
 pub async fn patch_field(
     State(state): State<Arc<AppState>>,
-    Path((entity, identifier, field)): Path<(String, String, String)>,
+    Path((plugin, entity, identifier, field)): Path<(PluginId, String, String, String)>,
     Json(patch): Json<FieldPatch>,
 ) -> Result<(StatusCode, Json<Json_>), AppError> {
-    let ctx = || format!("patch_field: failed to update '{field}' on '{entity}'");
+    let ctx = || format!("patch_field: failed to update '{field}' on '{entity}' (plugin '{plugin}')");
 
-    // The entity name must still be a currently known entity type so that
-    // this route cannot silently operate on an obsolete/unknown type name.
-    let current_version = schema::current_version(&state.db)
+    // The entity name must still be a currently known entity type, under
+    // this route's plugin, so that this route cannot silently operate on
+    // an obsolete/unknown type name.
+    let current_version = schema::current_version(&state.db, &plugin)
         .await
         .with_context(|| "patch_field: failed to determine the current schema version".to_string())
         .internal()?;
 
-    if !schema::entity_exists(&state.db, &entity, current_version)
+    if !schema::entity_exists(&state.db, &plugin, &entity, current_version)
         .await
         .internal()?
     {
@@ -86,23 +94,28 @@ pub async fn patch_field(
         });
     }
 
-    let node = schema::resolve(&state.db, &entity, &identifier)
+    let node = schema::resolve(&state.db, &plugin, &entity, &identifier)
         .await
         .with_context(|| format!("patch_field: failed to find '{entity}' '{identifier}'"))
         .with_status(StatusCode::NOT_FOUND)?;
 
-    // Existing objects must be interpreted according to their own schema
-    // version, not the current one.
-    let version = node_scheme_version(&state.db, node.id)
+    // Existing objects must be interpreted according to their own
+    // recorded schema identity, not the route's plugin/current version.
+    // `resolve` above only ever searches within the route's own plugin
+    // today, so in practice these coincide right now — but reading the
+    // instance's identity back explicitly here is what keeps that an
+    // invariant this code actively enforces, rather than one it merely
+    // happens to satisfy because nothing else exists yet.
+    let (node_plugin, version) = node_scheme_and_plugin(&state.db, node.id)
         .await
-        .with_context(|| format!("patch_field: failed to determine the schema version of '{entity}'"))
+        .with_context(|| format!("patch_field: failed to determine the schema identity of '{entity}'"))
         .internal()?;
 
-    let fields = schema::entity_fields(&state.db, &entity, version)
+    let fields = schema::entity_fields(&state.db, &node_plugin, &entity, version)
         .await
         .with_context(|| {
             format!(
-                "patch_field: failed to read the fields of '{entity}' (v{version})"
+                "patch_field: failed to read the fields of '{entity}' (plugin '{node_plugin}', v{version})"
             )
         })
         .internal()?;
@@ -133,15 +146,18 @@ pub async fn patch_field(
     })
 }
 
-/// Reads the schema version recorded on an existing instance.
+/// Reads the schema identity — plugin and version — recorded on an
+/// existing instance.
 ///
-/// `patch_field` needs this before looking up the field definition because
-/// the object may predate the currently published schema.
-async fn node_scheme_version(
+/// `patch_field` needs this before looking up the field definition
+/// because the object may predate the currently published schema, or
+/// (in principle, once cross-plugin field targets exist) belong to a
+/// different plugin than the route names.
+async fn node_scheme_and_plugin(
     graph: &Graph,
     node_id: i64,
-) -> anyhow::Result<i64> {
-    let cy = "MATCH (n) WHERE id(n)=$id RETURN n.scheme AS scheme";
+) -> anyhow::Result<(PluginId, i64)> {
+    let cy = "MATCH (n) WHERE id(n)=$id RETURN n.scheme AS scheme, n.plugin AS plugin";
 
     let q = query!(cy.to_string())
         .param("id", PropertyValue::Integer(node_id));
@@ -149,20 +165,34 @@ async fn node_scheme_version(
     let result = execute(graph, &q)
         .await
         .map_err(|e| anyhow!(e))
-        .context("node_scheme_version: failed to read the instance schema version")?;
+        .context("node_scheme_and_plugin: failed to read the instance's schema identity")?;
 
-    result
+    let row = result
         .rows
         .into_iter()
         .next()
-        .and_then(|r| match r.columns.get("scheme") {
-            Some(RowValue::Scalar(PropertyValue::Integer(v))) => Some(*v),
-            _ => None,
-        })
         .ok_or_else(|| {
             anyhow!(
-                "node_scheme_version: nothing found for _ref {node_id}, \
-                 or it has no schema version"
+                "node_scheme_and_plugin: nothing found for _ref {node_id}"
             )
-        })
+        })?;
+
+    let scheme = match row.columns.get("scheme") {
+        Some(RowValue::Scalar(PropertyValue::Integer(v))) => *v,
+        _ => {
+            return Err(anyhow!(
+                "node_scheme_and_plugin: _ref {node_id} has no schema version"
+            ))
+        }
+    };
+    let plugin = match row.columns.get("plugin") {
+        Some(RowValue::Scalar(PropertyValue::String(s))) => PluginId::new(s.clone()),
+        _ => {
+            return Err(anyhow!(
+                "node_scheme_and_plugin: _ref {node_id} has no recorded plugin"
+            ))
+        }
+    };
+
+    Ok((plugin, scheme))
 }
