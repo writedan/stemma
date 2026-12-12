@@ -101,7 +101,11 @@ pub(crate) fn create_node<'a>(
             later.push((f, value));
         }
 
+        let holds_files = props.iter().any(|(k, _)| fields.iter().any(|f| &f.name == k && is_blob_field(f)));
         let id = insert(c, plugin, label, ty, scheme, root, props).await?;
+        if holds_files {
+            c.blob_nodes.insert(id);
+        }
 
         let (plain, within): (Vec<_>, Vec<_>) = later.into_iter().partition(|(f, _)| f.within.is_none());
         for (f, value) in plain.iter().chain(within.iter()) {
@@ -277,10 +281,14 @@ fn scalar_for_create(c: &mut WriteCtx, f: &FieldDef, v: Option<&Json>) -> Result
     }
 }
 
+pub(crate) fn is_blob_field(f: &FieldDef) -> bool {
+    f.target.host_scalar() == Some(HostScalar::Blob)
+}
+
 /// Records the file hashes a blob field's value refers to as added (or
 /// removed).
 pub(crate) fn note_blobs(c: &mut WriteCtx, f: &FieldDef, p: &PropertyValue, added: bool) {
-    if f.target.host_scalar() != Some(HostScalar::Blob) {
+    if !is_blob_field(f) {
         return;
     }
     let hashes: Vec<String> = match p {

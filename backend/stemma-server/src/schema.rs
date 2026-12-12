@@ -107,6 +107,19 @@ struct Cache {
 
 static CACHE: LazyLock<RwLock<Cache>> = LazyLock::new(|| RwLock::new(Cache::default()));
 
+static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A number that changes whenever anything installed changes, so answers
+/// built from the installed schemas (`GET /schema`) can be cached.
+pub fn generation() -> u64 {
+    GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Marks everything built from the installed schemas as out of date.
+pub fn touch() {
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
 fn read_cache() -> std::sync::RwLockReadGuard<'static, Cache> {
     CACHE.read().unwrap_or_else(|e| e.into_inner())
 }
@@ -123,6 +136,7 @@ pub fn cache_insert(p: Published) {
         *cur = p.scheme;
     }
     c.schemes.insert((p.plugin.clone(), p.scheme), Arc::new(p));
+    touch();
 }
 
 /// Replaces the whole cache, e.g. after reading every `:Scheme` node.
@@ -497,6 +511,19 @@ pub fn searches(plugin: &PluginId, entity: &str, version: i64) -> Result<Vec<ste
     Ok(p.ir.searches.iter().filter(|s| s.entity == entity).flat_map(|s| s.keys.clone()).collect())
 }
 
+/// The label a person sees for the choice `variant` of `type_name`: its
+/// `display` text, or else its name.
+pub fn variant_label(plugin: &PluginId, type_name: &str, variant: &str, version: i64) -> String {
+    let found = published(plugin, version).ok().and_then(|p| {
+        all_types(&p.ir)
+            .into_iter()
+            .find(|t| t.name == type_name)
+            .and_then(|t| find_variant(t, variant))
+            .and_then(|v| v.display.clone())
+    });
+    found.unwrap_or_else(|| variant.to_string())
+}
+
 /// The name of the default choice of `type_name`.
 pub fn default_variant(plugin: &PluginId, type_name: &str, version: i64) -> Result<Option<String>> {
     let p = published(plugin, version)?;
@@ -586,5 +613,94 @@ impl SelectionItem {
             SelectionItem::Ref(r) => &r.field,
             SelectionItem::Via(v) => &v.field,
         }
+    }
+}
+
+/// How many levels deep a selection goes.
+pub fn selection_depth(s: &Selection) -> usize {
+    s.iter()
+        .map(|i| match i {
+            SelectionItem::Leaf(_) => 1,
+            SelectionItem::Ref(r) => 1 + selection_depth(&r.select),
+            SelectionItem::Via(v) => 1 + selection_depth(&v.select).max(selection_depth(&v.edge)),
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// What a selection item must look like to read `def`, for messages.
+pub fn expected_shape(def: &FieldDef) -> &'static str {
+    match (&def.target, def.via) {
+        (FieldTarget::Scalar { .. }, _) | (FieldTarget::Type { .. }, _) => "just its name",
+        (FieldTarget::Entity { .. }, true) => "just its name, or {field, select, edge}",
+        (FieldTarget::Entity { .. }, false) => "just its name, or {field, select}",
+    }
+}
+
+/// Checks `selection` against the schema of a node of `entity` (a choice
+/// of type `ty`, for a type value node) at `version`, without reading any
+/// data: every field exists, and each is asked for in a shape it can be
+/// read in. A bare entity field is read collapsed.
+pub fn check_selection(plugin: &PluginId, entity: &str, ty: Option<&str>, version: i64, selection: &Selection) -> Result<()> {
+    let fields = node_fields(plugin, entity, ty, version)?;
+    for item in selection {
+        let name = item.field_name();
+        let def = fields.iter().find(|f| f.name == name).ok_or_else(|| anyhow!("A {entity} has no field called '{name}'."))?;
+        let bad = || anyhow!("To read '{entity}.{name}', ask for {}.", expected_shape(def));
+        match (&def.target, item) {
+            (_, SelectionItem::Leaf(_)) => {}
+            (FieldTarget::Entity { plugin, name, version }, SelectionItem::Ref(r)) if !def.via => {
+                check_selection(plugin, name, None, *version, &r.select)?
+            }
+            (FieldTarget::Entity { plugin, name, version }, SelectionItem::Via(v)) if def.via => {
+                check_selection(plugin, name, None, *version, &v.select)?;
+                if let Some(FieldTarget::Entity { plugin, name, version }) = &def.edge {
+                    check_selection(plugin, name, None, *version, &v.edge)?;
+                }
+            }
+            _ => return Err(bad()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::write::search::tests::load_gedcomx;
+
+    fn sel(v: serde_json::Value) -> Selection {
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn selections_are_checked_against_the_schema() {
+        let gx = load_gedcomx();
+        let ok = |v| check_selection(&gx, "Person", None, 1, &sel(v));
+        ok(serde_json::json!(["names", "facts"])).unwrap();
+        ok(serde_json::json!([{ "field": "names", "select": [{ "field": "nameForms", "select": ["fullText"] }] }])).unwrap();
+        ok(serde_json::json!([{ "field": "events", "select": ["type", "place"], "edge": ["type"] }])).unwrap();
+        let e = ok(serde_json::json!(["nickname"])).unwrap_err();
+        assert!(e.to_string().contains("no field called 'nickname'"), "{e}");
+        let e = ok(serde_json::json!([{ "field": "names", "select": ["nope"] }])).unwrap_err();
+        assert!(e.to_string().contains("A Name has no field called 'nope'"), "{e}");
+        let e = ok(serde_json::json!([{ "field": "events", "select": [] }])).unwrap_err();
+        assert!(e.to_string().contains("edge"), "{e}");
+        check_selection(&gx, "Event", None, 1, &sel(serde_json::json!([{ "field": "place", "select": ["names"] }]))).unwrap();
+    }
+
+    #[test]
+    fn depth_counts_the_deepest_branch() {
+        assert_eq!(selection_depth(&sel(serde_json::json!(["a", "b"]))), 1);
+        assert_eq!(selection_depth(&sel(serde_json::json!([{ "field": "a", "select": [{ "field": "b", "select": ["c"] }] }]))), 3);
+        assert_eq!(selection_depth(&Vec::new()), 0);
+    }
+
+    #[test]
+    fn choices_are_labelled_for_people() {
+        let gx = load_gedcomx();
+        assert_eq!(variant_label(&gx, "FactType", "Birth", 1), "Birth");
+        assert_eq!(variant_label(&gx, "RelationshipType", "AncestorDescendant", 1), "Ancestor-Descendant");
+        assert_eq!(variant_label(&gx, "NoSuchType", "Birth", 1), "Birth");
     }
 }

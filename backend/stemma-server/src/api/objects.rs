@@ -4,14 +4,14 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! The object routes (2e, 2g, 2h, 2i). Each path has one handler that
+//! The object routes (2e, 2g, 2h, 2i, 3a, 3b). Each path has one handler that
 //! dispatches on the method. Plugin IDs in paths are percent-encoded.
 //!
 //! Patches and deletes need `If-Match` with the record's `_rev`; responses
 //! carry the new one as `ETag`. Creates and batches accept
 //! `Idempotency-Key`.
 
-use crate::api::read::{self, find_by_identifier, not_found};
+use crate::api::read::{self, find_by_identifier, not_found, ReadParams};
 use crate::api::{error_response, etag, if_match, method_not_allowed, write_error};
 use crate::schema::PluginId;
 use crate::write::idem::{self, Stored};
@@ -65,17 +65,21 @@ async fn refuse_members(state: &AppState, id: Uuid) -> Result<(), Response> {
 }
 
 async fn current_rev(state: &AppState, id: Uuid) -> Option<i64> {
-    read::fetch(&state.db, id).await.ok().flatten().map(|n| n.rev)
+    read::fetch_now(&state.db, id).await.ok().flatten().map(|n| n.rev)
 }
 
-/// `/plugins/{plugin}/objects/{entity}`: `POST` creates.
+/// `/plugins/{plugin}/objects/{entity}`: `POST` creates, `QUERY` searches.
 pub async fn entity_route(
     State(state): State<Arc<AppState>>,
     Path((plugin, entity)): Path<(PluginId, String)>,
+    Query(params): Query<ReadParams>,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    if method == query_method() {
+        return read::search(&state, &plugin, &entity, &body, params.shown()).await;
+    }
     if method != Method::POST {
         return method_not_allowed();
     }
@@ -108,13 +112,14 @@ pub async fn entity_route(
 pub async fn identifier_route(
     State(state): State<Arc<AppState>>,
     Path((plugin, entity, identifier)): Path<(PluginId, String, String)>,
+    Query(params): Query<ReadParams>,
     method: Method,
     body: Bytes,
 ) -> Response {
     if method != query_method() {
         return method_not_allowed();
     }
-    read::query_by_identifier(&state, &plugin, &entity, &identifier, &body).await
+    read::query_by_identifier(&state, &plugin, &entity, &identifier, &body, params.shown()).await
 }
 
 /// `/plugins/{plugin}/objects/{entity}/{identifier}/{field}`: `PATCH`, by
@@ -140,6 +145,7 @@ pub async fn identifier_field_route(
 pub async fn object_route(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    Query(params): Query<ReadParams>,
     method: Method,
     headers: HeaderMap,
     body: Bytes,
@@ -149,7 +155,7 @@ pub async fn object_route(
         Err(r) => return r,
     };
     if method == query_method() {
-        return read::query_by_id(&state, id, &body).await;
+        return read::query_by_id(&state, id, &body, params.shown()).await;
     }
     if method != Method::DELETE {
         return method_not_allowed();

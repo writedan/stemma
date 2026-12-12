@@ -126,6 +126,9 @@ async fn patch_scalar(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
     if let Some(n) = &new {
         note_blobs(c, def, n, true);
     }
+    if create::is_blob_field(def) {
+        c.blob_nodes.insert(rec.id);
+    }
     nodes::set_prop(c, rec.id, &def.name, new.clone().unwrap_or(PropertyValue::Null)).await?;
     let mut e = Entry::new(rec.id, Op::Patch).field(&def.name);
     if let Some(o) = old {

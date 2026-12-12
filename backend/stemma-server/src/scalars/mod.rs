@@ -451,7 +451,7 @@ fn format_float(f: f64) -> String {
     }
 }
 
-fn format_size(n: u64) -> String {
+pub fn format_size(n: u64) -> String {
     const UNITS: [&str; 5] = ["bytes", "KB", "MB", "GB", "TB"];
     let mut size = n as f64;
     let mut unit = 0;

@@ -12,13 +12,18 @@ use neo4rs::Graph;
 use std::sync::Arc;
 
 pub mod admin;
+pub mod blobs;
 pub mod convert;
 pub mod install;
 pub mod plugins;
+pub mod read;
 pub mod scalars;
 pub mod schema;
 pub mod write;
 mod api;
+
+/// The largest request body accepted, apart from file uploads (3f).
+pub const MAX_JSON_BODY: usize = 10 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -54,6 +59,11 @@ pub fn router(db: Arc<Graph>) -> Router {
         .route("/objects/{id}/{field}", any(api::objects::object_field_route))
         .route("/batch", any(api::objects::batch_route))
         .route("/admin/reindex", any(api::admin::reindex_route))
-        .layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024))
+        .route("/blobs", any(api::blobs::upload_route))
+        .route("/blobs/{hash}", any(api::blobs::download_route))
+        .route("/schema", any(api::schema::schema_route))
+        .route("/schema/{plugin}/{scheme}", any(api::schema::scheme_route))
+        .route("/parse", any(api::schema::parse_route))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_JSON_BODY))
         .with_state(state)
 }

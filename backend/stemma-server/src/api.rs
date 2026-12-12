@@ -5,8 +5,10 @@
 */
 
 pub mod admin;
+pub mod blobs;
 pub mod objects;
 pub mod read;
+pub mod schema;
 
 use crate::write::WriteError;
 use axum::{
@@ -15,40 +17,6 @@ use axum::{
     Json,
 };
 use serde_json::json;
-
-pub(crate) struct AppError {
-    pub status: StatusCode,
-    pub error: anyhow::Error,
-}
-
-impl IntoResponse for AppError {
-    fn into_response(self) -> Response {
-        let mut chain = self.error.chain();
-        let message = chain.next().unwrap().to_string();
-        let causes: Vec<String> = chain.map(|c| c.to_string()).collect();
-
-        let body = json!({
-            "error": {
-                "message": message,
-                "causes": causes
-            }
-        });
-
-        (self.status, Json(body)).into_response()
-    }
-}
-
-pub(crate) type ApiResult<T> = Result<T, AppError>;
-
-pub(crate) trait IntoApiResult<T> {
-    fn with_status(self, status: StatusCode) -> ApiResult<T>;
-}
-
-impl<T> IntoApiResult<T> for anyhow::Result<T> {
-    fn with_status(self, status: StatusCode) -> ApiResult<T> {
-        self.map_err(|error| AppError { status, error })
-    }
-}
 
 /// A write error as an HTTP response, with a stable `code` a client can act
 /// on and a `message` a person can read. In a batch, `index` names the op

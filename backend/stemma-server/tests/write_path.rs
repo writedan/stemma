@@ -49,6 +49,7 @@ async fn fresh() -> Graph {
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.unwrap();
     unsafe {
         std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
+        std::env::set_var("STEMMA_BLOB_DIR", std::env::temp_dir().join(format!("stemma-write-path-blobs-{}", std::process::id())));
     }
     stemma_server::init(&graph).await.unwrap();
     graph
@@ -426,14 +427,13 @@ async fn invalid_is_not_retried_and_a_poisoned_attempt_fails_fast() {
 // Delete
 // ---------------------------------------------------------------------
 
-const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
 async fn artifact_with_media(graph: &Graph, identifier: &str) -> (ObjId, ObjId) {
+    let file = stemma_server::blobs::put_bytes(format!("a photograph for {identifier}").into_bytes()).await.unwrap();
     let art = create(
         graph,
         "Artifact",
         json!({ "identifiers": [ { "type": "Primary", "value": identifier } ], "type": "Photograph",
-                "media": [ { "mime": "image/jpeg", "data": HASH } ] }),
+                "media": [ { "mime": "image/jpeg", "data": file.hash } ] }),
     )
     .await;
     let media = ids(graph, "MATCH (a:Obj {_id: $id})-[:HAS_VALUE {name: 'media'}]->(m:Obj) RETURN m._id AS id", art).await[0];
@@ -502,7 +502,7 @@ async fn deleting_a_person_unlinks_optional_refs_and_purges_everything() {
     assert_eq!(count(&graph, "MATCH (s:SearchKey) WHERE s.v CONTAINS 'gone' RETURN count(s) AS c").await, 0);
     let unlinked = count(
         &graph,
-        &format!("MATCH (:Obj {{_entity: 'Agent'}})-[:HAS_CHANGE]->(c:Change {{field: 'person', old: '\"{p_id}\"'}}) RETURN count(c) AS c"),
+        &format!("MATCH (:Obj {{_entity: 'Agent'}})-[:HAS_CHANGE]->(c:Change {{field: 'person', old: '\\\"{p_id}\\\"'}}) RETURN count(c) AS c"),
     )
     .await;
     assert_eq!(unlinked, 1, "the unlink is recorded on the agent, by _id");
@@ -526,7 +526,7 @@ async fn a_removed_name_leaves_no_trace_of_its_text() {
     assert_eq!(count(&graph, "MATCH (c:Change) WHERE c.new CONTAINS 'Secret' OR c.old CONTAINS 'Secret' RETURN count(c) AS c").await, 0);
     assert!(!exists(&graph, secret).await && !exists(&graph, form).await);
     assert_eq!(name_keys(&graph, p).await, vec!["kept name"]);
-    let removal = count(&graph, &format!("MATCH (c:Change {{_obj: '{p}', field: 'names', old: '\"{secret}\"'}}) RETURN count(c) AS c")).await;
+    let removal = count(&graph, &format!("MATCH (c:Change {{_obj: '{p}', field: 'names', old: '\\\"{secret}\\\"'}}) RETURN count(c) AS c")).await;
     assert_eq!(removal, 1);
 
     let app = stemma_server::router(Arc::new(graph.clone()));
@@ -701,7 +701,8 @@ async fn identifiers_are_unique_and_follow_patches() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["_rev"], json!(2));
     let (status, found) = http(&app, Method::from_bytes(b"QUERY").unwrap(), &format!("{create_url}/urn:test:id2"), json!(["names"]), &[]).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "names needs a sub-selection: {found}");
+    assert_eq!(status, StatusCode::OK, "since phase 3 a bare entity field is read collapsed: {found}");
+    assert_eq!(found["names"][0]["_entity"], json!("Name"));
     let sel = json!([ { "field": "names", "select": [ { "field": "nameForms", "select": ["fullText"] } ] } ]);
     let (status, found) = http(&app, Method::from_bytes(b"QUERY").unwrap(), &format!("{create_url}/urn:test:id2"), sel.clone(), &[]).await;
     assert_eq!(status, StatusCode::OK, "{found}");

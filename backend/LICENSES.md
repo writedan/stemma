@@ -2,7 +2,7 @@
 
 ## Overview
 
-* [**MIT License**](#MIT) (`MIT`): 226
+* [**MIT License**](#MIT) (`MIT`): 227
 * [**Unicode License v3**](#Unicode-3.0) (`Unicode-3.0`): 20
 * [**GNU Affero General Public License v3.0 only**](#AGPL-3.0-only) (`AGPL-3.0-only`): 5
 * [**BSD 3-Clause "New" or "Revised" License**](#BSD-3-Clause) (`BSD-3-Clause`): 5
@@ -2971,6 +2971,7 @@ USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 <details>
 <summary>
+<a href="https://github.com/tokio-rs/tokio">tokio-util 0.7.20</a>,
 <a href="https://github.com/tokio-rs/tokio">tokio 1.54.2</a>
 </summary>
 

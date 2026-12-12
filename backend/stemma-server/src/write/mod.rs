@@ -134,6 +134,9 @@ pub struct WriteCtx {
     pub touched_roots: BTreeSet<ObjId>,
     pub added_blobs: BTreeSet<Hash>,
     pub removed_blobs: BTreeSet<Hash>,
+    /// Records whose file fields changed, so their file references are
+    /// brought up to date at commit.
+    pub blob_nodes: BTreeSet<ObjId>,
     /// `$label` → `_id`, for refs between ops of one batch.
     pub labels: BTreeMap<String, ObjId>,
     /// Set by any statement that changes data during the current op, so a
@@ -160,6 +163,7 @@ impl WriteCtx {
             touched_roots: BTreeSet::new(),
             added_blobs: BTreeSet::new(),
             removed_blobs: BTreeSet::new(),
+            blob_nodes: BTreeSet::new(),
             labels: BTreeMap::new(),
             op_dirty: false,
         }
@@ -434,7 +438,10 @@ async fn rollback(ctx: Ctx) {
 }
 
 /// Finishes a transaction (2c): bumps revisions, rebuilds search keys,
-/// checks files, stores the idempotency record and commits.
+/// updates file references, stores the idempotency record, then takes the
+/// file locks, checks the files and commits. Files nobody uses any more are
+/// deleted after the commit, while their locks are still held (3c). Only
+/// reads happen while the file locks are held (see `blobs`).
 pub async fn commit(ctx: Ctx, idem_record: Option<(idem::Request, idem::Stored)>) -> Result<(), WriteError> {
     let ctx = Arc::try_unwrap(ctx).map_err(|_| {
         WriteError::Database(anyhow::anyhow!("commit: the transaction is still in use elsewhere"))
@@ -449,7 +456,7 @@ pub async fn commit(ctx: Ctx, idem_record: Option<(idem::Request, idem::Stored)>
     let r = finish(&mut c, idem_record).await;
     let txn = c.txn.take();
     let Some(txn) = txn else { return Err(WriteError::Poisoned) };
-    let guards = match r {
+    let (guards, unused) = match r {
         Ok(g) => g,
         Err(e) => {
             let _ = txn.rollback().await;
@@ -457,6 +464,9 @@ pub async fn commit(ctx: Ctx, idem_record: Option<(idem::Request, idem::Stored)>
         }
     };
     let committed = txn.commit().await;
+    if committed.is_ok() {
+        blobs::delete_unused(&unused).await;
+    }
     drop(guards);
     match committed {
         Ok(()) => Ok(()),
@@ -473,7 +483,7 @@ pub async fn commit(ctx: Ctx, idem_record: Option<(idem::Request, idem::Stored)>
 async fn finish(
     c: &mut WriteCtx,
     idem_record: Option<(idem::Request, idem::Stored)>,
-) -> Result<blobs::Guards, WriteError> {
+) -> Result<(blobs::Guards, Vec<Hash>), WriteError> {
     let bump: Vec<ObjId> = c
         .written
         .iter()
@@ -487,16 +497,14 @@ async fn finish(
         search::rebuild(c, root).await?;
     }
 
-    let hashes: BTreeSet<Hash> = c.added_blobs.union(&c.removed_blobs).cloned().collect();
-    let guards = blobs::lock(hashes).await;
-    for h in &c.added_blobs {
-        if !blobs::exists(h) {
-            return Err(WriteError::Invalid(format!("The file {h} hasn't been uploaded.")));
-        }
-    }
-
+    blobs::sync_refs(c).await?;
     if let Some((req, stored)) = idem_record {
         idem::store(c, &req, &stored).await?;
     }
-    Ok(guards)
+
+    let hashes: BTreeSet<Hash> = c.added_blobs.union(&c.removed_blobs).cloned().collect();
+    let guards = blobs::lock(hashes).await;
+    blobs::check_added(c).await?;
+    let unused = blobs::unused(c).await?;
+    Ok((guards, unused))
 }

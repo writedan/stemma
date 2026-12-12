@@ -18,6 +18,8 @@
 //! This module writes plugin bookkeeping (`:PluginRelease`, the flag)
 //! directly, as the plugin lifecycle is one of the modules allowed to.
 
+pub mod views;
+
 use crate::install::{self, Publication};
 use crate::schema::PluginId;
 use anyhow::{anyhow, bail, Context, Result};
@@ -168,13 +170,14 @@ pub fn install_order(mut dirs: Vec<PluginDir>) -> Result<Vec<PluginDir>> {
     Ok(ordered)
 }
 
-/// Publishes a plugin directory's schema and records it as an active,
-/// approved release.
+/// Publishes a plugin directory's schema, checks its views against it, and
+/// records it as an active, approved release.
 pub async fn install_dir(graph: &Graph, dir: &PluginDir) -> Result<Publication> {
     let id = dir.id();
     let publication = install::publish(graph, &id, &dir.schema, &dir.manifest.version)
         .await
         .with_context(|| format!("couldn't install '{id}'"))?;
+    views::check(&dir.views, &id, &[publication.scheme()]).with_context(|| format!("couldn't install '{id}'"))?;
     let q = query!(
         "MERGE (r:PluginRelease {id: $id, version: $version}) \
          SET r.state = 'active', r.approved = true, r.alias = $alias, r.schemes = $schemes, r.views = $views"
@@ -185,6 +188,7 @@ pub async fn install_dir(graph: &Graph, dir: &PluginDir) -> Result<Publication> 
     .param("schemes", PropertyValue::IntegerArray(vec![publication.scheme()]))
     .param("views", serde_json::to_string(&dir.views)?);
     execute(graph, &q).await.with_context(|| format!("couldn't record the release of '{id}'"))?;
+    crate::schema::touch();
     Ok(publication)
 }
 
