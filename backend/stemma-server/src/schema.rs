@@ -664,3 +664,19 @@ impl SelectionItem {
         }
     }
 }
+
+/// Validates a `stemma-date` value and returns its canonical form.
+pub fn validate_date(value: &Json) -> Result<String> {
+    let s = value
+        .as_str()
+        .ok_or_else(|| anyhow!("validate_date: a date field must be given as a string"))?;
+    let parsed: DateRepr = serde_json::from_value(Json::String(s.to_string()))
+        .map_err(|e| anyhow!(e))
+        .with_context(|| format!("validate_date: '{s}' is not a valid date"))?;
+    let canonical = serde_json::to_value(&parsed)
+        .with_context(|| "validate_date: failed to normalize the date".to_string())?;
+    match canonical {
+        Json::String(canonical) => Ok(canonical),
+        _ => unreachable!("DateRepr always serializes to a string"),
+    }
+}

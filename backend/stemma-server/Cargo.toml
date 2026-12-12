@@ -23,3 +23,8 @@ query-builder = { path = "../query-builder", features = ["neo4rs"] }
 stemma-date = { path = "../stemma-date" }
 crabtime = "1"
 futures = "0"
+
+[dev-dependencies]
+stemma-data = { path = "../stemma-data" }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

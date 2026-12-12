@@ -1,4 +1,4 @@
-use crate::api::{AppError, ApiResult, IntoApiResult};
+use crate::api::{AppError, IntoApiResult};
 use crate::schema::{self, FieldTarget, PluginId};
 use crate::schema::{Selection, SelectionItem};
 use crate::AppState;
@@ -108,7 +108,7 @@ fn render<'a>(
 
         let mut out = serde_json::Map::new();
 
-        // An ephemeral handle for a follow-up PATCH — see identity.rs. Not
+        // An ephemeral handle for a follow-up PATCH (a raw Neo4j id). Not
         // a stable address; don't persist it, don't look it up later.
         out.insert("_ref".into(), json!(node.id));
 

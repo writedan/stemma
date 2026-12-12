@@ -10,7 +10,7 @@
 /// `edge`, and `trigger` declarations, given one after another.
 ///
 /// ```ignore
-/// scheme!(
+/// scheme!("github.com/example/plugin";
 ///     scalar LanguageTag = "bcp47" (display = "Language Tag")
 ///
 ///     type EventRole {
@@ -404,6 +404,12 @@
 /// field that fails this check is a hard panic, not a malformed node
 /// left for something downstream to trip over.
 ///
+/// # Plugin scoping
+///
+/// The first argument, before a `;`, is the owning plugin's ID. Every
+/// schema node emitted carries it as `plugin`, in every `MATCH` and
+/// `MERGE` key, so two plugins' same-named declarations never merge.
+///
 /// The Cypher thus produced is meant to be run against a fresh graph, or
 /// else idempotently, by way of `MERGE`, against one already populated,
 /// either way standing as the complete schema vocabulary of the Stemma
@@ -411,8 +417,8 @@
 #[macro_export]
 #[doc(hidden)]
 macro_rules! scheme {
-    ($($body:tt)*) => {{
-        scheme_generator!([$($body)*]);
+    ($plugin:literal; $($body:tt)*) => {{
+        scheme_generator!([$plugin] [$($body)*]);
         SCHEME_CYPHER
     }};
 }
@@ -425,8 +431,8 @@ macro_rules! scheme {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! entity {
-    ($name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
-        scheme!( entity $name $(($($meta)*))? { $($body)* } )
+    ($plugin:literal; $name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
+        scheme!( $plugin; entity $name $(($($meta)*))? { $($body)* } )
     };
 }
 
@@ -435,8 +441,8 @@ macro_rules! entity {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! edge {
-    ($name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
-        scheme!( edge $name $(($($meta)*))? { $($body)* } )
+    ($plugin:literal; $name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
+        scheme!( $plugin; edge $name $(($($meta)*))? { $($body)* } )
     };
 }
 
@@ -444,15 +450,17 @@ macro_rules! edge {
 #[macro_export]
 #[doc(hidden)]
 macro_rules! types {
-    ($name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
-        scheme!( type $name $(($($meta)*))? { $($body)* } )
+    ($plugin:literal; $name:ident $(($($meta:tt)*))? { $($body:tt)* }) => {
+        scheme!( $plugin; type $name $(($($meta)*))? { $($body)* } )
     };
 }
 
 #[macro_export]
 #[doc(hidden)]
 #[crabtime::function]
-fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
+fn scheme_generator(pattern!([$plugin:literal] [$($body:tt)*]): _) -> String {
+
+    const SK: &str = concat!("scheme:1, plugin:", stringify!($plugin));
 
     // =========================================================================
     // Tokenisation
@@ -1404,13 +1412,13 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             matches!(self, FieldTarget::Scalar { .. })
         }
 
-        /// The `(var:Kind {name:"...", scheme:1})` fragment used when
+        /// The `(var:Kind {name:"...", scheme:1, plugin:"..."})` fragment used when
         /// this target is folded into a larger MATCH clause. Meaningful
         /// only for `Graph`.
         fn pattern(&self, var: &str) -> String {
             match self {
                 FieldTarget::Graph { kind, name } => format!(
-                    "({var}:{kind} {{name:\"{}\", scheme:1}})",
+                    "({var}:{kind} {{name:\"{}\", {SK}}})",
                     escape_cypher_str(name)
                 ),
                 FieldTarget::Scalar { .. } => unreachable!("only Graph targets are folded into a combined MATCH pattern"),
@@ -1422,7 +1430,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         fn merge_line(&self, var: &str) -> String {
             match self {
                 FieldTarget::Scalar { name } => format!(
-                    "MERGE ({var}:SchemeScalar {{scheme:1, name:\"{}\"}})\n",
+                    "MERGE ({var}:SchemeScalar {{{SK}, name:\"{}\"}})\n",
                     escape_cypher_str(name)
                 ),
                 FieldTarget::Graph { .. } => unreachable!("Graph targets are MATCHed, not MERGEd"),
@@ -1434,7 +1442,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         fn match_line(&self, var: &str) -> String {
             match self {
                 FieldTarget::Graph { kind, name } => format!(
-                    "MATCH ({var}:{kind} {{name:\"{}\", scheme:1}})\n",
+                    "MATCH ({var}:{kind} {{name:\"{}\", {SK}}})\n",
                     escape_cypher_str(name)
                 ),
                 FieldTarget::Scalar { .. } => unreachable!("only Graph targets get a standalone MATCH line"),
@@ -1442,7 +1450,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         }
     }
 
-    /// A standalone `(var:Label {name:"...", scheme:1})` MATCH fragment
+    /// A standalone `(var:Label {name:"...", scheme:1, plugin:"..."})` MATCH fragment
     /// for any `FieldTarget`, `Scalar` included (unlike `FieldTarget::pattern`,
     /// which panics on `Scalar` since every existing caller filters
     /// scalars out beforehand). A derived path's hops may legitimately
@@ -1452,11 +1460,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
     fn hop_node_pattern(var: &str, target: &FieldTarget) -> String {
         match target {
             FieldTarget::Graph { kind, name } => format!(
-                "({var}:{kind} {{name:\"{}\", scheme:1}})",
+                "({var}:{kind} {{name:\"{}\", {SK}}})",
                 escape_cypher_str(name)
             ),
             FieldTarget::Scalar { name } => format!(
-                "({var}:SchemeScalar {{name:\"{}\", scheme:1}})",
+                "({var}:SchemeScalar {{name:\"{}\", {SK}}})",
                 escape_cypher_str(name)
             ),
         }
@@ -1915,7 +1923,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         }
 
         let mut match_parts = vec![
-            format!("(owner:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(&entity.name))
+            format!("(owner:SchemeEntity {{name:\"{}\", {SK}}})", escape_cypher_str(&entity.name))
         ];
         for (var, target) in targets.iter().filter(|(_, t)| !t.is_scalar()) {
             match_parts.push(target.pattern(var));
@@ -2136,11 +2144,11 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
                 output.push_str(&format!("// {}.{} (derived path)\n\n", e.name, f.name));
                 output.push_str(&format!(
-                    "MATCH (owner:SchemeEntity {{name:\"{}\", scheme:1}})\n",
+                    "MATCH (owner:SchemeEntity {{name:\"{}\", {SK}}})\n",
                     escape_cypher_str(&e.name)
                 ));
                 output.push_str(&format!(
-                    "MERGE (owner)-[:HAS_DERIVED_PATH {{name:\"{}\"}}]->(p0:SchemeHop {{scheme:1, owner:\"{}\", field:\"{}\", order:0}})\n",
+                    "MERGE (owner)-[:HAS_DERIVED_PATH {{name:\"{}\"}}]->(p0:SchemeHop {{{SK}, owner:\"{}\", field:\"{}\", order:0}})\n",
                     escape_cypher_str(&field_name),
                     escape_cypher_str(&e.name),
                     escape_cypher_str(&field_name),
@@ -2169,7 +2177,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
 
                     if idx + 1 < steps.len() {
                         output.push_str(&format!(
-                            "MERGE ({pvar})-[:NEXT]->(p{}:SchemeHop {{scheme:1, owner:\"{}\", field:\"{}\", order:{}}})\n",
+                            "MERGE ({pvar})-[:NEXT]->(p{}:SchemeHop {{{SK}, owner:\"{}\", field:\"{}\", order:{}}})\n",
                             idx + 1,
                             escape_cypher_str(&e.name),
                             escape_cypher_str(&field_name),
@@ -2239,7 +2247,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
             output.push_str(&format!("// {}\n\n", type_name));
         } else {
             output.push_str(&format!(
-                "// {}\nMERGE (n:SchemeType {{scheme:1, name:\"{}\"}})\nSET n.exhaustive = {}, n.description = {}, n.display = {};\n\n",
+                "// {}\nMERGE (n:SchemeType {{{SK}, name:\"{}\"}})\nSET n.exhaustive = {}, n.description = {}, n.display = {};\n\n",
                 type_name,
                 escape_cypher_str(type_name),
                 exhaustive,
@@ -2276,8 +2284,8 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     match fields {
                         VariantFields::Unit => {
                             output.push_str(&format!(
-                                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n\
-                                 MERGE (:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent);\n\n",
+                                "MATCH (parent:SchemeType {{name:\"{}\", {SK}}})\n\
+                                 MERGE (:SchemeType {{{SK}, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent);\n\n",
                                 escape_cypher_str(type_name),
                                 escape_cypher_str(vname),
                                 node_props,
@@ -2302,7 +2310,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             }
 
                             output.push_str(&format!(
-                                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
+                                "MATCH (parent:SchemeType {{name:\"{}\", {SK}}})\n",
                                 escape_cypher_str(type_name)
                             ));
                             let has_scalar_targets = targets.iter().any(|(_, t)| t.is_scalar());
@@ -2317,7 +2325,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             }
 
                             output.push_str(&format!(
-                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
+                                "MERGE (v:SchemeType {{{SK}, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
                                 escape_cypher_str(vname),
                                 node_props,
                                 rel_props
@@ -2356,7 +2364,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             }
 
                             output.push_str(&format!(
-                                "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}})\n",
+                                "MATCH (parent:SchemeType {{name:\"{}\", {SK}}})\n",
                                 escape_cypher_str(type_name)
                             ));
                             let has_scalar_targets = targets.iter().any(|(_, t)| t.is_scalar());
@@ -2371,7 +2379,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                             }
 
                             output.push_str(&format!(
-                                "MERGE (v:SchemeType {{scheme:1, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
+                                "MERGE (v:SchemeType {{{SK}, name:\"{}\"{}}})<-[:HAS_TYPE{}]-(parent)\n",
                                 escape_cypher_str(vname),
                                 node_props,
                                 rel_props
@@ -2400,7 +2408,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     let child_type_name = format!("{}Type", gname);
 
                     output.push_str(&format!(
-                        "MATCH (parent:SchemeType {{name:\"{}\", scheme:1}}), (child:SchemeType {{name:\"{}\", scheme:1}})\n",
+                        "MATCH (parent:SchemeType {{name:\"{}\", {SK}}}), (child:SchemeType {{name:\"{}\", {SK}}})\n",
                         escape_cypher_str(type_name),
                         escape_cypher_str(&child_type_name)
                     ));
@@ -2503,12 +2511,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     });
 
                     let mut match_parts = vec![
-                        format!("(edge:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(edge)),
-                        format!("(from:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(from_entity)),
-                        format!("(to:{to_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&to_name)),
+                        format!("(edge:SchemeEntity {{name:\"{}\", {SK}}})", escape_cypher_str(edge)),
+                        format!("(from:SchemeEntity {{name:\"{}\", {SK}}})", escape_cypher_str(from_entity)),
+                        format!("(to:{to_kind} {{name:\"{}\", {SK}}})", escape_cypher_str(&to_name)),
                     ];
                     if let Some(kt) = &kind_type_name {
-                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", scheme:1}})", escape_cypher_str(kt)));
+                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", {SK}}})", escape_cypher_str(kt)));
                     }
 
                     output.push_str(&format!("// {label}\n\n"));
@@ -2529,7 +2537,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     // recover "which field made this connection" without
                     // having to know it's a `via`-form trigger to do so.
                     output.push_str(&format!(
-                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\"}})\n\
+                        "MERGE (t:SchemeTrigger {{{SK}, name:\"{}\"}})\n\
                          SET t.via = true\n\
                          MERGE (t)-[:ON_EDGE]->(edge)\n\
                          MERGE (t)-[:FROM {{field:\"{}\"}}]->(from)\n\
@@ -2606,12 +2614,12 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     });
 
                     let mut match_parts = vec![
-                        format!("(owner:SchemeEntity {{name:\"{}\", scheme:1}})", escape_cypher_str(entity)),
-                        format!("(from:{from_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&from_name)),
-                        format!("(to:{to_kind} {{name:\"{}\", scheme:1}})", escape_cypher_str(&to_name)),
+                        format!("(owner:SchemeEntity {{name:\"{}\", {SK}}})", escape_cypher_str(entity)),
+                        format!("(from:{from_kind} {{name:\"{}\", {SK}}})", escape_cypher_str(&from_name)),
+                        format!("(to:{to_kind} {{name:\"{}\", {SK}}})", escape_cypher_str(&to_name)),
                     ];
                     if let Some((kind_name, _)) = &kind_info {
-                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", scheme:1}})", escape_cypher_str(kind_name)));
+                        match_parts.push(format!("(kind:SchemeType {{name:\"{}\", {SK}}})", escape_cypher_str(kind_name)));
                     }
 
                     output.push_str(&format!("// {label}\n\n"));
@@ -2629,7 +2637,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
                     // formatted in below every time, but the format string
                     // itself had nowhere for the last two to land.
                     output.push_str(&format!(
-                        "MERGE (t:SchemeTrigger {{scheme:1, name:\"{}\", entity:\"{}\"}})\n\
+                        "MERGE (t:SchemeTrigger {{{SK}, name:\"{}\", entity:\"{}\"}})\n\
                          SET t.via = false \n\
                          MERGE (t)-[:ON_ENTITY]->(owner)\n\
                          MERGE (t)-[:FROM {{field:\"{}\"}}]->(from)\n\
@@ -2686,7 +2694,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         output.push_str("UNWIND [\n");
         output.push_str(&rows.join(",\n"));
         output.push_str("\n] AS s\n");
-        output.push_str("MERGE (n:SchemeScalar {scheme:1, name:s.name})\n");
+        output.push_str(&format!("MERGE (n:SchemeScalar {{{SK}, name:s.name}})\n"));
         output.push_str("SET n.format = s.format, n.description = s.description, n.display = s.display;\n\n");
         output
     }
@@ -2781,7 +2789,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str("UNWIND [\n");
         cypher.push_str(&entity_skeletons.join(",\n"));
         cypher.push_str("\n] AS t\n");
-        cypher.push_str("MERGE (n:SchemeEntity {scheme:1, name:t.name})\n");
+        cypher.push_str(&format!("MERGE (n:SchemeEntity {{{SK}, name:t.name}})\n"));
         cypher.push_str("SET n.description = t.description, n.display = t.display;\n\n");
     }
 
@@ -2836,7 +2844,7 @@ fn scheme_generator(pattern!([$($body:tt)*]): _) -> String {
         cypher.push_str("UNWIND [\n");
         cypher.push_str(&type_skeletons.join(",\n"));
         cypher.push_str("\n] AS s\n");
-        cypher.push_str("MERGE (n:SchemeType {scheme:1, name:s.name})\n");
+        cypher.push_str(&format!("MERGE (n:SchemeType {{{SK}, name:s.name}})\n"));
         cypher.push_str("SET n.exhaustive = s.exhaustive, n.description = s.description, n.display = s.display;\n\n");
     }
 
