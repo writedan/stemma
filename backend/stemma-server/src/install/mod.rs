@@ -830,6 +830,62 @@ pub async fn publish(graph: &Graph, plugin: &PluginId, schema: &Schema, source: 
     Ok(Publication::New { scheme })
 }
 
+/// Checks `schema` against everything installed, without publishing it.
+pub fn check_schema(plugin: &PluginId, schema: &Schema) -> Result<()> {
+    let installed = schema::installed_current();
+    let deps = Deps::new(
+        plugin.as_str(),
+        installed
+            .iter()
+            .filter(|p| &p.plugin != plugin)
+            .map(|p| (p.plugin.as_str().to_string(), p.ir.clone()))
+            .collect(),
+    );
+    stemma_scheme::validate(schema, &deps).map_err(|errors| {
+        let lines: Vec<String> = errors.iter().map(|e| format!("  - {}", e.message)).collect();
+        anyhow!("the schema for '{plugin}' has problems:\n{}", lines.join("\n"))
+    })
+}
+
+/// Checks that `dependent`'s current schema still holds if `changed` is
+/// replaced by `new` (D16).
+pub fn recheck_dependent(dependent: &Published, changed: &PluginId, new: &Schema) -> Result<()> {
+    let installed = schema::installed_current();
+    let deps = Deps::new(
+        dependent.plugin.as_str(),
+        installed
+            .iter()
+            .filter(|p| p.plugin != dependent.plugin)
+            .map(|p| {
+                let ir = if &p.plugin == changed { new.clone() } else { p.ir.clone() };
+                (p.plugin.as_str().to_string(), ir)
+            })
+            .collect(),
+    );
+    stemma_scheme::validate(&dependent.ir, &deps).map_err(|errors| {
+        let lines: Vec<String> = errors.iter().map(|e| e.message.clone()).collect();
+        anyhow!("{}", lines.join("; "))
+    })
+}
+
+/// Publishes `plugin`'s current schema again as a new local scheme, with
+/// the same `source` but pinned to its dependencies' current schemes (D16).
+pub async fn republish(graph: &Graph, plugin: &PluginId) -> Result<i64> {
+    let cur = schema::published(plugin, schema::current_version(plugin)?)?;
+    let scheme = cur.scheme + 1;
+    let used: BTreeSet<&str> = cur.ir.uses.iter().map(|u| u.plugin.as_str()).collect();
+    let pins: BTreeMap<String, i64> = schema::installed_current()
+        .iter()
+        .filter(|p| used.contains(p.plugin.as_str()))
+        .map(|p| (p.plugin.as_str().to_string(), p.scheme))
+        .collect();
+    let mut txn = graph.start_txn().await.context("republish: couldn't start a transaction")?;
+    let published = install_schema(&mut txn, plugin, scheme, &cur.ir, &cur.source, &pins).await?;
+    txn.commit().await.context("republish: couldn't save the schema")?;
+    schema::cache_insert(published);
+    Ok(scheme)
+}
+
 /// Creates the host's scalars, `(:SchemeScalar {plugin:"host", scheme:0})`.
 pub async fn ensure_host_scalars(graph: &Graph) -> Result<()> {
     let rows = HostScalar::ALL

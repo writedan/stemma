@@ -1,0 +1,10 @@
+[package]
+name = "stemma-plugin-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+description = "Writing Stemma plugins in Rust, compiled to WASM components (wasm32-wasip2)."
+
+[dependencies]
+wit-bindgen = "0.64"
+serde_json = "1"

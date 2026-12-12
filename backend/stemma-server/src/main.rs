@@ -12,10 +12,12 @@ async fn init_neo4j() -> std::result::Result<Graph, Box<dyn std::error::Error>> 
     let user = std::env::var("NEO4J_USER").expect("NEO4J_USER must be set");
     let password = std::env::var("NEO4J_PASSWORD").expect("NEO4J_PASSWORD must be set");
 
+    let pool = std::env::var("STEMMA_DB_POOL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(32);
     let config = ConfigBuilder::default()
         .uri(&uri)
         .user(&user)
         .password(&password)
+        .max_connections(pool)
         .build()?;
 
     let graph = Graph::connect(config).await?;
@@ -50,6 +52,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     );
 
     dotenv::dotenv().ok();
+    if std::env::var("STEMMA_SERVER_URL").map(|u| u.trim().is_empty()).unwrap_or(true) {
+        return Err("STEMMA_SERVER_URL must be set to the address people use to reach this server, such as http://192.168.1.20:3000".into());
+    }
 
     let db = init_neo4j().await?;
     stemma_server::init(&db).await.map_err(|e| format!("{e:#}"))?;

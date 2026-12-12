@@ -11,7 +11,6 @@
 //! with `display` written for a person to read.
 
 use crate::api::{error_response, write_error};
-use crate::convert::property_to_json;
 use crate::read::render::{self, fetch};
 use crate::read::{search, with_read, ReadCtx, Shown, MAX_DEPTH};
 use crate::schema::{self, PluginId, Selection};
@@ -27,7 +26,7 @@ use query_builder::neo4rs::execute;
 use query_builder::query;
 use query_builder::values::{PropertyValue, RowValue};
 use serde::Deserialize;
-use serde_json::{json, Value as Json_};
+use serde_json::Value as Json_;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -166,37 +165,7 @@ pub async fn history(state: &Arc<AppState>, id: Uuid, limit: Option<i64>, cursor
         with_read(&state.db, Shown::raw(), |rc| {
             Box::pin(async move {
                 fetch(rc, id).await?;
-                let q = query!("MATCH (c:Change {_obj: $id}) WHERE c._id < $cursor RETURN c ORDER BY c._id DESC LIMIT $limit")
-                    .param("id", id.to_string())
-                    .param("cursor", cursor.unwrap_or_else(|| "~".to_string()))
-                    .param("limit", limit);
-                let rows = rc.read(q).await?.nodes_for("c");
-                let parse = |v: Option<&PropertyValue>| match v {
-                    Some(PropertyValue::String(s)) => serde_json::from_str(s).unwrap_or(Json_::Null),
-                    _ => Json_::Null,
-                };
-                let text = |v: Option<&PropertyValue>| v.cloned().map(property_to_json).unwrap_or(Json_::Null);
-                let items: Vec<Json_> = rows
-                    .iter()
-                    .map(|c| {
-                        let p = &c.properties;
-                        json!({
-                            "_id": text(p.get("_id")),
-                            "at": text(p.get("at")),
-                            "user": text(p.get("user")),
-                            "actingPlugin": text(p.get("acting_plugin")),
-                            "origin": text(p.get("origin")),
-                            "batch": text(p.get("batch")),
-                            "import": text(p.get("import")),
-                            "op": text(p.get("op")),
-                            "field": text(p.get("field")),
-                            "old": parse(p.get("old")),
-                            "new": parse(p.get("new")),
-                        })
-                    })
-                    .collect();
-                let next = if items.len() as i64 == limit { items.last().map(|i| i["_id"].clone()) } else { None };
-                Ok(json!({ "items": items, "next": next }))
+                crate::read::history::changes(rc, id, limit, cursor).await
             })
         })
         .await,

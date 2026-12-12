@@ -368,9 +368,10 @@ async fn files_live_exactly_as_long_as_something_uses_them() {
     assert!(file_path(&shared).exists(), "a file another record still uses survives");
     one(&graph, || WriteOp::Delete { id: b, expect_rev: Some(1) }).await.unwrap();
     assert!(!file_path(&shared).exists(), "the last reference took the file with it");
-    assert_eq!(count(&graph, "MATCH (:BlobRef)-[r:USED_BY]->() RETURN count(r) AS c").await, 0);
+    assert_eq!(count(&graph, "MATCH (:BlobRef)-[r:USED_BY]->(:Obj) RETURN count(r) AS c").await, 0);
     blobs::sweep(&graph, &*blobs::store(), blobs::ORPHAN_AGE).await.unwrap();
-    assert_eq!(count(&graph, "MATCH (b:BlobRef) RETURN count(b) AS c").await, 0, "the sweep forgets unused references");
+    let records_refs = "MATCH (b:BlobRef) WHERE NOT EXISTS { MATCH (b)-[:USED_BY]->(:PluginRelease) } RETURN count(b) AS c";
+    assert_eq!(count(&graph, records_refs).await, 0, "the sweep forgets unused references");
 
     let missing = "f".repeat(64);
     let r = one(&graph, || WriteOp::Create { plugin: gx(), entity: "Artifact".into(), payload: artifact(&missing) }).await;
@@ -424,7 +425,7 @@ async fn deleting_and_referring_at_once_never_leaves_a_dangling_file() {
             Err(e) => panic!("round {round}: {e:?}"),
         }
         graph.run(neo4rs::query("MATCH (n:Obj) DETACH DELETE n")).await.unwrap();
-        graph.run(neo4rs::query("MATCH (b:BlobRef) DETACH DELETE b")).await.unwrap();
+        graph.run(neo4rs::query("MATCH (b:BlobRef) WHERE NOT EXISTS { MATCH (b)-[:USED_BY]->(:PluginRelease) } DETACH DELETE b")).await.unwrap();
     }
 }
 

@@ -29,27 +29,39 @@
 //! locks what that reveals, and re-checks. A node's root is found by walking
 //! owners; writes lock the root, so two writes to the same tree run one
 //! after the other.
+//!
+//! Plugins (phase 4) write through [`apply_as`], as an [`Acting`] plugin
+//! whose capabilities are checked on every entity an op touches. Each op
+//! records [`events::Event`]s; before-hooks see the op before it runs and
+//! after-hooks see its events once it has, while the transaction is still
+//! open (4g). The transaction's lock is never held while plugin code runs.
 
 pub mod blobs;
 pub mod create;
 pub mod delete;
+pub mod events;
 pub mod history;
 pub mod ident;
 pub mod idem;
+pub mod migrate;
 pub mod nodes;
 pub mod patch;
 pub mod rewire;
 pub mod search;
 pub mod tree;
 
+use crate::plugins::caps::Caps;
+use crate::plugins::registry::{self, Release};
+use crate::plugins::runtime::Session;
+use crate::read::Source;
 use crate::schema::PluginId;
 use neo4rs::{Graph, Txn};
 use query_builder::neo4rs::{execute_in, ErrorKind};
-use query_builder::values::QueryResult;
+use query_builder::values::{PropertyValue, QueryResult};
 use query_builder::Query;
 use serde::Serialize;
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -103,6 +115,40 @@ impl Principal {
     }
 }
 
+/// A plugin writing or reading through the host: who it is, what it may
+/// touch (every capability set listed must allow it, D30), why it is
+/// writing, and which plugins' hooks led to the write (4g).
+#[derive(Debug, Clone)]
+pub struct Acting {
+    pub plugin: PluginId,
+    pub caps: Vec<Arc<Caps>>,
+    pub origin: Origin,
+    pub chain: Vec<PluginId>,
+}
+
+impl Acting {
+    pub fn of(release: &Release, origin: Origin) -> Acting {
+        Acting { plugin: release.id.clone(), caps: vec![release.caps.clone()], origin, chain: Vec::new() }
+    }
+
+    pub fn can_read(&self, plugin: &PluginId, entity: &str) -> bool {
+        self.caps.iter().all(|c| c.can_read(plugin, entity))
+    }
+
+    pub fn can_write(&self, plugin: &PluginId, entity: &str) -> bool {
+        self.caps.iter().all(|c| c.can_write(plugin, entity))
+    }
+
+    pub fn relink(&self) -> bool {
+        self.caps.iter().all(|c| c.relink)
+    }
+}
+
+/// The name people know a plugin by: its alias.
+pub fn plugin_name(id: &PluginId) -> String {
+    registry::head(id).map(|r| r.manifest.alias.clone()).unwrap_or_else(|| id.to_string())
+}
+
 /// What one transaction is for.
 #[derive(Debug, Clone)]
 pub struct TxnSpec {
@@ -142,12 +188,36 @@ pub struct WriteCtx {
     /// Set by any statement that changes data during the current op, so a
     /// failed op that already wrote something poisons the attempt.
     op_dirty: bool,
+    /// The plugin calls made for this attempt (4e).
+    pub session: Arc<Session>,
+    /// The plugin the current op is done for, if any.
+    pub acting: Option<Acting>,
+    /// Capabilities a before-hook's replacement must also stay within.
+    pub(crate) extra_caps: Vec<Arc<Caps>>,
+    /// The current op's events, for after-hooks.
+    pub(crate) events: Vec<events::Event>,
+    /// Whether any plugin hooks writes, so events are worth recording.
+    pub(crate) record_events: bool,
+    /// The owners of nodes this transaction has seen, root first.
+    pub(crate) paths: HashMap<ObjId, Vec<(ObjId, String)>>,
+    /// The owners of the node being created, root first.
+    pub(crate) ancestry: Vec<(ObjId, String)>,
+    /// The `_id` the next top-level create takes, when a before-hook has
+    /// already been told it.
+    pub(crate) next_root_id: Option<ObjId>,
+    /// The plugin being removed by this transaction (4b), whose own
+    /// records' references to each other don't block deleting them.
+    pub purging: Option<PluginId>,
+    /// Changes noted but not yet written (`history::flush`).
+    history: Vec<BTreeMap<String, PropertyValue>>,
+    /// Roots whose identifier keys have been written in this transaction.
+    pub(crate) keyed: BTreeSet<ObjId>,
 }
 
 pub type Ctx = Arc<tokio::sync::Mutex<WriteCtx>>;
 
 impl WriteCtx {
-    fn new(txn: Txn, spec: &TxnSpec) -> Self {
+    pub(crate) fn new(txn: Txn, spec: &TxnSpec) -> Self {
         Self {
             txn: Some(txn),
             principal: spec.principal.clone(),
@@ -166,10 +236,103 @@ impl WriteCtx {
             blob_nodes: BTreeSet::new(),
             labels: BTreeMap::new(),
             op_dirty: false,
+            session: Session::new(),
+            acting: None,
+            extra_caps: Vec::new(),
+            events: Vec::new(),
+            record_events: registry::any_hooks(crate::plugins::manifest::Phase::After),
+            paths: HashMap::new(),
+            ancestry: Vec::new(),
+            next_root_id: None,
+            purging: None,
+            history: Vec::new(),
+            keyed: BTreeSet::new(),
         }
     }
 
+    /// Why the current op is writing.
+    pub fn current_origin(&self) -> Origin {
+        self.acting.as_ref().map(|a| a.origin).unwrap_or(self.origin)
+    }
+
+    /// The plugin the current op is done for, for history.
+    pub fn acting_plugin(&self) -> Option<PluginId> {
+        self.acting.as_ref().map(|a| a.plugin.clone()).or_else(|| self.principal.acting_plugin.clone())
+    }
+
+    /// The plugins whose hooks led to the current op.
+    pub fn chain(&self) -> Vec<PluginId> {
+        self.acting.as_ref().map(|a| a.chain.clone()).unwrap_or_else(|| self.hook_chain.clone())
+    }
+
+    fn refuse(&self, what: &str, entity: &str) -> WriteError {
+        let who = self.acting.as_ref().map(|a| plugin_name(&a.plugin));
+        match who {
+            Some(p) => WriteError::Forbidden(format!("The plugin \"{p}\" isn't allowed to {what} {entity} records.")),
+            None => WriteError::Forbidden(format!("A plugin's change here isn't allowed to {what} {entity} records.")),
+        }
+    }
+
+    /// Refuses the op if its plugin may not write `plugin`'s `entity` (4f).
+    pub(crate) fn check_write(&self, plugin: &PluginId, entity: &str) -> Result<(), WriteError> {
+        let ok = self.acting.as_ref().is_none_or(|a| a.can_write(plugin, entity))
+            && self.extra_caps.iter().all(|c| c.can_write(plugin, entity));
+        if ok { Ok(()) } else { Err(self.refuse("change", entity)) }
+    }
+
+    /// Refuses the op if its plugin may not read `plugin`'s `entity`.
+    pub(crate) fn check_read(&self, plugin: &PluginId, entity: &str) -> Result<(), WriteError> {
+        let ok = self.acting.as_ref().is_none_or(|a| a.can_read(plugin, entity))
+            && self.extra_caps.iter().all(|c| c.can_read(plugin, entity));
+        if ok { Ok(()) } else { Err(self.refuse("read", entity)) }
+    }
+
+    /// Refuses new records of, and new links to, a plugin being removed.
+    pub(crate) fn check_not_leaving(&self, plugin: &PluginId) -> Result<(), WriteError> {
+        if registry::is_uninstalling(plugin) {
+            return Err(WriteError::Forbidden(format!(
+                "The plugin \"{}\" is being removed, so nothing new can be added to it.",
+                plugin_name(plugin)
+            )));
+        }
+        Ok(())
+    }
+
+    /// Hands the transaction to plugin code that reads while this context
+    /// is locked (a generator). Take it back with [`WriteCtx::take_back`].
+    pub(crate) fn lend(&mut self) -> Result<(Source, Arc<tokio::sync::Mutex<Option<Txn>>>), WriteError> {
+        if self.poisoned {
+            return Err(WriteError::Poisoned);
+        }
+        let txn = self.txn.take().ok_or(WriteError::Poisoned)?;
+        let shared = Arc::new(tokio::sync::Mutex::new(Some(txn)));
+        Ok((Source::Txn(shared.clone()), shared))
+    }
+
+    pub(crate) async fn take_back(&mut self, shared: Arc<tokio::sync::Mutex<Option<Txn>>>) -> Result<(), WriteError> {
+        self.txn = shared.lock().await.take();
+        if self.txn.is_none() || self.session.is_poisoned() {
+            self.poisoned = true;
+            return Err(WriteError::Poisoned);
+        }
+        Ok(())
+    }
+
     /// Runs a statement that only reads.
+    pub(crate) fn note_history(&mut self, row: BTreeMap<String, PropertyValue>) {
+        self.op_dirty = true;
+        self.history.push(row);
+    }
+
+    pub(crate) fn take_history(&mut self) -> Vec<BTreeMap<String, PropertyValue>> {
+        std::mem::take(&mut self.history)
+    }
+
+    pub(crate) fn forget_history(&mut self, ids: &[ObjId]) {
+        let gone: BTreeSet<String> = ids.iter().map(|i| i.to_string()).collect();
+        self.history.retain(|row| !matches!(row.get("obj"), Some(PropertyValue::String(o)) if gone.contains(o)));
+    }
+
     pub async fn read(&mut self, q: Query) -> Result<QueryResult, WriteError> {
         self.run(q).await
     }
@@ -253,6 +416,30 @@ pub enum WriteError {
     Poisoned,
     #[error("Something went wrong saving this change.")]
     Database(#[source] anyhow::Error),
+    #[error("The plugin \"{plugin}\" stopped working: {message}.")]
+    PluginFailed { plugin: String, message: String },
+    #[error("{message}")]
+    Refused { plugin: String, message: String },
+}
+
+/// A copy of `e`, for passing one error on in two places.
+pub fn copy_error(e: &WriteError) -> WriteError {
+    match e {
+        WriteError::NotFound(m) => WriteError::NotFound(m.clone()),
+        WriteError::Invalid(m) => WriteError::Invalid(m.clone()),
+        WriteError::Conflict { message, current_rev } => WriteError::Conflict { message: message.clone(), current_rev: *current_rev },
+        WriteError::NeedsMigration(m) => WriteError::NeedsMigration(m.clone()),
+        WriteError::Blocked { blockers } => WriteError::Blocked { blockers: blockers.clone() },
+        WriteError::Forbidden(m) => WriteError::Forbidden(m.clone()),
+        WriteError::OutcomeUnknown => WriteError::OutcomeUnknown,
+        WriteError::IdempotencyMismatch => WriteError::IdempotencyMismatch,
+        WriteError::Transient(m) => WriteError::Transient(m.clone()),
+        WriteError::Unavailable => WriteError::Unavailable,
+        WriteError::Poisoned => WriteError::Poisoned,
+        WriteError::Database(e) => WriteError::Database(anyhow::anyhow!("{e:#}")),
+        WriteError::PluginFailed { plugin, message } => WriteError::PluginFailed { plugin: plugin.clone(), message: message.clone() },
+        WriteError::Refused { plugin, message } => WriteError::Refused { plugin: plugin.clone(), message: message.clone() },
+    }
 }
 
 impl WriteError {
@@ -296,6 +483,8 @@ impl WriteError {
             WriteError::Unavailable => "unavailable",
             WriteError::Poisoned => "aborted",
             WriteError::Database(_) => "database",
+            WriteError::PluginFailed { .. } => "plugin_failed",
+            WriteError::Refused { .. } => "refused",
         }
     }
 
@@ -307,6 +496,8 @@ impl WriteError {
             WriteError::Forbidden(_) => 403,
             WriteError::OutcomeUnknown | WriteError::Unavailable | WriteError::Transient(_) => 503,
             WriteError::IdempotencyMismatch => 422,
+            WriteError::Refused { .. } => 400,
+            WriteError::PluginFailed { .. } => 502,
             WriteError::Poisoned | WriteError::Database(_) => 500,
         }
     }
@@ -324,6 +515,9 @@ pub enum WriteOp {
     Delete { id: ObjId, expect_rev: Option<i64> },
     Relink { from: ObjId, to: ObjId },
     Move { child: ObjId, new_owner: ObjId, field: String },
+    /// Migrations only (4c): replaces a record's owned tree with `tree`, as
+    /// it should be under scheme `to`.
+    Rescheme { id: ObjId, to: i64, tree: Json },
 }
 
 /// What an op did: the object it created, patched or deleted (or, for
@@ -335,31 +529,52 @@ pub struct WriteResult {
 
 /// Applies one op inside `ctx`'s transaction.
 pub async fn apply(ctx: &Ctx, op: WriteOp) -> Result<WriteResult, WriteError> {
-    let mut c = ctx.lock().await;
-    if c.poisoned {
+    apply_as(ctx, None, op).await
+}
+
+async fn run_op(c: &mut WriteCtx, op: WriteOp) -> Result<ObjId, WriteError> {
+    match op {
+        WriteOp::Create { plugin, entity, payload } => create::create_root(c, &plugin, &entity, &payload).await,
+        WriteOp::Patch { id, field, expect_rev, patch } => patch::patch(c, id, &field, expect_rev, &patch).await.map(|_| id),
+        WriteOp::Delete { id, expect_rev } => delete::delete(c, id, expect_rev).await.map(|_| id),
+        WriteOp::Relink { from, to } => rewire::relink(c, from, to).await.map(|_| from),
+        WriteOp::Move { child, new_owner, field } => rewire::move_child(c, child, new_owner, &field).await.map(|_| child),
+        WriteOp::Rescheme { id, to, tree } => migrate::rescheme(c, id, to, &tree).await.map(|_| id),
+    }
+}
+
+/// Applies one op as `acting` (a plugin), or as the transaction's user.
+/// Before-hooks may replace the op first; after-hooks see what it did.
+pub async fn apply_as(ctx: &Ctx, acting: Option<Acting>, op: WriteOp) -> Result<WriteResult, WriteError> {
+    if ctx.lock().await.poisoned {
         return Err(WriteError::Poisoned);
     }
-    c.op_dirty = false;
-    let r = match op {
-        WriteOp::Create { plugin, entity, payload } => create::create_root(&mut c, &plugin, &entity, &payload).await,
-        WriteOp::Patch { id, field, expect_rev, patch } => {
-            patch::patch(&mut c, id, &field, expect_rev, &patch).await.map(|_| id)
+    let (op, extra) = crate::plugins::hooks::before(ctx, acting.as_ref(), op).await?;
+    let done = {
+        let mut c = ctx.lock().await;
+        if c.poisoned {
+            return Err(WriteError::Poisoned);
         }
-        WriteOp::Delete { id, expect_rev } => delete::delete(&mut c, id, expect_rev).await.map(|_| id),
-        WriteOp::Relink { from, to } => rewire::relink(&mut c, from, to).await.map(|_| from),
-        WriteOp::Move { child, new_owner, field } => {
-            rewire::move_child(&mut c, child, new_owner, &field).await.map(|_| child)
+        let saved_acting = std::mem::replace(&mut c.acting, acting);
+        let saved_extra = std::mem::replace(&mut c.extra_caps, extra);
+        c.op_dirty = false;
+        c.events.clear();
+        let r = run_op(&mut c, op).await;
+        let events = std::mem::take(&mut c.events);
+        c.next_root_id = None;
+        c.acting = saved_acting;
+        c.extra_caps = saved_extra;
+        if r.is_err() && c.op_dirty {
+            c.poisoned = true;
         }
+        r.map(|id| (id, events))
     };
-    match r {
-        Ok(id) => Ok(WriteResult { id }),
-        Err(e) => {
-            if c.op_dirty {
-                c.poisoned = true;
-            }
-            Err(e)
-        }
+    let (id, events) = done?;
+    if let Err(e) = crate::plugins::hooks::after(ctx, events).await {
+        ctx.lock().await.poisoned = true;
+        return Err(e);
     }
+    Ok(WriteResult { id })
 }
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -431,7 +646,11 @@ where
 }
 
 async fn rollback(ctx: Ctx) {
-    let txn = ctx.lock().await.txn.take();
+    let txn = {
+        let mut c = ctx.lock().await;
+        c.session.clear();
+        c.txn.take()
+    };
     if let Some(txn) = txn {
         let _ = txn.rollback().await;
     }
@@ -443,6 +662,7 @@ async fn rollback(ctx: Ctx) {
 /// deleted after the commit, while their locks are still held (3c). Only
 /// reads happen while the file locks are held (see `blobs`).
 pub async fn commit(ctx: Ctx, idem_record: Option<(idem::Request, idem::Stored)>) -> Result<(), WriteError> {
+    ctx.lock().await.session.clear();
     let ctx = Arc::try_unwrap(ctx).map_err(|_| {
         WriteError::Database(anyhow::anyhow!("commit: the transaction is still in use elsewhere"))
     })?;
@@ -491,11 +711,11 @@ async fn finish(
         .copied()
         .collect();
     nodes::bump_revs(c, &bump).await?;
+    history::flush(c).await?;
 
     let roots: Vec<ObjId> = c.touched_roots.iter().filter(|r| !c.deleted.contains(r)).copied().collect();
-    for root in roots {
-        search::rebuild(c, root).await?;
-    }
+    search::rebuild_many(c, &roots).await?;
+    c.session.clear();
 
     blobs::sync_refs(c).await?;
     if let Some((req, stored)) = idem_record {

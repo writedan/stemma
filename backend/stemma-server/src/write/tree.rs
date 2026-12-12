@@ -89,3 +89,57 @@ pub async fn load(c: &mut WriteCtx, top: ObjId) -> Result<Tree, WriteError> {
     }
     Err(WriteError::Database(anyhow::anyhow!("record {top} is nested too deeply")))
 }
+
+/// Each of `tops` and everything it owns, loaded together a level at a
+/// time, so loading many costs no more statements than loading one. Tops
+/// that no longer exist are left out.
+pub async fn load_many(c: &mut WriteCtx, tops: &[ObjId]) -> Result<HashMap<ObjId, Tree>, WriteError> {
+    let mut trees: HashMap<ObjId, Tree> = HashMap::new();
+    let mut top_of: HashMap<ObjId, ObjId> = HashMap::new();
+    for (id, rec) in super::nodes::read_many(c, tops).await? {
+        top_of.insert(id, id);
+        trees.insert(id, Tree { top: id, nodes: HashMap::from([(id, rec)]), children: HashMap::new() });
+    }
+    let mut frontier: Vec<ObjId> = trees.keys().copied().collect();
+    for _ in 0..MAX_LEVELS {
+        if frontier.is_empty() {
+            return Ok(trees);
+        }
+        let q = query!("MATCH (n:Obj)-[r:HAS_VALUE]->(m:Obj) WHERE n._id IN $ids RETURN n._id AS from, r.name AS field, m")
+            .param("ids", ids_param(&frontier));
+        let rows = c.read(q).await?.rows;
+        let mut owned_cache: HashMap<(ObjId, String), bool> = HashMap::new();
+        let mut next = Vec::new();
+        for row in &rows {
+            let (Some(from), Some(field), Some(RowValue::Node(m))) =
+                (super::nodes::id_col(row, "from"), str_col(row, "field"), row.columns.get("m"))
+            else {
+                continue;
+            };
+            let Some(top) = top_of.get(&from).copied() else { continue };
+            let Some(tree) = trees.get_mut(&top) else { continue };
+            let key = (from, field.clone());
+            let owned = match owned_cache.get(&key) {
+                Some(o) => *o,
+                None => {
+                    let o = tree.nodes[&from].fields()?.iter().any(|f| f.name == field && f.is_owned());
+                    owned_cache.insert(key, o);
+                    o
+                }
+            };
+            if !owned {
+                continue;
+            }
+            let rec = NodeRec::from_node(m)?;
+            if tree.nodes.contains_key(&rec.id) || top_of.contains_key(&rec.id) {
+                continue;
+            }
+            tree.children.entry(from).or_default().push((field, rec.id));
+            top_of.insert(rec.id, top);
+            next.push(rec.id);
+            tree.nodes.insert(rec.id, rec);
+        }
+        frontier = next;
+    }
+    Err(WriteError::Database(anyhow::anyhow!("a record is nested too deeply")))
+}

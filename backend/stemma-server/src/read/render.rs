@@ -173,20 +173,15 @@ fn values_of(p: Option<&PropertyValue>) -> Vec<String> {
     }
 }
 
-/// A record's one-line label: until plugins can summarize their records
-/// (phase 4), its first identifier, or else its `_id`.
-pub fn summary(n: &NodeRec, identifiers: &[String]) -> String {
-    identifiers.first().cloned().unwrap_or_else(|| n.id.to_string())
-}
-
 /// Each record collapsed to `{ _id, _entity, _identifiers, summary }`.
 pub async fn collapse(rc: &mut ReadCtx, nodes: &[&NodeRec]) -> Result<HashMap<ObjId, Json>, WriteError> {
     let idents = identifiers(rc, nodes).await?;
+    let labels = super::summary::summaries(rc, nodes).await?;
     Ok(nodes
         .iter()
         .map(|n| {
             let ids = idents.get(&n.id).cloned().unwrap_or_default();
-            let label = summary(n, &ids);
+            let label = labels.get(&n.id).cloned().unwrap_or_else(|| super::summary::fallback(n, &ids));
             (n.id, json!({ "_id": n.id, "_entity": n.entity, "_identifiers": ids, "summary": label }))
         })
         .collect())
@@ -225,7 +220,11 @@ async fn show_one(rc: &ReadCtx, def: &FieldDef, v: Json) -> Json {
             HostScalar::Blob.format(&given, locale).unwrap_or_else(|_| plain_text(&v))
         }
         Some(h) => h.format(&v, locale).unwrap_or_else(|_| plain_text(&v)),
-        None => plain_text(&v),
+        None => crate::plugins::scalars::format(&rc.session, &def.target, std::slice::from_ref(&v), locale)
+            .await
+            .ok()
+            .and_then(|mut shown| shown.pop().flatten())
+            .unwrap_or_else(|| plain_text(&v)),
     };
     json!({ "value": v, "display": display })
 }

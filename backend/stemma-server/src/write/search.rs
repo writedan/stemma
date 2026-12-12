@@ -17,7 +17,7 @@ use super::nodes::{ids_param, NodeRec};
 use super::tree::{self, Tree};
 use super::{ObjId, WriteCtx, WriteError};
 use crate::scalars::{HostScalar, KeyConfig};
-use crate::schema::{self, FieldTarget};
+use crate::schema::{self, FieldTarget, PluginId};
 use query_builder::query;
 use query_builder::values::PropertyValue;
 use serde_json::Value as Json;
@@ -35,12 +35,27 @@ pub struct Key {
     pub v: String,
     pub vl: Option<String>,
     pub v2: Option<String>,
+    /// The plugin release that made the key, when a plugin's scalar did.
+    pub release: Option<String>,
 }
 
-/// The keys `t`'s top node should have.
-pub fn keys_for(t: &Tree, config: &KeyConfig) -> Result<Vec<Key>, WriteError> {
+/// A value of a plugin's scalar, whose keys the plugin makes.
+#[derive(Debug, Clone)]
+pub struct Pending {
+    pub key: String,
+    pub plugin: PluginId,
+    pub scalar: String,
+    pub scheme: i64,
+    pub value: Json,
+    pub lang: Option<String>,
+}
+
+/// The keys the host can make for `t`'s top node, and the values whose
+/// keys a plugin must make.
+pub fn host_keys_for(t: &Tree, config: &KeyConfig) -> Result<(Vec<Key>, Vec<Pending>), WriteError> {
     let top = &t.nodes[&t.top];
     let mut out = Vec::new();
+    let mut pending = Vec::new();
     for sk in schema::searches(&top.plugin, &top.entity, top.scheme)? {
         let Some((last, init)) = sk.path.split_last() else { continue };
         let mut cur = vec![t.top];
@@ -49,7 +64,52 @@ pub fn keys_for(t: &Tree, config: &KeyConfig) -> Result<Vec<Key>, WriteError> {
         }
         for id in cur {
             let n = &t.nodes[&id];
-            out.extend(leaf_keys(t, n, &sk.name, last, config)?);
+            out.extend(leaf_keys(t, n, &sk.name, last, config, &mut pending)?);
+        }
+    }
+    Ok((out, pending))
+}
+
+/// The keys `t`'s top node should have, apart from those of plugins'
+/// scalars.
+pub fn keys_for(t: &Tree, config: &KeyConfig) -> Result<Vec<Key>, WriteError> {
+    host_keys_for(t, config).map(|(k, _)| k)
+}
+
+/// Turns what a plugin's `index-key-many` returned into keys: one key; two
+/// keys with a language (neutral, language); or two without (a span).
+pub fn plugin_key(name: &str, lang: bool, ks: &[String], release: Option<String>) -> Option<Key> {
+    let k = |v: &String, vl: Option<&String>, v2: Option<&String>| Key {
+        key: name.to_string(),
+        v: v.clone(),
+        vl: vl.cloned(),
+        v2: v2.cloned(),
+        release: release.clone(),
+    };
+    match ks {
+        [v] => Some(k(v, None, None)),
+        [v, vl] if lang => Some(k(v, Some(vl), None)),
+        [v, v2] => Some(k(v, None, Some(v2))),
+        _ => None,
+    }
+}
+
+/// Every key `t`'s top node should have, asking plugins for theirs.
+pub async fn all_keys(t: &Tree, config: &KeyConfig, session: &std::sync::Arc<crate::plugins::runtime::Session>) -> Result<Vec<Key>, WriteError> {
+    let (mut out, pending) = host_keys_for(t, config)?;
+    let mut groups: BTreeMap<(String, String, i64, Option<String>), Vec<&Pending>> = BTreeMap::new();
+    for p in &pending {
+        groups.entry((p.plugin.to_string(), p.scalar.clone(), p.scheme, p.lang.clone())).or_default().push(p);
+    }
+    for ((plugin, scalar, scheme, lang), items) in groups {
+        let plugin = PluginId::new(plugin);
+        let values: Vec<Json> = items.iter().map(|p| p.value.clone()).collect();
+        let keys = crate::plugins::scalars::index_keys(session, &plugin, &scalar, scheme, &values, lang.as_deref()).await?;
+        let release = crate::plugins::scalars::key_release(&plugin, scheme);
+        for (p, ks) in items.iter().zip(keys) {
+            if let Some(k) = plugin_key(&p.key, lang.is_some(), &ks, release.clone()) {
+                out.push(k);
+            }
         }
     }
     Ok(out)
@@ -89,7 +149,7 @@ fn has_choice(t: &Tree, n: &NodeRec, field: &str, variant: &str) -> Result<bool,
     Ok(choices(t, n, field).iter().any(|c| wanted.contains(c)))
 }
 
-fn leaf_keys(t: &Tree, n: &NodeRec, key: &str, hop: &PathHop, config: &KeyConfig) -> Result<Vec<Key>, WriteError> {
+fn leaf_keys(t: &Tree, n: &NodeRec, key: &str, hop: &PathHop, config: &KeyConfig, pending: &mut Vec<Pending>) -> Result<Vec<Key>, WriteError> {
     if let Some(filter) = &hop.filter {
         if !has_choice(t, n, &filter.field, &filter.variant)? {
             return Ok(Vec::new());
@@ -100,20 +160,32 @@ fn leaf_keys(t: &Tree, n: &NodeRec, key: &str, hop: &PathHop, config: &KeyConfig
     match &def.target {
         FieldTarget::Type { .. } => {
             for c in choices(t, n, &hop.field) {
-                out.push(Key { key: key.to_string(), v: c, vl: None, v2: None });
+                out.push(Key { key: key.to_string(), v: c, vl: None, v2: None, release: None });
             }
         }
-        FieldTarget::Scalar { .. } => {
-            let Some(h) = def.target.host_scalar() else { return Ok(out) };
+        FieldTarget::Scalar { plugin, name, version, .. } => {
             let lang = match n.props.get("lang") {
                 Some(PropertyValue::String(l)) if n.fields()?.iter().any(|f| f.name == "lang") => Some(l.clone()),
                 _ => None,
+            };
+            let Some(h) = def.target.host_scalar() else {
+                for value in values(n.props.get(&hop.field)) {
+                    pending.push(Pending {
+                        key: key.to_string(),
+                        plugin: plugin.clone(),
+                        scalar: name.clone(),
+                        scheme: *version,
+                        value,
+                        lang: lang.clone(),
+                    });
+                }
+                return Ok(out);
             };
             for v in values(n.props.get(&hop.field)) {
                 let ks = h.index_key(&v, lang.as_deref(), config).unwrap_or_default();
                 match (h, ks.as_slice()) {
                     (HostScalar::Date, [start, end]) => {
-                        out.push(Key { key: key.to_string(), v: start.clone(), vl: None, v2: Some(end.clone()) })
+                        out.push(Key { key: key.to_string(), v: start.clone(), vl: None, v2: Some(end.clone()), release: None })
                     }
                     (HostScalar::Date, _) => {}
                     (_, [neutral, language]) => out.push(Key {
@@ -121,8 +193,9 @@ fn leaf_keys(t: &Tree, n: &NodeRec, key: &str, hop: &PathHop, config: &KeyConfig
                         v: neutral.clone(),
                         vl: Some(language.clone()),
                         v2: None,
+                        release: None,
                     }),
-                    (_, [neutral]) => out.push(Key { key: key.to_string(), v: neutral.clone(), vl: None, v2: None }),
+                    (_, [neutral]) => out.push(Key { key: key.to_string(), v: neutral.clone(), vl: None, v2: None, release: None }),
                     _ => {}
                 }
             }
@@ -148,41 +221,46 @@ fn values(p: Option<&PropertyValue>) -> Vec<Json> {
 
 /// Deletes and recreates `root`'s keys. The root must be locked.
 pub async fn rebuild(c: &mut WriteCtx, root: ObjId) -> Result<(), WriteError> {
-    super::nodes::lock(c, &[root]).await?;
-    let q = query!("MATCH (s:SearchKey)-[:OF]->(n:Obj {_id: $id}) DETACH DELETE s").param("id", root.to_string());
-    c.write(q).await?;
-    let t = match tree::load(c, root).await {
-        Ok(t) => t,
-        Err(WriteError::NotFound(_)) => return Ok(()),
-        Err(e) => return Err(e),
-    };
-    let top = t.nodes[&root].clone();
-    let keys = keys_for(&t, &KeyConfig::from_env())?;
-    if keys.is_empty() {
+    rebuild_many(c, &[root]).await
+}
+
+/// Deletes and recreates the keys of every one of `roots`, with a handful
+/// of statements however many there are.
+pub async fn rebuild_many(c: &mut WriteCtx, roots: &[ObjId]) -> Result<(), WriteError> {
+    if roots.is_empty() {
         return Ok(());
     }
+    super::nodes::lock(c, roots).await?;
+    purge(c, roots).await?;
+    let trees = tree::load_many(c, roots).await?;
+    let config = KeyConfig::from_env();
+    let session = c.session.clone();
     let opt = |v: Option<String>| v.map(PropertyValue::String).unwrap_or(PropertyValue::Null);
-    let rows: Vec<BTreeMap<String, PropertyValue>> = keys
-        .into_iter()
-        .map(|k| {
-            BTreeMap::from([
+    let mut rows: Vec<BTreeMap<String, PropertyValue>> = Vec::new();
+    for root in roots {
+        let Some(t) = trees.get(root) else { continue };
+        let top = &t.nodes[root];
+        for k in all_keys(t, &config, &session).await? {
+            rows.push(BTreeMap::from([
+                ("id".to_string(), PropertyValue::String(root.to_string())),
+                ("plugin".to_string(), PropertyValue::String(top.plugin.to_string())),
+                ("entity".to_string(), PropertyValue::String(top.entity.clone())),
                 ("key".to_string(), PropertyValue::String(k.key)),
                 ("v".to_string(), PropertyValue::String(k.v)),
                 ("vl".to_string(), opt(k.vl)),
                 ("v2".to_string(), opt(k.v2)),
-            ])
-        })
-        .collect();
-    let q = query!(
-        "UNWIND $rows AS row MATCH (n:Obj {_id: $id}) CREATE (:SearchKey {_plugin: $plugin, _entity: $entity, \
-         key: row.key, v: row.v, vl: row.vl, v2: row.v2, release: $release})-[:OF]->(n)"
-    )
-    .param("rows", PropertyValue::MapArray(rows))
-    .param("id", root.to_string())
-    .param("plugin", top.plugin.as_str())
-    .param("entity", top.entity.clone())
-    .param("release", host_release());
-    c.write(q).await?;
+                ("release".to_string(), PropertyValue::String(k.release.unwrap_or_else(host_release))),
+            ]));
+        }
+    }
+    for chunk in rows.chunks(5000) {
+        let q = query!(
+            "UNWIND $rows AS row MATCH (n:Obj {_id: row.id}) CREATE (:SearchKey {_plugin: row.plugin, _entity: row.entity, \
+             key: row.key, v: row.v, vl: row.vl, v2: row.v2, release: row.release})-[:OF]->(n)"
+        )
+        .param("rows", PropertyValue::MapArray(chunk.to_vec()));
+        c.write(q).await?;
+    }
     Ok(())
 }
 
@@ -306,7 +384,7 @@ pub(crate) mod tests {
         let id = load_gedcomx();
         let b = Builder::new("Event", &[("type", s("Birth"))]);
         let keys = keys_for(&b.tree, &KeyConfig::default()).unwrap();
-        assert_eq!(keys, vec![Key { key: "type".into(), v: "Birth".into(), vl: None, v2: None }]);
+        assert_eq!(keys, vec![Key { key: "type".into(), v: "Birth".into(), vl: None, v2: None, release: None }]);
         assert!(schema::searches(&id, "Event", 1).unwrap().iter().any(|k| k.name == "date"));
     }
 

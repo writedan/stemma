@@ -184,7 +184,8 @@ pub struct HistoryParams {
 }
 
 /// `/objects/{id}/{field}`: `PATCH` changes a field. `GET` on `_history`
-/// and `_referrers` reads them (field names never start with `_`).
+/// and `_referrers` reads them, and `POST _migrate` brings the record up to
+/// its plugin's current schema (field names never start with `_`).
 pub async fn object_field_route(
     State(state): State<Arc<AppState>>,
     Path((id, field)): Path<(String, String)>,
@@ -200,6 +201,13 @@ pub async fn object_field_route(
     match (method.clone(), field.as_str()) {
         (Method::GET, "_history") => read::history(&state, id, params.limit, params.cursor).await,
         (Method::GET, "_referrers") => referrers(&state, id).await,
+        (Method::POST, "_migrate") => match crate::jobs::migrations::migrate_record(&state.db, id).await {
+            Ok(()) => {
+                let rev = current_rev(&state, id).await;
+                Json(json!({ "_id": id, "_rev": rev })).into_response()
+            }
+            Err(e) => write_error(e, None),
+        },
         (Method::PATCH, f) if !f.starts_with('_') => patch(&state, id, field, &headers, &body).await,
         _ => method_not_allowed(),
     }

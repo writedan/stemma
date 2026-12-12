@@ -15,6 +15,7 @@ pub mod admin;
 pub mod blobs;
 pub mod convert;
 pub mod install;
+pub mod jobs;
 pub mod plugins;
 pub mod read;
 pub mod scalars;
@@ -31,17 +32,20 @@ pub struct AppState {
 }
 
 /// Gets the database ready to serve: creates the constraints and indexes,
-/// the host's scalars, loads every installed schema into memory, installs
-/// the default plugins the first time the server starts, and rebuilds the
-/// search keys if their settings changed.
+/// the host's scalars, loads every installed schema and plugin release into
+/// memory, installs the default plugins the first time the server starts,
+/// rebuilds the search keys if their settings changed, and picks up any
+/// job the last run left unfinished.
 pub async fn init(graph: &Graph) -> anyhow::Result<()> {
     admin::ensure_schema(graph).await?;
     install::ensure_host_scalars(graph).await?;
     install::load_cache(graph).await?;
+    plugins::lifecycle::load(graph).await?;
     for (id, publication) in plugins::apply_defaults(graph).await? {
         println!("Installed default plugin {id} ({publication:?})");
     }
     admin::reindex_if_needed(graph).await?;
+    jobs::resume_all(graph).await?;
     Ok(())
 }
 
@@ -64,6 +68,16 @@ pub fn router(db: Arc<Graph>) -> Router {
         .route("/schema", any(api::schema::schema_route))
         .route("/schema/{plugin}/{scheme}", any(api::schema::scheme_route))
         .route("/parse", any(api::schema::parse_route))
+        .route("/plugins", any(api::plugins::plugins_route))
+        .route("/plugins/{plugin}", any(api::plugins::plugin_route))
+        .route("/plugins/{plugin}/{action}", any(api::plugins::plugin_action_route))
+        .route("/functions", any(api::functions::list_route))
+        .route("/functions/{plugin}/{name}", any(api::functions::call_route))
+        .route("/imports/{a}", any(api::functions::import_job_route))
+        .route("/imports/{a}/{b}", any(api::functions::import_route))
+        .route("/migrations", any(api::functions::migrations_route))
+        .route("/migrations/jobs/{id}", any(api::functions::migration_job_route))
+        .route("/migrations/{plugin}/{entity}/run", any(api::functions::run_route))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_JSON_BODY))
         .with_state(state)
 }

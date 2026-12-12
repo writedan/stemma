@@ -33,6 +33,7 @@ pub async fn delete(c: &mut WriteCtx, id: ObjId, expect_rev: Option<i64>) -> Res
     if !def.optional && nodes::targets(c, owner, &field).await?.len() <= 1 {
         return Err(WriteError::Invalid(format!("'{field}' is required, so its last entry can't be deleted.")));
     }
+    c.emit_patch(owner, Some(&field), Some(id_json(id)), None, true).await?;
     delete_closure(c, id, Some(owner)).await?;
     history::record(c, Entry::new(owner, Op::Patch).field(&field).old(id_json(id))).await?;
     c.mark_written(owner);
@@ -92,6 +93,9 @@ pub(crate) async fn inbound(
 pub async fn delete_closure(c: &mut WriteCtx, top: ObjId, owner: Option<ObjId>) -> Result<(), WriteError> {
     let t = tree::load(c, top).await?;
     let ids = t.ids();
+    for n in t.nodes.values().filter(|n| n.ty.is_none()) {
+        c.check_write(&n.plugin, &n.entity)?;
+    }
     nodes::lock(c, &ids).await?;
 
     let (first, recs) = inbound(c, &ids, top, owner).await?;
@@ -111,6 +115,12 @@ pub async fn delete_closure(c: &mut WriteCtx, top: ObjId, owner: Option<ObjId>) 
     let mut unlink = Vec::new();
     for i in &second {
         let r = &recs[&i.referrer];
+        if c.purging.as_ref() == Some(&r.plugin) {
+            if i.field.is_some() {
+                unlink.push(i.clone());
+            }
+            continue;
+        }
         let Some(field) = &i.field else {
             blockers.push(Blocker {
                 id: r.id,
@@ -155,6 +165,7 @@ pub async fn delete_closure(c: &mut WriteCtx, top: ObjId, owner: Option<ObjId>) 
     for i in unlink {
         let field = i.field.as_deref().unwrap_or_default();
         nodes::unlink(c, i.referrer, field, i.target).await?;
+        c.emit_patch(i.referrer, Some(field), Some(id_json(i.target)), None, true).await?;
         history::record(c, Entry::new(i.referrer, Op::Patch).field(field).old(id_json(i.target))).await?;
         c.mark_written(i.referrer);
         if let Some(root) = roots.get(&i.referrer) {
@@ -169,6 +180,7 @@ pub async fn delete_closure(c: &mut WriteCtx, top: ObjId, owner: Option<ObjId>) 
             }
         }
     }
+    c.emit_deletes(&t).await?;
     history::purge(c, &ids).await?;
     ident::purge(c, &ids).await?;
     super::search::purge(c, &ids).await?;

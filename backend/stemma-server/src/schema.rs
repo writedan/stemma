@@ -151,6 +151,24 @@ pub fn cache_replace(all: Vec<Published>) {
     }
 }
 
+/// Forgets every scheme of `plugin`, e.g. once it is removed.
+pub fn cache_remove(plugin: &PluginId) {
+    {
+        let mut c = write_cache();
+        c.schemes.retain(|(p, _), _| p != plugin);
+        c.current.remove(plugin);
+    }
+    touch();
+}
+
+/// Every published scheme of `plugin`, oldest first.
+pub fn schemes_of(plugin: &PluginId) -> Vec<Arc<Published>> {
+    let c = read_cache();
+    let mut out: Vec<Arc<Published>> = c.schemes.iter().filter(|((p, _), _)| p == plugin).map(|(_, v)| v.clone()).collect();
+    out.sort_by_key(|p| p.scheme);
+    out
+}
+
 pub fn published(plugin: &PluginId, scheme: i64) -> Result<Arc<Published>> {
     read_cache()
         .schemes
@@ -664,10 +682,58 @@ pub fn check_selection(plugin: &PluginId, entity: &str, ty: Option<&str>, versio
     Ok(())
 }
 
+/// The entities reading `selection` from a node of `entity` touches,
+/// besides the node itself: every field's target, the edge of a `via`
+/// field, and the entities a derived field's path passes through (4f).
+pub fn selection_entities(plugin: &PluginId, entity: &str, ty: Option<&str>, version: i64, selection: &Selection) -> Result<Vec<(PluginId, String)>> {
+    let fields = node_fields(plugin, entity, ty, version)?;
+    let mut out = Vec::new();
+    for item in selection {
+        let name = item.field_name();
+        let def = fields.iter().find(|f| f.name == name).ok_or_else(|| anyhow!("A {entity} has no field called '{name}'."))?;
+        if let Some(path) = &def.derived {
+            for hop in path {
+                if let Some((e, _)) = hop.strip_prefix('^').and_then(|h| h.split_once('.')) {
+                    out.push((plugin.clone(), e.to_string()));
+                }
+            }
+        }
+        if let Some(FieldTarget::Entity { plugin: ep, name: en, version: ev }) = &def.edge {
+            out.push((ep.clone(), en.clone()));
+            if let SelectionItem::Via(v) = item {
+                out.extend(selection_entities(ep, en, None, *ev, &v.edge)?);
+            }
+        }
+        if let FieldTarget::Entity { plugin: tp, name: tn, version: tv } = &def.target {
+            out.push((tp.clone(), tn.clone()));
+            let sub = match item {
+                SelectionItem::Ref(r) => Some(&r.select),
+                SelectionItem::Via(v) => Some(&v.select),
+                SelectionItem::Leaf(_) => None,
+            };
+            if let Some(sub) = sub {
+                out.extend(selection_entities(tp, tn, None, *tv, sub)?);
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::write::search::tests::load_gedcomx;
+
+    #[test]
+    fn selections_name_what_they_touch() {
+        let gx = load_gedcomx();
+        let sel: Selection = serde_json::from_value(serde_json::json!([{ "field": "names", "select": ["nameForms"] }, "facts"])).unwrap();
+        let touched: Vec<String> = selection_entities(&gx, "Person", None, 1, &sel).unwrap().into_iter().map(|(_, e)| e).collect();
+        assert!(touched.contains(&"Name".to_string()) && touched.contains(&"NameForm".to_string()) && touched.contains(&"Fact".to_string()), "{touched:?}");
+        assert!(selection_entities(&gx, "Person", None, 1, &Vec::new()).unwrap().is_empty());
+    }
 
     fn sel(v: serde_json::Value) -> Selection {
         serde_json::from_value(v).unwrap()

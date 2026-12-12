@@ -109,7 +109,7 @@ pub async fn unused(c: &mut WriteCtx) -> Result<Vec<Hash>, WriteError> {
         return Ok(Vec::new());
     }
     let q = query!(
-        "UNWIND $hs AS h OPTIONAL MATCH (b:BlobRef {hash: h})-[:USED_BY]->(n:Obj) WITH h, count(n) AS uses \
+        "UNWIND $hs AS h OPTIONAL MATCH (b:BlobRef {hash: h})-[:USED_BY]->(n) WITH h, count(n) AS uses \
          WHERE uses = 0 RETURN h AS hash"
     )
     .param("hs", PropertyValue::StringArray(dropped));

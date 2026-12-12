@@ -4,102 +4,42 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! Plugins as directories, and the default plugins (phase 1f).
+//! Plugins (phase 4): packages, the plugin lifecycle, the WASM runtime,
+//! hooks and functions.
 //!
-//! Until packages and the WASM runtime arrive (phase 4), a plugin is a
-//! directory holding `manifest.toml`, `schema.scheme` and `views.json`.
 //! No plugin is privileged: GEDCOM-X is simply the usual default, named in
-//! `STEMMA_DEFAULT_PLUGINS` (a comma-separated list of plugin directories).
-//! Defaults are installed once, on the first start against an empty
-//! database, and are approved automatically (D42). After that, a
-//! `defaults_applied` flag stops them being installed again, so removing a
-//! default plugin later sticks.
+//! `STEMMA_DEFAULT_PLUGINS` (a comma-separated list of plugin directories
+//! or `.stemma` packages). Defaults are installed once, on the first start
+//! against an empty database, and are approved automatically (D42). After
+//! that, a `defaults_applied` flag stops them being installed again, so
+//! removing a default plugin later sticks.
 //!
 //! This module writes plugin bookkeeping (`:PluginRelease`, the flag)
 //! directly, as the plugin lifecycle is one of the modules allowed to.
 
+pub mod caps;
+pub mod functions;
+pub mod hooks;
+pub mod lifecycle;
+pub mod manifest;
+pub mod package;
+pub mod registry;
+pub mod runtime;
+pub mod scalars;
 pub mod views;
 
-use crate::install::{self, Publication};
+pub use manifest::{Dependency, Manifest};
+
+use crate::install::Publication;
 use crate::schema::PluginId;
 use anyhow::{anyhow, bail, Context, Result};
 use neo4rs::Graph;
 use query_builder::neo4rs::execute;
 use query_builder::query;
 use query_builder::values::PropertyValue;
-use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use stemma_scheme::Schema;
-
-/// A dependency as the manifest declares it: `alias = { id = "...",
-/// version = "^1" }`. It must match the schema's `use alias = "id" ^1;`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub struct Dependency {
-    pub id: String,
-    pub version: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct Manifest {
-    pub id: String,
-    pub alias: String,
-    pub version: String,
-    pub ir_version: u32,
-    #[serde(default)]
-    pub dependencies: BTreeMap<String, Dependency>,
-}
-
-impl Manifest {
-    pub fn parse(text: &str) -> Result<Manifest> {
-        let m: Manifest = toml::from_str(text).context("manifest.toml can't be read")?;
-        if m.id.trim().is_empty() {
-            bail!("the manifest's `id` is empty");
-        }
-        if m.id == crate::scalars::HOST_PLUGIN || m.id.starts_with("local:") {
-            bail!("`{}` is reserved and can't be a plugin's ID", m.id);
-        }
-        semver::Version::parse(&m.version).with_context(|| format!("`{}` isn't a valid version", m.version))?;
-        if m.ir_version != stemma_scheme::IR_VERSION {
-            bail!("the plugin is written for schema version {}, but this server understands version {}", m.ir_version, stemma_scheme::IR_VERSION);
-        }
-        for (alias, d) in &m.dependencies {
-            semver::VersionReq::parse(&d.version)
-                .with_context(|| format!("dependency `{alias}`'s version `{}` isn't a valid range", d.version))?;
-        }
-        Ok(m)
-    }
-
-    /// The manifest's `[dependencies]` must say exactly what the schema's
-    /// `use` headers say.
-    pub fn check_dependencies(&self, schema: &Schema) -> Result<()> {
-        let declared: BTreeSet<(String, String, String)> = self
-            .dependencies
-            .iter()
-            .map(|(a, d)| (a.clone(), d.id.clone(), d.version.clone()))
-            .collect();
-        let used: BTreeSet<(String, String, String)> = schema
-            .uses
-            .iter()
-            .map(|u| (u.alias.clone(), u.plugin.clone(), u.range.clone()))
-            .collect();
-        if declared == used {
-            return Ok(());
-        }
-        let show = |s: &BTreeSet<(String, String, String)>| {
-            if s.is_empty() {
-                "nothing".to_string()
-            } else {
-                s.iter().map(|(a, i, v)| format!("{a} = \"{i}\" {v}")).collect::<Vec<_>>().join(", ")
-            }
-        };
-        Err(anyhow!(
-            "the manifest's [dependencies] ({}) don't match the schema's `use` lines ({})",
-            show(&declared),
-            show(&used)
-        ))
-    }
-}
 
 /// A plugin directory, read and parsed.
 #[derive(Debug, Clone)]
@@ -170,26 +110,13 @@ pub fn install_order(mut dirs: Vec<PluginDir>) -> Result<Vec<PluginDir>> {
     Ok(ordered)
 }
 
-/// Publishes a plugin directory's schema, checks its views against it, and
-/// records it as an active, approved release.
+/// Installs a plugin directory as an approved release, as a default
+/// plugin is (D42).
 pub async fn install_dir(graph: &Graph, dir: &PluginDir) -> Result<Publication> {
     let id = dir.id();
-    let publication = install::publish(graph, &id, &dir.schema, &dir.manifest.version)
-        .await
-        .with_context(|| format!("couldn't install '{id}'"))?;
-    views::check(&dir.views, &id, &[publication.scheme()]).with_context(|| format!("couldn't install '{id}'"))?;
-    let q = query!(
-        "MERGE (r:PluginRelease {id: $id, version: $version}) \
-         SET r.state = 'active', r.approved = true, r.alias = $alias, r.schemes = $schemes, r.views = $views"
-    )
-    .param("id", id.as_str())
-    .param("version", dir.manifest.version.clone())
-    .param("alias", dir.manifest.alias.clone())
-    .param("schemes", PropertyValue::IntegerArray(vec![publication.scheme()]))
-    .param("views", serde_json::to_string(&dir.views)?);
-    execute(graph, &q).await.with_context(|| format!("couldn't record the release of '{id}'"))?;
-    crate::schema::touch();
-    Ok(publication)
+    let bytes = package::pack_dir(&dir.path).with_context(|| format!("couldn't pack '{id}'"))?;
+    let done = lifecycle::install(graph, bytes, true).await.map_err(|e| anyhow!("couldn't install '{id}': {e}"))?;
+    done.publication().ok_or_else(|| anyhow!("'{id}' was installed but not activated"))
 }
 
 async fn defaults_applied(graph: &Graph) -> Result<bool> {
@@ -204,11 +131,27 @@ pub async fn apply_defaults(graph: &Graph) -> Result<Vec<(PluginId, Publication)
     }
     let mut dirs = Vec::new();
     for path in default_plugin_paths() {
-        dirs.push(load_dir(&path)?);
+        if path.is_file() {
+            let bytes = std::fs::read(&path).with_context(|| format!("couldn't read {}", path.display()))?;
+            let pkg = package::read(&bytes).with_context(|| format!("the package {}", path.display()))?;
+            dirs.push(PluginDir { path: path.clone(), manifest: pkg.manifest, schema: pkg.schema, views: pkg.views });
+        } else {
+            dirs.push(load_dir(&path)?);
+        }
     }
     let mut done = Vec::new();
     for dir in install_order(dirs)? {
-        let publication = install_dir(graph, &dir).await?;
+        let publication = if dir.path.is_file() {
+            let bytes = std::fs::read(&dir.path)?;
+            let id = dir.id();
+            lifecycle::install(graph, bytes, true)
+                .await
+                .map_err(|e| anyhow!("couldn't install '{id}': {e}"))?
+                .publication()
+                .ok_or_else(|| anyhow!("'{id}' was installed but not activated"))?
+        } else {
+            install_dir(graph, &dir).await?
+        };
         done.push((dir.id(), publication));
     }
     execute(

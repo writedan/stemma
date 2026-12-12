@@ -194,6 +194,7 @@ pub async fn lock_root(c: &mut WriteCtx, id: ObjId) -> Result<RootPath, WriteErr
     if again != first {
         return Err(WriteError::reverify());
     }
+    c.note_path(id, again.owners.clone());
     Ok(again)
 }
 

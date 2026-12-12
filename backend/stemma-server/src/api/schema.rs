@@ -13,7 +13,8 @@
 //! * `GET /schema/{plugin}/{scheme}`: one local scheme, with its `source`,
 //!   `hash` and `pins` (D45).
 //! * `POST /parse` with `{ plugin, scalar, input, scheme?, locale? }`: turns
-//!   what a person typed into the value to store, or says what is wrong.
+//!   what a person typed into the value to store, or says what is wrong. A
+//!   plugin's own scalar is read by the plugin (4b).
 
 use crate::api::{error_response, method_not_allowed};
 use crate::scalars::{HostScalar, HOST_PLUGIN};
@@ -107,7 +108,29 @@ async fn build(state: &AppState, locale: &str) -> anyhow::Result<Json_> {
         entry["views"] = r.map(|r| r.views["views"].clone()).unwrap_or(json!([]));
         plugins.push(entry);
     }
-    Ok(json!({ "locale": locale, "plugins": plugins, "scalars": host_scalars(locale) }))
+    let mut scalars = host_scalars(locale);
+    scalars.extend(plugin_scalars(locale).await);
+    Ok(json!({ "locale": locale, "plugins": plugins, "scalars": scalars }))
+}
+
+/// Every scalar the installed plugins declare, with what to type for it.
+async fn plugin_scalars(locale: &str) -> Vec<Json_> {
+    let session = crate::plugins::runtime::Session::new();
+    let mut out = Vec::new();
+    for p in schema::installed_current() {
+        for sc in &p.ir.scalars {
+            let hint = crate::plugins::scalars::input_hint(&session, &p.plugin, p.scheme, &sc.name, locale).await.ok();
+            out.push(json!({
+                "name": format!("{}::{}", p.plugin, sc.name),
+                "plugin": p.plugin,
+                "scheme": p.scheme,
+                "display": sc.display.clone().unwrap_or_else(|| sc.name.clone()),
+                "description": sc.description,
+                "inputHint": hint,
+            }));
+        }
+    }
+    out
 }
 
 /// `GET /schema?locale=`.
@@ -173,10 +196,22 @@ pub async fn parse_route(method: Method, body: axum::body::Bytes) -> Response {
             .map(|cur| req.scheme.unwrap_or(cur))
             .and_then(|s| schema::published(&req.plugin, s).ok())
             .is_some_and(|p| p.ir.scalars.iter().any(|s| s.name == req.scalar));
-        return if declared {
-            error_response(StatusCode::BAD_REQUEST, "not_supported", "This kind of value can't be typed in yet.")
-        } else {
-            error_response(StatusCode::NOT_FOUND, "not_found", format!("'{}' has no kind of value called '{}'.", req.plugin, req.scalar))
+        if !declared {
+            return error_response(StatusCode::NOT_FOUND, "not_found", format!("'{}' has no kind of value called '{}'.", req.plugin, req.scalar));
+        }
+        let scheme = req.scheme.or_else(|| schema::current_version(&req.plugin).ok()).unwrap_or(1);
+        let session = crate::plugins::runtime::Session::new();
+        let target = schema::FieldTarget::Scalar { plugin: req.plugin.clone(), name: req.scalar.clone(), version: scheme, format: String::new() };
+        return match crate::plugins::scalars::parse(&session, &target, &req.input, locale).await {
+            Ok(Ok(value)) => {
+                let display = crate::plugins::scalars::format(&session, &target, std::slice::from_ref(&value), locale)
+                    .await
+                    .ok()
+                    .and_then(|mut d| d.pop().flatten());
+                Json(json!({ "value": value, "display": display })).into_response()
+            }
+            Ok(Err(e)) => unparseable(e),
+            Err(e) => crate::api::write_error(e, None),
         };
     }
     let Some(h) = HostScalar::from_name(&req.scalar) else {
@@ -187,14 +222,16 @@ pub async fn parse_route(method: Method, body: axum::body::Bytes) -> Response {
             let display = h.format(&value, locale).ok();
             Json(json!({ "value": value, "display": display })).into_response()
         }
-        Err(e) => {
-            let mut body = json!({ "code": "unparseable", "message": e.message });
-            if let Some((a, b)) = e.span {
-                body["span"] = json!([a, b]);
-            }
-            (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": body }))).into_response()
-        }
+        Err(e) => unparseable(e),
     }
+}
+
+fn unparseable(e: crate::scalars::ParseError) -> Response {
+    let mut body = json!({ "code": "unparseable", "message": e.message });
+    if let Some((a, b)) = e.span {
+        body["span"] = json!([a, b]);
+    }
+    (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({ "error": body }))).into_response()
 }
 
 #[cfg(test)]

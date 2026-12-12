@@ -120,6 +120,7 @@ pub async fn relink(c: &mut WriteCtx, from: ObjId, to: ObjId) -> Result<(), Writ
                 if !now.contains(&to) {
                     nodes::link(c, r.id, field, to).await?;
                 }
+                c.emit_patch(r.id, Some(field), Some(id_json(from)), Some(id_json(to)), true).await?;
                 history::record(c, Entry::new(r.id, Op::Relink).field(field).old(id_json(from)).new_value(id_json(to))).await?;
             }
             None => {
@@ -128,6 +129,7 @@ pub async fn relink(c: &mut WriteCtx, from: ObjId, to: ObjId) -> Result<(), Writ
                     .param("n", from.to_string());
                 c.write(q).await?;
                 nodes::link_target(c, r.id, to).await?;
+                c.emit_patch(r.id, None, Some(id_json(from)), Some(id_json(to)), true).await?;
                 history::record(c, Entry::new(r.id, Op::Relink).old(id_json(from)).new_value(id_json(to))).await?;
             }
         }
@@ -193,6 +195,8 @@ pub async fn move_child(c: &mut WriteCtx, child: ObjId, new_owner: ObjId, field:
 
     nodes::unlink(c, old_owner, &old_field, child).await?;
     nodes::link(c, new_owner, field, child).await?;
+    c.emit_patch(old_owner, Some(&old_field), Some(id_json(child)), None, true).await?;
+    c.emit_patch(new_owner, Some(field), None, Some(id_json(child)), true).await?;
 
     for i in &found {
         let Some(f) = &i.field else { continue };

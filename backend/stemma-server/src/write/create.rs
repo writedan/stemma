@@ -27,7 +27,9 @@ use crate::schema::{self, FieldDef, FieldTarget, PluginId, WithinRef};
 use query_builder::values::PropertyValue;
 use query_builder::{query, quote_name};
 use serde_json::{json, Map, Value as Json};
+use crate::plugins::runtime::Session;
 use std::borrow::Cow;
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// Creates a new top-level record of `plugin`'s `entity`, at the plugin's
@@ -42,7 +44,10 @@ pub async fn create_root(c: &mut WriteCtx, plugin: &PluginId, entity: &str, payl
             "A {entity} can't be created on its own. Add it to the record it belongs to instead."
         )));
     }
-    let id = create_node(c, plugin, entity, None, scheme, payload, true).await?;
+    let saved = std::mem::take(&mut c.ancestry);
+    let made = create_node(c, plugin, entity, None, scheme, payload, true).await;
+    c.ancestry = saved;
+    let id = made?;
     ident::sync(c, id).await?;
     history::record(c, Entry::new(id, Op::Create)).await?;
     c.touched_roots.insert(id);
@@ -68,12 +73,16 @@ pub(crate) fn create_node<'a>(
             _ => return Err(WriteError::Invalid(format!("The details for a {label} should be a set of fields."))),
         };
         check_keys(label, &fields, obj)?;
+        if ty.is_none() {
+            c.check_write(plugin, label)?;
+            c.check_not_leaving(plugin)?;
+        }
 
         let mut props: Vec<(String, PropertyValue)> = Vec::new();
         let mut later: Vec<(&FieldDef, Cow<'_, Json>)> = Vec::new();
         for f in fields.iter().filter(|f| f.derived.is_none()) {
             if f.is_scalar() {
-                if let Some(v) = scalar_for_create(c, f, obj.get(&f.name))? {
+                if let Some(v) = scalar_for_create(c, plugin, label, f, obj.get(&f.name)).await? {
                     props.push((f.name.clone(), v));
                 }
                 continue;
@@ -102,10 +111,21 @@ pub(crate) fn create_node<'a>(
         }
 
         let holds_files = props.iter().any(|(k, _)| fields.iter().any(|f| &f.name == k && is_blob_field(f)));
+        let shown: std::collections::HashMap<String, PropertyValue> = props.iter().cloned().collect();
         let id = insert(c, plugin, label, ty, scheme, root, props).await?;
         if holds_files {
             c.blob_nodes.insert(id);
         }
+        c.emit_create(&NodeRec {
+            id,
+            rev: 1,
+            plugin: plugin.clone(),
+            entity: label.to_string(),
+            ty: ty.map(str::to_string),
+            scheme,
+            root,
+            props: shown,
+        });
 
         let (plain, within): (Vec<_>, Vec<_>) = later.into_iter().partition(|(f, _)| f.within.is_none());
         for (f, value) in plain.iter().chain(within.iter()) {
@@ -121,6 +141,22 @@ pub(crate) fn create_node<'a>(
 /// field calls for and linking what a ref field names. Returns the `_id`
 /// of the node now in the field (the edge entity, for `via`).
 pub(crate) async fn add_item(c: &mut WriteCtx, owner: ObjId, f: &FieldDef, item: &Json) -> Result<ObjId, WriteError> {
+    let owners = match c.paths.get(&owner) {
+        Some(p) => p.clone(),
+        None => nodes::path_to_root(c, owner).await?.owners,
+    };
+    let saved = std::mem::replace(&mut c.ancestry, owners);
+    c.ancestry.push((owner, f.name.clone()));
+    let r = add_item_inner(c, owner, f, item).await;
+    c.ancestry = saved;
+    let added = r?;
+    if f.is_owned() {
+        c.emit_patch(owner, Some(&f.name), None, Some(history::id_json(added)), true).await?;
+    }
+    Ok(added)
+}
+
+async fn add_item_inner(c: &mut WriteCtx, owner: ObjId, f: &FieldDef, item: &Json) -> Result<ObjId, WriteError> {
     match &f.target {
         FieldTarget::Scalar { .. } => Err(WriteError::Invalid(format!("'{}' holds plain values.", f.name))),
         FieldTarget::Type { plugin, name, version } => {
@@ -215,6 +251,8 @@ pub(crate) async fn resolve_existing(c: &mut WriteCtx, plugin: &PluginId, entity
         e => e,
     })?;
     check_kind(&rec, plugin, entity)?;
+    c.check_read(&rec.plugin, &rec.entity)?;
+    c.check_not_leaving(&rec.plugin)?;
     Ok(id)
 }
 
@@ -262,11 +300,11 @@ fn check_keys(label: &str, fields: &[FieldDef], obj: &Map<String, Json>) -> Resu
 }
 
 /// What to store for a scalar field on create, if anything.
-fn scalar_for_create(c: &mut WriteCtx, f: &FieldDef, v: Option<&Json>) -> Result<Option<PropertyValue>, WriteError> {
+async fn scalar_for_create(c: &mut WriteCtx, plugin: &PluginId, entity: &str, f: &FieldDef, v: Option<&Json>) -> Result<Option<PropertyValue>, WriteError> {
     match v {
         Some(Json::Null) | None => {
             if let Some(g) = &f.generate {
-                return run_generator(g).map(Some);
+                return generate(c, plugin, entity, f, g).await.map(Some);
             }
             if f.optional || f.many {
                 return Ok(None);
@@ -274,11 +312,31 @@ fn scalar_for_create(c: &mut WriteCtx, f: &FieldDef, v: Option<&Json>) -> Result
             Err(WriteError::Invalid(format!("'{}' is required.", f.name)))
         }
         Some(v) => {
-            let p = scalar_value(f, v)?;
+            let p = scalar_value(&c.session.clone(), f, v).await?;
             note_blobs(c, f, &p, true);
             Ok(Some(p))
         }
     }
+}
+
+/// Runs a field's generator: the host's, or one its plugin provides (4h).
+/// A plugin generator reads through this transaction.
+async fn generate(c: &mut WriteCtx, plugin: &PluginId, entity: &str, f: &FieldDef, name: &str) -> Result<PropertyValue, WriteError> {
+    if crate::plugins::manifest::HOST_GENERATORS.contains(&name) {
+        return run_generator(name);
+    }
+    let release = crate::plugins::registry::head(plugin)
+        .filter(|r| r.manifest.generators.iter().any(|g| g == name))
+        .ok_or_else(|| WriteError::Invalid(format!("There is no way to make up a value called '{name}'.")))?;
+    let args = json!({ "plugin": plugin.as_str(), "entity": entity, "field": f.name }).to_string();
+    let session = c.session.clone();
+    let (src, shared) = c.lend()?;
+    let made = crate::plugins::runtime::calls::generate(&release, &session, crate::plugins::runtime::Access::Read(src), name, args).await;
+    c.take_back(shared).await?;
+    let text = made?;
+    let v: Json = serde_json::from_str(&text)
+        .map_err(|_| WriteError::Invalid(format!("The plugin \"{}\" made up a value that isn't valid.", release.name())))?;
+    scalar_value(&session, f, &v).await
 }
 
 pub(crate) fn is_blob_field(f: &FieldDef) -> bool {
@@ -306,18 +364,21 @@ pub(crate) fn note_blobs(c: &mut WriteCtx, f: &FieldDef, p: &PropertyValue, adde
 }
 
 /// Checks and converts a scalar field's value (a list, for a list field).
-pub(crate) fn scalar_value(f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteError> {
+pub(crate) async fn scalar_value(session: &Arc<Session>, f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteError> {
     if f.many {
         let items = v
             .as_array()
             .ok_or_else(|| WriteError::Invalid(format!("'{}' should be a list.", f.name)))?;
-        let converted = items.iter().map(|i| one_scalar(f, i)).collect::<Result<Vec<_>, _>>()?;
+        let mut converted = Vec::with_capacity(items.len());
+        for i in items {
+            converted.push(one_scalar(session, f, i).await?);
+        }
         return list_property(&f.name, converted);
     }
-    one_scalar(f, v)
+    one_scalar(session, f, v).await
 }
 
-pub(crate) fn one_scalar(f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteError> {
+pub(crate) async fn one_scalar(session: &Arc<Session>, f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteError> {
     let bad = |m: String| WriteError::Invalid(format!("'{}': {m}", f.name));
     match (f.target.host_scalar(), v.get("$input").and_then(Json::as_str)) {
         (Some(h), Some(input)) => {
@@ -325,8 +386,20 @@ pub(crate) fn one_scalar(f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteE
             h.to_property(&parsed).map_err(|e| bad(e.message))
         }
         (Some(h), None) => h.to_property(v).map_err(|e| bad(e.message)),
-        (None, Some(_)) => Err(bad("this kind of value can't be typed in yet.".into())),
+        (None, Some(input)) => {
+            let parsed = crate::plugins::scalars::parse(session, &f.target, input, "en").await?.map_err(|e| bad(e.message))?;
+            plain_property(&parsed).map_err(bad)
+        }
         (None, None) => plain_property(v).map_err(bad),
+    }
+}
+
+/// Checks a value outside a transaction, as a create would.
+pub fn check_scalar(f: &FieldDef, v: &Json) -> Result<PropertyValue, WriteError> {
+    let bad = |m: String| WriteError::Invalid(format!("'{}': {m}", f.name));
+    match f.target.host_scalar() {
+        Some(h) => h.to_property(v).map_err(|e| bad(e.message)),
+        None => plain_property(v).map_err(bad),
     }
 }
 
@@ -460,7 +533,10 @@ async fn insert(
     root: bool,
     props: Vec<(String, PropertyValue)>,
 ) -> Result<ObjId, WriteError> {
-    let id = Uuid::now_v7();
+    let id = match root {
+        true => c.next_root_id.take().unwrap_or_else(Uuid::now_v7),
+        false => Uuid::now_v7(),
+    };
     let names: Vec<String> = props.iter().map(|(k, _)| k.clone()).collect();
     let cy = insert_cypher(plugin, label, &names, ty.is_some(), root, c.import.is_some());
     let mut q = query!(cy)
@@ -520,33 +596,35 @@ mod tests {
         let date = host_field("date", "date", false);
         let site = host_field("site", "uri", false);
         let n = host_field("n", "int", false);
-        assert_eq!(scalar_value(&date, &json!("A+1855")).unwrap(), PropertyValue::String("A+1855".into()));
+        assert_eq!(check_scalar(&date, &json!("A+1855")).unwrap(), PropertyValue::String("A+1855".into()));
         assert_eq!(
-            scalar_value(&site, &json!("HTTPS://Example.com")).unwrap(),
+            check_scalar(&site, &json!("HTTPS://Example.com")).unwrap(),
             PropertyValue::String("https://example.com".into())
         );
-        assert_eq!(scalar_value(&n, &json!(3)).unwrap(), PropertyValue::Integer(3));
-        assert!(scalar_value(&date, &json!("21 March 1900")).is_err());
-        assert!(scalar_value(&site, &json!("example.com")).is_err());
-        assert!(scalar_value(&n, &json!("3")).is_err());
+        assert_eq!(check_scalar(&n, &json!(3)).unwrap(), PropertyValue::Integer(3));
+        assert!(check_scalar(&date, &json!("21 March 1900")).is_err());
+        assert!(check_scalar(&site, &json!("example.com")).is_err());
+        assert!(check_scalar(&n, &json!("3")).is_err());
     }
 
-    #[test]
-    fn typed_input_is_parsed() {
+    #[tokio::test]
+    async fn typed_input_is_parsed() {
+        let s = Session::new();
         let date = host_field("date", "date", false);
-        let PropertyValue::String(s) = scalar_value(&date, &json!({ "$input": "about 1855" })).unwrap() else { panic!() };
-        assert!(s.starts_with('A'), "{s}");
-        assert!(scalar_value(&date, &json!({ "$input": "next Tuesday-ish" })).is_err());
+        let PropertyValue::String(v) = scalar_value(&s, &date, &json!({ "$input": "about 1855" })).await.unwrap() else { panic!() };
+        assert!(v.starts_with('A'), "{v}");
+        assert!(scalar_value(&s, &date, &json!({ "$input": "next Tuesday-ish" })).await.is_err());
     }
 
-    #[test]
-    fn list_fields_store_lists() {
+    #[tokio::test]
+    async fn list_fields_store_lists() {
+        let s = Session::new();
         let emails = host_field("emails", "uri", true);
         assert_eq!(
-            scalar_value(&emails, &json!(["mailto:a@b.c", "MAILTO:d@e.f"])).unwrap(),
+            scalar_value(&s, &emails, &json!(["mailto:a@b.c", "MAILTO:d@e.f"])).await.unwrap(),
             PropertyValue::StringArray(vec!["mailto:a@b.c".into(), "mailto:d@e.f".into()])
         );
-        assert!(scalar_value(&emails, &json!("mailto:a@b.c")).is_err());
+        assert!(scalar_value(&s, &emails, &json!("mailto:a@b.c")).await.is_err());
     }
 
     #[test]

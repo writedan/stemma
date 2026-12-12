@@ -89,7 +89,7 @@ fn full_texts(person: &Value) -> Vec<String> {
 
 const SCHEMA_NODES: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger)";
 const BOOKKEEPING: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger \
-                           OR n:Scheme OR n:PluginRelease OR n:StemmaState OR n:Change OR n:IdentKey OR n:SearchKey)";
+                           OR n:Scheme OR n:PluginRelease OR n:StemmaState OR n:Change OR n:IdentKey OR n:SearchKey OR n:BlobRef OR n:Job)";
 
 #[tokio::test]
 #[ignore = "needs Neo4j 5 (backend/docker-compose.yml); run with --ignored"]

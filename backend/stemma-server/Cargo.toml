@@ -32,6 +32,10 @@ thiserror = "2"
 sha2 = "0.10"
 tokio-util = { version = "0.7", features = ["io"] }
 base64 = "0.22"
+wasmtime = { version = "51", default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std", "parallel-compilation"] }
+wasmtime-wasi = "51"
+rand_core = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

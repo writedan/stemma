@@ -33,7 +33,8 @@
 //!
 //! The response is `{ items: [ { _id, summary, ...selected } ], next }`.
 
-use super::render::{self, identifiers, summary};
+use super::render;
+use super::summary::summaries;
 use super::ReadCtx;
 use crate::scalars::{HostScalar, KeyConfig};
 use crate::schema::{self, FieldTarget, PluginId, Selection};
@@ -76,8 +77,62 @@ pub struct Request {
 pub enum KeyKind {
     Host(HostScalar),
     Choice { plugin: PluginId, name: String, version: i64 },
-    /// A plugin's own scalar: no keys until plugins can make them (N29).
-    Plugin,
+    /// A plugin's own scalar, whose keys the plugin makes.
+    Plugin { plugin: PluginId, name: String, version: i64 },
+}
+
+/// The keys a plugin made for the values a filter compares with, by
+/// `(key, value as JSON, lang)`.
+pub type PluginValues = std::collections::HashMap<(String, String, Option<String>), Vec<String>>;
+
+fn filter_values<'a>(j: &'a Json, out: &mut Vec<(&'a str, &'a Json, Option<&'a str>)>) {
+    let Some(obj) = j.as_object() else { return };
+    for word in ["and", "or"] {
+        if let Some(Json::Array(parts)) = obj.get(word) {
+            for p in parts {
+                filter_values(p, out);
+            }
+        }
+    }
+    if let Some(inner) = obj.get("not") {
+        filter_values(inner, out);
+    }
+    let Some(key) = obj.get("key").and_then(Json::as_str) else { return };
+    let lang = obj.get("lang").and_then(Json::as_str);
+    for t in ["eq", "prefix"] {
+        if let Some(v) = obj.get(t) {
+            out.push((key, v, lang));
+        }
+    }
+    if let Some(Json::Object(o)) = obj.get("overlaps") {
+        for end in ["from", "to"] {
+            if let Some(v) = o.get(end).filter(|v| !v.is_null()) {
+                out.push((key, v, None));
+            }
+        }
+    }
+}
+
+/// Asks plugins for the keys of every value `filter` compares with a
+/// plugin's scalar. Typed input is read by the plugin first.
+pub async fn plugin_values(filter: Option<&Json>, keys: &[(String, KeyKind)], session: &std::sync::Arc<crate::plugins::runtime::Session>) -> Result<PluginValues, WriteError> {
+    let mut out = PluginValues::new();
+    let Some(f) = filter else { return Ok(out) };
+    let mut wanted = Vec::new();
+    filter_values(f, &mut wanted);
+    for (key, v, lang) in wanted {
+        let Some((_, KeyKind::Plugin { plugin, name, version })) = keys.iter().find(|(k, _)| k == key) else { continue };
+        let stored = match v {
+            Json::String(text) => match crate::plugins::scalars::parse_named(session, plugin, name, *version, text, "en").await? {
+                Ok(parsed) => parsed,
+                Err(_) => v.clone(),
+            },
+            other => other.clone(),
+        };
+        let ks = crate::plugins::scalars::index_keys(session, plugin, name, *version, &[stored], lang).await?;
+        out.insert((key.to_string(), v.to_string(), lang.map(str::to_string)), ks.into_iter().next().unwrap_or_default());
+    }
+    Ok(out)
 }
 
 /// The search keys `plugin` declares on `entity` at `scheme`, with what
@@ -96,7 +151,13 @@ pub fn keys(plugin: &PluginId, entity: &str, scheme: i64) -> Result<Vec<(String,
             match (def.target, last) {
                 (FieldTarget::Entity { plugin, name, version }, false) => (p, e, v) = (plugin, name, version),
                 (t @ FieldTarget::Scalar { .. }, true) => {
-                    kind = Some(t.host_scalar().map(KeyKind::Host).unwrap_or(KeyKind::Plugin));
+                    kind = Some(match (t.host_scalar(), &t) {
+                        (Some(h), _) => KeyKind::Host(h),
+                        (None, FieldTarget::Scalar { plugin, name, version, .. }) => {
+                            KeyKind::Plugin { plugin: plugin.clone(), name: name.clone(), version: *version }
+                        }
+                        _ => unreachable!(),
+                    });
                 }
                 (FieldTarget::Type { plugin, name, version }, true) => kind = Some(KeyKind::Choice { plugin, name, version }),
                 _ => return Err(WriteError::Database(anyhow::anyhow!("search key {} has a path that can't be followed", k.name))),
@@ -129,6 +190,11 @@ pub enum Filter {
 /// Reads and checks a filter, turning every value into the key it is
 /// compared with.
 pub fn parse_filter(j: &Json, keys: &[(String, KeyKind)], entity: &str, config: &KeyConfig) -> Result<Filter, WriteError> {
+    parse_filter_with(j, keys, entity, config, &PluginValues::new())
+}
+
+/// As [`parse_filter`], with the keys plugins made for its values.
+pub fn parse_filter_with(j: &Json, keys: &[(String, KeyKind)], entity: &str, config: &KeyConfig, pv: &PluginValues) -> Result<Filter, WriteError> {
     let obj = j.as_object().ok_or_else(|| invalid("Each part of a search should be a set of fields, like {\"key\": \"name\", \"eq\": \"Smith\"}."))?;
     for (word, make) in [("and", Filter::And as fn(Vec<Filter>) -> Filter), ("or", Filter::Or)] {
         if let Some(parts) = obj.get(word) {
@@ -136,14 +202,14 @@ pub fn parse_filter(j: &Json, keys: &[(String, KeyKind)], entity: &str, config: 
                 return Err(invalid(format!("\"{word}\" should be on its own, with a list of conditions.")));
             }
             let parts = parts.as_array().filter(|a| !a.is_empty()).ok_or_else(|| invalid(format!("\"{word}\" needs a list of at least one condition.")))?;
-            return Ok(make(parts.iter().map(|p| parse_filter(p, keys, entity, config)).collect::<Result<_, _>>()?));
+            return Ok(make(parts.iter().map(|p| parse_filter_with(p, keys, entity, config, pv)).collect::<Result<_, _>>()?));
         }
     }
     if let Some(inner) = obj.get("not") {
         if obj.len() != 1 {
             return Err(invalid("\"not\" should be on its own, with one condition."));
         }
-        return Ok(Filter::Not(Box::new(parse_filter(inner, keys, entity, config)?)));
+        return Ok(Filter::Not(Box::new(parse_filter_with(inner, keys, entity, config, pv)?)));
     }
     let key = obj
         .get("key")
@@ -167,8 +233,48 @@ pub fn parse_filter(j: &Json, keys: &[(String, KeyKind)], entity: &str, config: 
         }
     }
     let arg = &obj[*test];
-    let test = make_test(test, arg, &kind, lang.as_deref(), key, config)?;
+    let test = match &kind {
+        KeyKind::Plugin { .. } => plugin_test(test, arg, lang.as_deref(), key, pv)?,
+        _ => make_test(test, arg, &kind, lang.as_deref(), key, config)?,
+    };
     Ok(Filter::Key { key: key.to_string(), test })
+}
+
+fn plugin_test(test: &str, arg: &Json, lang: Option<&str>, key: &str, pv: &PluginValues) -> Result<Test, WriteError> {
+    let keys_of = |v: &Json, lang: Option<&str>| -> Result<&Vec<String>, WriteError> {
+        pv.get(&(key.to_string(), v.to_string(), lang.map(str::to_string)))
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| invalid(format!("\"{key}\": that value can't be searched for.")))
+    };
+    match test {
+        "exists" => arg.as_bool().map(Test::Exists).ok_or_else(|| invalid("\"exists\" should be true or false.")),
+        "eq" | "prefix" => {
+            let ks = keys_of(arg, lang)?;
+            let value = match (lang, ks.as_slice()) {
+                (Some(_), [_, language]) => language.clone(),
+                (None, [start, end]) if test == "eq" => return Ok(Test::Overlaps { from: Some(start.clone()), to: Some(end.clone()) }),
+                (_, [first, ..]) => first.clone(),
+                _ => return Err(invalid(format!("\"{key}\": that value can't be searched for."))),
+            };
+            let lang = lang.is_some();
+            Ok(if test == "eq" { Test::Eq { value, lang } } else { Test::Prefix { value, lang } })
+        }
+        "overlaps" => {
+            let Json::Object(o) = arg else {
+                return Err(invalid("\"overlaps\" should be like {\"from\": \"1850\", \"to\": \"1860\"}."));
+            };
+            let from = match o.get("from").filter(|v| !v.is_null()) {
+                Some(v) => keys_of(v, None)?.first().cloned(),
+                None => None,
+            };
+            let to = match o.get("to").filter(|v| !v.is_null()) {
+                Some(v) => keys_of(v, None)?.last().cloned(),
+                None => None,
+            };
+            Ok(Test::Overlaps { from, to })
+        }
+        _ => unreachable!(),
+    }
 }
 
 fn typed(h: HostScalar, v: &Json) -> Result<Json, String> {
@@ -196,7 +302,7 @@ fn date_span(v: &Json, key: &str, config: &KeyConfig) -> Result<(String, String)
 
 fn make_test(test: &str, arg: &Json, kind: &KeyKind, lang: Option<&str>, key: &str, config: &KeyConfig) -> Result<Test, WriteError> {
     let h = match kind {
-        KeyKind::Plugin => return Err(invalid(format!("\"{key}\" can't be searched yet."))),
+        KeyKind::Plugin { .. } => return Err(invalid(format!("\"{key}\" can't be searched this way."))),
         KeyKind::Choice { plugin, name, version } => {
             return match (test, arg) {
                 ("eq", Json::String(v)) if lang.is_none() => Ok(Test::In(schema::variant_names_under(plugin, name, v, *version)?)),
@@ -289,9 +395,6 @@ pub fn parse_sort(j: &Json, keys: &[(String, KeyKind)], entity: &str) -> Result<
         let names: Vec<&str> = keys.iter().map(|(k, _)| k.as_str()).collect();
         invalid(format!("A {entity} can't be sorted by \"{key}\". It can be sorted by: {}.", names.join(", ")))
     })?;
-    if *kind == KeyKind::Plugin {
-        return Err(invalid(format!("\"{key}\" can't be sorted by yet.")));
-    }
     Ok(Sort { key: key.to_string(), order, date: *kind == KeyKind::Host(HostScalar::Date) })
 }
 
@@ -473,7 +576,9 @@ pub async fn search(rc: &mut ReadCtx, plugin: &PluginId, entity: &str, req: &Req
     schema::check_selection(plugin, entity, None, scheme, &req.select).map_err(|e| invalid(format!("{e:#}")))?;
     let keys = keys(plugin, entity, scheme)?;
     let config = KeyConfig::from_env();
-    let filter = req.filter.as_ref().map(|f| parse_filter(f, &keys, entity, &config)).transpose()?;
+    let session = rc.session.clone();
+    let pv = plugin_values(req.filter.as_ref(), &keys, &session).await?;
+    let filter = req.filter.as_ref().map(|f| parse_filter_with(f, &keys, entity, &config, &pv)).transpose()?;
     let sort = req.sort.as_ref().map(|s| parse_sort(s, &keys, entity)).transpose()?;
     let cursor = req.cursor.as_deref().map(Cursor::decode).transpose()?;
     if let Some(c) = &cursor {
@@ -515,7 +620,7 @@ pub async fn search(rc: &mut ReadCtx, plugin: &PluginId, entity: &str, req: &Req
 
     let nodes: Vec<NodeRec> = found.into_iter().map(|(n, _)| n).collect();
     let refs: Vec<&NodeRec> = nodes.iter().collect();
-    let idents = identifiers(rc, &refs).await?;
+    let labels = summaries(rc, &refs).await?;
     let rendered = render::render(rc, &nodes, &req.select).await?;
     let items: Vec<Json> = nodes
         .iter()
@@ -525,7 +630,7 @@ pub async fn search(rc: &mut ReadCtx, plugin: &PluginId, entity: &str, req: &Req
                 Json::Object(m) => m,
                 _ => Map::new(),
             };
-            m.insert("summary".into(), json!(summary(n, idents.get(&n.id).map(Vec::as_slice).unwrap_or_default())));
+            m.insert("summary".into(), json!(labels.get(&n.id).cloned().unwrap_or_else(|| n.id.to_string())));
             Json::Object(m)
         })
         .collect();

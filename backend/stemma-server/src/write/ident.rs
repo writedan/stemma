@@ -35,12 +35,7 @@ pub fn values(tree: &Tree) -> Result<Vec<String>, WriteError> {
     }
     let mut out = Vec::new();
     for id in cur {
-        match tree.nodes[&id].props.get(&chain.terminal_property) {
-            Some(PropertyValue::String(s)) => out.push(s.clone()),
-            Some(PropertyValue::Integer(i)) => out.push(i.to_string()),
-            Some(PropertyValue::StringArray(a)) => out.extend(a.iter().cloned()),
-            _ => {}
-        }
+        out.extend(scalar_values(tree.nodes[&id].props.get(&chain.terminal_property)));
     }
     Ok(out)
 }
@@ -59,15 +54,21 @@ pub fn normalize(plugin: &PluginId, entity: &str, value: &str) -> Result<String,
     }
 }
 
-/// Brings the keys of `root` up to date with its identifier values.
+/// Brings the keys of `root` up to date with its identifier values. When
+/// the identifier is on the root itself, only the root is read.
 pub async fn sync(c: &mut WriteCtx, root: ObjId) -> Result<(), WriteError> {
-    let t = tree::load(c, root).await?;
-    let top = t.nodes[&root].clone();
+    let top = nodes::read(c, root).await?;
     if !top.root || !schema::is_identifiable(&top.plugin, &top.entity, top.scheme)? {
         return Ok(());
     }
+    let chain = schema::identify_chain(&top.plugin, &top.entity, top.scheme)?;
+    let found = if chain.hops.is_empty() {
+        scalar_values(top.props.get(&chain.terminal_property))
+    } else {
+        values(&tree::load(c, root).await?)?
+    };
     let mut want = BTreeSet::new();
-    for v in values(&t)? {
+    for v in found {
         if !want.insert(key(&top.plugin, &top.entity, &v)) {
             return Err(WriteError::Invalid(format!("The identifier \"{v}\" is given twice on the same {}.", top.entity)));
         }
@@ -75,14 +76,29 @@ pub async fn sync(c: &mut WriteCtx, root: ObjId) -> Result<(), WriteError> {
     sync_keys(c, &top, want).await
 }
 
+fn scalar_values(p: Option<&PropertyValue>) -> Vec<String> {
+    match p {
+        Some(PropertyValue::String(s)) => vec![s.clone()],
+        Some(PropertyValue::Integer(i)) => vec![i.to_string()],
+        Some(PropertyValue::StringArray(a)) => a.clone(),
+        _ => Vec::new(),
+    }
+}
+
 async fn sync_keys(c: &mut WriteCtx, top: &NodeRec, want: BTreeSet<String>) -> Result<(), WriteError> {
-    let q = query!("MATCH (k:IdentKey)-[:IDENTIFIES]->(n:Obj {_id: $id}) RETURN k.k AS k").param("id", top.id.to_string());
-    let have: BTreeSet<String> = c.read(q).await?.rows.iter().filter_map(|r| str_col(r, "k")).collect();
+    let fresh = c.created.contains(&top.id) && !c.keyed.contains(&top.id);
+    let have: BTreeSet<String> = if fresh {
+        BTreeSet::new()
+    } else {
+        let q = query!("MATCH (k:IdentKey)-[:IDENTIFIES]->(n:Obj {_id: $id}) RETURN k.k AS k").param("id", top.id.to_string());
+        c.read(q).await?.rows.iter().filter_map(|r| str_col(r, "k")).collect()
+    };
 
     let stale: Vec<String> = have.difference(&want).cloned().collect();
     if !stale.is_empty() {
         let q = query!("MATCH (k:IdentKey) WHERE k.k IN $ks DETACH DELETE k").param("ks", PropertyValue::StringArray(stale));
         c.write(q).await?;
+        c.keyed.insert(top.id);
     }
     let new: Vec<String> = want.difference(&have).cloned().collect();
     if new.is_empty() {
@@ -102,6 +118,7 @@ async fn sync_keys(c: &mut WriteCtx, top: &NodeRec, want: BTreeSet<String>) -> R
         .param("ks", PropertyValue::StringArray(new))
         .param("id", top.id.to_string());
     c.write(q).await?;
+    c.keyed.insert(top.id);
     Ok(())
 }
 

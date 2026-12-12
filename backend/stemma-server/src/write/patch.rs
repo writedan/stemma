@@ -25,19 +25,19 @@ use super::{delete, ident, BoxFuture, ObjId, WriteCtx, WriteError};
 use crate::convert::property_to_json;
 use crate::schema::{self, FieldDef, FieldTarget};
 use query_builder::values::PropertyValue;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value as Json};
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FieldPatch {
-    #[serde(default, deserialize_with = "present")]
+    #[serde(default, deserialize_with = "present", skip_serializing_if = "Option::is_none")]
     pub set: Option<Json>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub add: Vec<Json>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove: Vec<Json>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub update: Vec<Json>,
 }
 
@@ -49,6 +49,9 @@ pub async fn patch(c: &mut WriteCtx, id: ObjId, field: &str, expect_rev: Option<
     let path = nodes::lock_root(c, id).await?;
     let rec = nodes::read(c, id).await?;
     nodes::check_rev(c, &rec, expect_rev)?;
+    if rec.ty.is_none() {
+        c.check_write(&rec.plugin, &rec.entity)?;
+    }
     let def = rec.field(field)?;
     if def.derived.is_some() {
         return Err(WriteError::Invalid(format!("'{field}' is worked out automatically and can't be changed.")));
@@ -91,9 +94,10 @@ async fn patch_scalar(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
         return Err(WriteError::Invalid(format!("'{}' holds plain values; use \"set\" to change it.", def.name)));
     }
     let old = rec.props.get(&def.name).cloned();
+    let session = c.session.clone();
     let mut new = match &p.set {
         Some(Json::Null) => None,
-        Some(v) => Some(scalar_value(def, v)?),
+        Some(v) => Some(scalar_value(&session, def, v).await?),
         None => old.clone(),
     };
     if !def.many && (!p.add.is_empty() || !p.remove.is_empty()) {
@@ -102,7 +106,7 @@ async fn patch_scalar(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
     if def.many && (!p.add.is_empty() || !p.remove.is_empty()) {
         let mut items = list_items(new.as_ref());
         for r in &p.remove {
-            let r = one_scalar(def, r)?;
+            let r = one_scalar(&session, def, r).await?;
             let before = items.len();
             items.retain(|i| i != &r);
             if items.len() == before {
@@ -110,7 +114,7 @@ async fn patch_scalar(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
             }
         }
         for a in &p.add {
-            items.push(one_scalar(def, a)?);
+            items.push(one_scalar(&session, def, a).await?);
         }
         new = if items.is_empty() { None } else { Some(create::list_property(&def.name, items)?) };
     }
@@ -130,6 +134,7 @@ async fn patch_scalar(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
         c.blob_nodes.insert(rec.id);
     }
     nodes::set_prop(c, rec.id, &def.name, new.clone().unwrap_or(PropertyValue::Null)).await?;
+    c.emit_patch(rec.id, Some(&def.name), old.clone().map(property_to_json), new.clone().map(property_to_json), false).await?;
     let mut e = Entry::new(rec.id, Op::Patch).field(&def.name);
     if let Some(o) = old {
         e = e.old(property_to_json(o));
@@ -189,6 +194,7 @@ async fn patch_type(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &FieldPa
                 }
                 let v = if t.is_empty() { PropertyValue::Null } else { PropertyValue::StringArray(t) };
                 nodes::set_prop(c, rec.id, &def.name, v).await?;
+                c.emit_patch(rec.id, Some(&def.name), Some(Json::String(variant.clone())), None, true).await?;
                 history::record(c, Entry::new(rec.id, Op::Patch).field(&def.name).old(Json::String(variant.clone()))).await?;
             }
             other => {
@@ -211,6 +217,7 @@ async fn patch_type(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &FieldPa
         if child_rec.ty.as_deref() != Some(name.as_str()) || &child_rec.plugin != plugin || child_rec.scheme != *version {
             return Err(needs_migration(&child_rec));
         }
+        note_child_path(c, rec.id, &def.name, child);
         update_fields(c, &child_rec, u).await?;
     }
     Ok(())
@@ -220,6 +227,7 @@ async fn patch_type(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &FieldPa
 async fn clear_type(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef) -> Result<(), WriteError> {
     let cur = nodes::read(c, rec.id).await?;
     for t in tags(&cur, &def.name) {
+        c.emit_patch(rec.id, Some(&def.name), Some(Json::String(t.clone())), None, true).await?;
         history::record(c, Entry::new(rec.id, Op::Patch).field(&def.name).old(Json::String(t))).await?;
     }
     if cur.props.contains_key(&def.name) {
@@ -245,6 +253,7 @@ async fn add_choice(c: &mut WriteCtx, owner: ObjId, def: &FieldDef, item: &Json)
             t.push(variant.clone());
             let v = if def.many { PropertyValue::StringArray(t) } else { PropertyValue::String(variant.clone()) };
             nodes::set_prop(c, owner, &def.name, v).await?;
+            c.emit_patch(owner, Some(&def.name), None, Some(Json::String(variant.clone())), true).await?;
             history::record(c, Entry::new(owner, Op::Patch).field(&def.name).new_value(Json::String(variant))).await?;
         }
         Some(_) => {
@@ -288,6 +297,7 @@ async fn patch_entity(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
             remove_owned(c, rec, def, id).await?;
         } else {
             nodes::unlink(c, rec.id, &def.name, id).await?;
+            c.emit_patch(rec.id, Some(&def.name), Some(id_json(id)), None, true).await?;
             history::record(c, Entry::new(rec.id, Op::Patch).field(&def.name).old(id_json(id))).await?;
             c.mark_written(rec.id);
         }
@@ -311,6 +321,9 @@ async fn patch_entity(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
             )));
         }
         let added = add_item(c, rec.id, def, item).await?;
+        if !owned {
+            c.emit_patch(rec.id, Some(&def.name), None, Some(id_json(added)), true).await?;
+        }
         history::record(c, Entry::new(rec.id, Op::Patch).field(&def.name).new_value(id_json(added))).await?;
         c.mark_written(rec.id);
     }
@@ -335,6 +348,8 @@ async fn patch_entity(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef, p: &Field
         if &child_rec.plugin != pp || &child_rec.entity != pn || child_rec.scheme != *pv {
             return Err(needs_migration(&child_rec));
         }
+        c.check_write(&child_rec.plugin, &child_rec.entity)?;
+        note_child_path(c, rec.id, &def.name, child);
         update_fields(c, &child_rec, u).await?;
     }
     Ok(())
@@ -353,8 +368,17 @@ fn already_linked(c: &WriteCtx, item: &Json, now: &[ObjId]) -> Result<Option<Obj
     Ok(id.filter(|i| now.contains(i)))
 }
 
+/// Remembers that `child` sits in `owner.field`, for its events.
+fn note_child_path(c: &mut WriteCtx, owner: ObjId, field: &str, child: ObjId) {
+    let mut p = c.paths.get(&owner).cloned().unwrap_or_default();
+    p.push((owner, field.to_string()));
+    c.note_path(child, p);
+}
+
 /// Deletes an owned item (and what it owns) from `owner.field`.
 async fn remove_owned(c: &mut WriteCtx, owner: &NodeRec, def: &FieldDef, child: ObjId) -> Result<(), WriteError> {
+    note_child_path(c, owner.id, &def.name, child);
+    c.emit_patch(owner.id, Some(&def.name), Some(id_json(child)), None, true).await?;
     delete::delete_closure(c, child, Some(owner.id)).await?;
     history::record(c, Entry::new(owner.id, Op::Patch).field(&def.name).old(id_json(child))).await?;
     c.mark_written(owner.id);

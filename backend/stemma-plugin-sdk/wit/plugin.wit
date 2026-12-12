@@ -1,0 +1,86 @@
+// Copyright (C) 2026 Daniel Joseph Michael Write
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
+
+// The contract between the Stemma server and its plugins (phase 4d).
+//
+// WIT has no recursive types, so values, objects, selections and patches
+// cross the boundary as JSON strings (D14). Objects are named by the
+// host's `_id`s.
+
+package stemma:plugin@0.1.0;
+
+interface types {
+  type json = string;
+
+  record obj-id { id: string }
+
+  record error { message: string }
+
+  record parse-error { message: string, span: option<tuple<u32, u32>> }
+
+  record input-hint { text: string, examples: list<string> }
+
+  enum origin { user, function, hook, %import, migration }
+
+  enum op { create, patch, delete }
+
+  record principal { user: string, acting-plugin: option<string> }
+
+  record call-context { now-ms: s64, server-url: string, seed: u64 }
+
+  record write-event {
+    op: op,
+    origin: origin,
+    principal: principal,
+    ctx: call-context,
+    target: obj-id,
+    plugin: string,
+    entity: string,
+    scheme: s64,
+    root: obj-id,
+    path: list<obj-id>,
+    owner-field: option<string>,
+    field: option<string>,
+    old: option<json>,
+    new: option<json>,
+  }
+}
+
+interface host {
+  use types.{json, obj-id, error, call-context};
+
+  get-context: func() -> call-context;
+  query: func(id: obj-id, selection: json) -> result<json, error>;
+  lookup: func(entity: string, identifier: string, selection: json) -> result<json, error>;
+  search: func(entity: string, request: json) -> result<json, error>;
+  referrers: func(id: obj-id) -> result<json, error>;
+  history: func(id: obj-id) -> result<json, error>;
+  lock: func(id: obj-id) -> result<s64, error>;
+  create: func(entity: string, payload: json) -> result<obj-id, error>;
+  patch: func(id: obj-id, field: string, expect-rev: option<s64>, patch: json) -> result<_, error>;
+  delete: func(id: obj-id, expect-rev: option<s64>) -> result<_, error>;
+  relink: func(%from: obj-id, to: obj-id) -> result<_, error>;
+  move: func(child: obj-id, new-owner: obj-id, field: string) -> result<_, error>;
+  call: func(function: string, args: json) -> result<json, error>;
+  log: func(level: u8, msg: string);
+}
+
+world plugin {
+  use types.{json, error, parse-error, input-hint, write-event, call-context};
+
+  import host;
+
+  export generate: func(generator: string, ctx: call-context, args: json) -> result<json, error>;
+  export format-many: func(scalar: string, values: list<json>, locale: string) -> list<result<string, error>>;
+  export parse: func(scalar: string, input: string, locale: string) -> result<json, parse-error>;
+  export input-hint: func(scalar: string, locale: string) -> input-hint;
+  export index-key-many: func(scalar: string, values: list<json>, lang: option<string>) -> list<result<list<string>, error>>;
+  export summarize-many: func(entity: string, objs: list<json>, locale: string) -> list<result<string, error>>;
+  export migrate: func(entity: string, from-version: string, tree: json) -> result<json, error>;
+  export call: func(function: string, args: json) -> result<json, error>;
+  export import-chunk: func(function: string, job: string, cursor: option<string>, input: json) -> result<option<string>, error>;
+  export on-before: func(evt: write-event) -> result<option<json>, error>;
+  export on-after: func(evt: write-event) -> result<_, error>;
+  export on-after-batch: func(evts: list<write-event>) -> result<_, error>;
+}

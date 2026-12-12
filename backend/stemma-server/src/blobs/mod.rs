@@ -21,7 +21,8 @@
 //!   record that will use it is saved.
 //!
 //! References are `(:BlobRef {hash})-[:USED_BY]->(obj)` and are kept by the
-//! write path at commit (`write::blobs`). The sweep writes to the database
+//! write path at commit (`write::blobs`). A plugin package is referenced the
+//! same way by its `:PluginRelease` (4b). The sweep writes to the database
 //! directly for one thing only: removing `BlobRef`s that no record uses any
 //! more, which commits leave behind (see `write::blobs` for why). It does
 //! that without holding any file's lock, and a reference added meanwhile
@@ -176,9 +177,10 @@ pub fn valid_hash(h: &str) -> bool {
     h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Whether the database still refers to `hash`.
+/// Whether the database still refers to `hash`, from a record or a plugin
+/// release (its package, 4b).
 async fn referenced(graph: &Graph, hash: &str) -> Result<bool> {
-    let q = query!("MATCH (b:BlobRef {hash: $h})-[:USED_BY]->(:Obj) RETURN b.hash AS hash LIMIT 1").param("h", hash);
+    let q = query!("MATCH (b:BlobRef {hash: $h})-[:USED_BY]->() RETURN b.hash AS hash LIMIT 1").param("h", hash);
     Ok(!execute(graph, &q).await.context("couldn't check whether a file is still used")?.rows.is_empty())
 }
 
