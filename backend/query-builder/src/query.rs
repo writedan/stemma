@@ -58,6 +58,10 @@ pub enum QueryError {
         missing: Vec<String>,
         unused: Vec<String>,
     },
+    /// A map parameter is used where its value would be stored as a
+    /// property. Maps are for `UNWIND $rows AS row ... row.key` only.
+    #[error("parameter ${0} is a {1}, which can't be stored as a property value")]
+    NotStorable(String, &'static str),
 }
 
 // ====================================================================== //
@@ -135,11 +139,17 @@ impl Query {
             .filter(|k| !self.analysis.params.contains(*k))
             .cloned()
             .collect();
-        if missing.is_empty() && unused.is_empty() {
-            Ok(())
-        } else {
-            Err(QueryError::Params { missing, unused })
+        if !(missing.is_empty() && unused.is_empty()) {
+            return Err(QueryError::Params { missing, unused });
         }
+        for name in &self.analysis.stored_params {
+            if let Some(v) = self.params.get(name) {
+                if v.is_parameter_only() {
+                    return Err(QueryError::NotStorable(name.clone(), v.type_name()));
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -234,6 +244,42 @@ mod tests {
             .param("id", PropertyValue::Integer(2));
         assert_eq!(q.parameters()["id"], PropertyValue::Integer(2));
         q.check_params().unwrap();
+    }
+
+    #[test]
+    fn map_parameters_unwind_and_are_never_stored() {
+        use std::collections::BTreeMap;
+        let mut row = BTreeMap::new();
+        row.insert("name".to_string(), PropertyValue::from("Person"));
+        let rows = PropertyValue::MapArray(vec![row.clone()]);
+
+        let q = Query::parse(
+            "UNWIND $rows AS row MERGE (n:SchemeEntity {name: row.name, plugin: $plugin}) SET n.display = row.display",
+        )
+        .unwrap()
+        .param("rows", rows.clone())
+        .param("plugin", "p");
+        q.check_params().unwrap();
+
+        let e = Query::parse("MATCH (n) SET n.x = $m")
+            .unwrap()
+            .param("m", PropertyValue::Map(row.clone()))
+            .check_params()
+            .unwrap_err();
+        assert!(matches!(e, QueryError::NotStorable(..)), "{e}");
+
+        let e = Query::parse("CREATE (n:L {x: $m})")
+            .unwrap()
+            .param("m", rows)
+            .check_params()
+            .unwrap_err();
+        assert!(matches!(e, QueryError::NotStorable(..)), "{e}");
+
+        Query::parse("MATCH (n:L {x: $m}) RETURN n")
+            .unwrap()
+            .param("m", PropertyValue::Map(row))
+            .check_params()
+            .unwrap();
     }
 
     #[test]

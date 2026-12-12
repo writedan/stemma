@@ -20,6 +20,9 @@ use thiserror::Error;
 #[cfg(test)]
 mod tests;
 
+mod span;
+pub use span::{span, Bound, Day, MAX_YEAR, MIN_YEAR};
+
 /// A list specifying everything that can go wrong in date parsing.
 ///
 /// This list is meant to be exhaustive.
@@ -984,6 +987,15 @@ fn decode_date(s: &str) -> Result<DateRepr> {
     let date = DateRepr::decode(s)?;
     verify_date(&date)?;
     Ok(date)
+}
+
+impl DateRepr {
+    /// Decodes `s` and checks that it is a real date (no 31 February, no
+    /// year 0, a non-empty duration, ...). [`Encodable::decode`] only checks
+    /// the syntax.
+    pub fn decode_verified(s: &str) -> Result<DateRepr> {
+        decode_date(s)
+    }
 }
 
 /// Creates a [`TimeZone`] and ensures its validity.

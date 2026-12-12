@@ -21,10 +21,15 @@ anyhow = "1"
 serde_plain = "1"
 query-builder = { path = "../query-builder", features = ["neo4rs"] }
 stemma-date = { path = "../stemma-date" }
-crabtime = "1"
 futures = "0"
+unicode-normalization = "0.1.26"
+caseless = "0.2.2"
+unicode-general-category = "1.1.0"
+toml = "0.8"
+stemma-scheme = { version = "0.1.0", path = "../stemma-scheme" }
+semver = "1"
 
 [dev-dependencies]
-stemma-data = { path = "../stemma-data" }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+regex = "1"

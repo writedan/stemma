@@ -140,7 +140,8 @@ pub enum TokenKind {
 /// Backtick-quote a reserved word to use it as a variable.
 pub const RESERVED_WORDS: &[&str] = &[
     "AND", "AS", "ASC", "ASCENDING", "BY", "CONTAINS", "CREATE", "DELETE", "DESC", "DESCENDING",
-    "DETACH", "DISTINCT", "ENDS", "FALSE", "IN", "IS", "LIMIT", "MATCH", "MERGE", "NOT", "NULL",
+    "DETACH", "DISTINCT", "ENDS", "EXISTS", "FALSE", "IN", "IS", "LIMIT", "LOCK", "MATCH", "MERGE",
+    "NOT", "NULL",
     "OPTIONAL", "OR", "ORDER", "RETURN", "SET", "SKIP", "STARTS", "TRUE", "UNWIND", "WHERE",
     "WITH", "XOR",
 ];

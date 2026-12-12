@@ -23,13 +23,11 @@ pub async fn create_object(
 
     // A new top-level object is created against the current schema
     // version of the named plugin.
-    let version = schema::current_version(&state.db, &plugin)
-        .await
+    let version = schema::current_version(&plugin)
         .with_context(ctx)
         .internal()?;
 
-    if !schema::entity_exists(&state.db, &plugin, &entity, version)
-        .await
+    if !schema::entity_exists(&plugin, &entity, version)
         .with_context(ctx)
         .internal()?
     {
@@ -79,13 +77,11 @@ pub async fn patch_field(
     // The entity name must still be a currently known entity type, under
     // this route's plugin, so that this route cannot silently operate on
     // an obsolete/unknown type name.
-    let current_version = schema::current_version(&state.db, &plugin)
-        .await
+    let current_version = schema::current_version(&plugin)
         .with_context(|| "patch_field: failed to determine the current schema version".to_string())
         .internal()?;
 
-    if !schema::entity_exists(&state.db, &plugin, &entity, current_version)
-        .await
+    if !schema::entity_exists(&plugin, &entity, current_version)
         .internal()?
     {
         return Err(AppError {
@@ -111,8 +107,7 @@ pub async fn patch_field(
         .with_context(|| format!("patch_field: failed to determine the schema identity of '{entity}'"))
         .internal()?;
 
-    let fields = schema::entity_fields(&state.db, &node_plugin, &entity, version)
-        .await
+    let fields = schema::entity_fields(&node_plugin, &entity, version)
         .with_context(|| {
             format!(
                 "patch_field: failed to read the fields of '{entity}' (plugin '{node_plugin}', v{version})"

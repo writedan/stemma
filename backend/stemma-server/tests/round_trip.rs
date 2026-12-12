@@ -4,8 +4,9 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! Phase 0 round trip (implementation spec, phase 0): install the core
-//! schema, create a Person, QUERY it, patch its names, QUERY again.
+//! The phase 0 round trip, kept passing through phase 1: install the
+//! gedcomx schema (now as a default plugin), create a Person, QUERY it,
+//! patch its names, QUERY again.
 //!
 //! Needs Neo4j 5, so it is `#[ignore]`d. Credentials are read from
 //! `backend/.env` (or the environment, which takes precedence). To run it:
@@ -16,9 +17,6 @@
 //! ```
 //!
 //! **The test deletes everything in the database first.**
-//!
-//! The schema Cypher is run raw through neo4rs because query-builder
-//! rejects its map literals (the spec's phase 0 exception).
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
@@ -28,11 +26,11 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-const PLUGIN: &str = stemma_data::CORE_PLUGIN;
+const PLUGIN: &str = "github.com%2Fwritedan%2Fstemma-gedcomx";
 const ALICE: &str = "urn:stemma:test:alice";
 
 async fn connect() -> Graph {
-    dotenv::dotenv().ok();
+    dotenv::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../.env")).ok();
     let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} must be set (backend/.env) to run this test"));
     let config = ConfigBuilder::default()
         .uri(var("NEO4J_URI"))
@@ -49,28 +47,12 @@ async fn count(graph: &Graph, cypher: &str) -> i64 {
     row.get::<i64>("c").expect("no integer column `c`")
 }
 
-fn statements(cypher: &str) -> Vec<String> {
-    cypher
-        .split(";\n")
-        .map(|s| {
-            s.lines()
-                .filter(|l| !l.trim_start().starts_with("//"))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .map(|s| s.trim().trim_end_matches(';').trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect()
-}
-
-async fn install_schema(graph: &Graph) {
+async fn fresh_install(graph: &Graph) {
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.expect("couldn't clear the database");
-    for stmt in statements(stemma_data::core_schema_cypher()) {
-        graph
-            .run(neo4rs::query(&stmt))
-            .await
-            .unwrap_or_else(|e| panic!("schema statement failed: {e}\n{stmt}"));
+    unsafe {
+        std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
     }
+    stemma_server::init(graph).await.expect("init failed");
 }
 
 async fn call(app: &axum::Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
@@ -101,39 +83,26 @@ fn full_texts(person: &Value) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn schema_statements_split_cleanly() {
-    let stmts = statements(stemma_data::core_schema_cypher());
-    assert!(stmts.len() > 50, "expected the full schema, got {} statements", stmts.len());
-    for s in &stmts {
-        assert!(!s.contains(';'), "a statement still contains ';':\n{s}");
-        assert!(
-            !s.contains("scheme:1}") && !s.contains("scheme:1,  "),
-            "every schema key should carry `plugin` next to `scheme`:\n{s}"
-        );
-    }
-}
+const SCHEMA_NODES: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger)";
+const BOOKKEEPING: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger \
+                           OR n:Scheme OR n:PluginRelease OR n:StemmaState)";
 
 #[tokio::test]
 #[ignore = "needs Neo4j 5 (backend/docker-compose.yml); run with --ignored"]
 async fn round_trip() {
     let graph = connect().await;
-    install_schema(&graph).await;
+    fresh_install(&graph).await;
 
-    let unstamped = count(
-        &graph,
-        "MATCH (n) WHERE (n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger) \
-         AND n.plugin IS NULL RETURN count(n) AS c",
-    )
-    .await;
+    let unstamped = count(&graph, &format!("MATCH (n) WHERE {SCHEMA_NODES} AND n.plugin IS NULL RETURN count(n) AS c")).await;
     assert_eq!(unstamped, 0, "schema nodes without a plugin");
-    assert!(count(&graph, "MATCH (n:SchemeEntity {plugin:'core', name:'Person'}) RETURN count(n) AS c").await == 1);
+    assert_eq!(
+        count(&graph, "MATCH (n:SchemeEntity {plugin:'github.com/writedan/stemma-gedcomx', name:'Person'}) RETURN count(n) AS c").await,
+        1
+    );
 
     let before = count(&graph, "MATCH (n) RETURN count(n) AS c").await;
-    for stmt in statements(stemma_data::core_schema_cypher()) {
-        graph.run(neo4rs::query(&stmt)).await.unwrap();
-    }
-    assert_eq!(count(&graph, "MATCH (n) RETURN count(n) AS c").await, before, "re-install duplicated nodes");
+    stemma_server::init(&graph).await.unwrap();
+    assert_eq!(count(&graph, "MATCH (n) RETURN count(n) AS c").await, before, "a second start duplicated nodes");
 
     let app = stemma_server::router(Arc::new(graph.clone()));
     let person_url = format!("/plugins/{PLUGIN}/objects/Person/{ALICE}");
@@ -161,8 +130,7 @@ async fn round_trip() {
 
     let unstamped = count(
         &graph,
-        "MATCH (n) WHERE NOT (n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger) \
-         AND (n.plugin IS NULL OR n.scheme IS NULL) RETURN count(n) AS c",
+        &format!("MATCH (n) WHERE NOT {BOOKKEEPING} AND (n.plugin IS NULL OR n.scheme IS NULL) RETURN count(n) AS c"),
     )
     .await;
     assert_eq!(unstamped, 0, "instance nodes without plugin/scheme");
@@ -188,4 +156,28 @@ async fn round_trip() {
     let mut names = full_texts(&person);
     names.sort();
     assert_eq!(names, vec!["Alice Jones", "Alice Smith"]);
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/plugins/{PLUGIN}/objects/Person"),
+        json!({ "subject": { "conclusion": {}, "identifiers": [ { "type": "Primary", "value": "not a uri" } ] } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "host scalars should reject a bad URI: {body}");
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/plugins/{PLUGIN}/objects/Person"),
+        json!({ "subject": { "conclusion": {} } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "`auto` should make the identifier: {body}");
+    let generated = count(
+        &graph,
+        "MATCH (i:Identifier) WHERE i.value STARTS WITH 'urn:uuid:' AND i.type = 'Primary' RETURN count(i) AS c",
+    )
+    .await;
+    assert_eq!(generated, 1, "Identifier.value should come from uuidUrn and its type default to Primary");
 }

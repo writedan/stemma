@@ -1,5 +1,5 @@
 [workspace]
 members = [
-    "stemma-server", "query-builder", "stemma-data", "stemma-date",
+    "stemma-server", "query-builder", "stemma-date", "stemma-scheme", "stemma-scheme-macros",
 ]
 resolver = "3"

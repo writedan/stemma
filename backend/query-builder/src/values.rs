@@ -2,7 +2,7 @@
 //! and relationships, and bound as query parameters) and the result model
 //! that backends fill in.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 // ====================================================================== //
 // Property values
@@ -19,6 +19,11 @@ pub enum PropertyValue {
     FloatArray(Vec<f64>),
     BooleanArray(Vec<bool>),
     Null,
+    /// A map of values. Only usable as a query parameter, never stored:
+    /// `UNWIND $rows AS row ... row.key`.
+    Map(BTreeMap<String, PropertyValue>),
+    /// A list of maps. Only usable as a query parameter, never stored.
+    MapArray(Vec<BTreeMap<String, PropertyValue>>),
 }
 
 impl PropertyValue {
@@ -38,7 +43,27 @@ impl PropertyValue {
             PropertyValue::FloatArray(_) => "list of floats",
             PropertyValue::BooleanArray(_) => "list of booleans",
             PropertyValue::Null => "null",
+            PropertyValue::Map(_) => "map",
+            PropertyValue::MapArray(_) => "list of maps",
         }
+    }
+
+    /// `true` for the parameter-only variants that can't be stored as a
+    /// property value.
+    pub fn is_parameter_only(&self) -> bool {
+        matches!(self, PropertyValue::Map(_) | PropertyValue::MapArray(_))
+    }
+}
+
+impl From<BTreeMap<String, PropertyValue>> for PropertyValue {
+    fn from(v: BTreeMap<String, PropertyValue>) -> Self {
+        PropertyValue::Map(v)
+    }
+}
+
+impl From<Vec<BTreeMap<String, PropertyValue>>> for PropertyValue {
+    fn from(v: Vec<BTreeMap<String, PropertyValue>>) -> Self {
+        PropertyValue::MapArray(v)
     }
 }
 
@@ -112,11 +137,14 @@ impl From<Vec<bool>> for PropertyValue {
 pub type NodeId = i64;
 pub type RelationId = i64;
 
-/// A node in the graph. There is exactly one label per node.
+/// A node in the graph. `label` is the first of `labels`, kept for callers
+/// that only ever give a node one label; the order of `labels` is whatever
+/// the database reports, so don't rely on it when there are several.
 #[derive(Debug, Clone)]
 pub struct Node {
     pub id: NodeId,
     pub label: String,
+    pub labels: Vec<String>,
     pub properties: HashMap<String, PropertyValue>,
 }
 
@@ -271,6 +299,7 @@ mod tests {
         Node {
             id,
             label: "L".into(),
+            labels: vec!["L".into()],
             properties: HashMap::new(),
         }
     }

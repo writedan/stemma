@@ -85,6 +85,14 @@ fn clause(c: &Clause) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Clause::Lock(l) => format!(
+            "SET {}",
+            l.targets
+                .iter()
+                .map(|t| format!("{}._lk = 0", quote_ident(&t.name)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 
@@ -161,12 +169,12 @@ fn node(n: &NodePattern) -> String {
     if let Some(v) = &n.var {
         s += &quote_ident(&v.name);
     }
-    if let Some(l) = &n.label {
+    for l in &n.labels {
         s.push(':');
         s += &quote_name(&l.name);
     }
     if !n.props.is_empty() {
-        if n.var.is_some() || n.label.is_some() {
+        if n.var.is_some() || !n.labels.is_empty() {
             s.push(' ');
         }
         s += &props(&n.props);
@@ -377,6 +385,17 @@ fn expr_inner(e: &Expr) -> String {
             join(args)
         ),
         ExprKind::CountStar => "count(*)".to_string(),
+        ExprKind::Exists {
+            patterns: ps,
+            predicate,
+        } => {
+            let mut s = format!("EXISTS {{ MATCH {}", patterns(ps));
+            if let Some(p) = predicate {
+                s += " WHERE ";
+                s += &expr(p, 0);
+            }
+            s + " }"
+        }
         ExprKind::Quantify {
             quantifier,
             variable,
@@ -701,6 +720,35 @@ mod tests {
         assert_eq!(
             printed("RETURN aLL(x IN xs WHERE x > 0)"),
             "RETURN ALL(x IN xs WHERE x > 0)"
+        );
+    }
+
+    #[test]
+    fn multiple_labels_round_trip_and_are_quoted() {
+        round_trip("MATCH (n:Obj:`github.com/x/y::Person` {_id: $id}) RETURN n");
+        assert_eq!(
+            printed("CREATE (n:Obj:`github.com/x/y::Person` {_id: $id})"),
+            "CREATE (n:Obj:`github.com/x/y::Person` {_id: $id})"
+        );
+        round_trip("MERGE (n:A:B {k: $k})");
+        round_trip("OPTIONAL MATCH (n:A:B) RETURN n");
+    }
+
+    #[test]
+    fn exists_round_trips() {
+        round_trip("MATCH (n) WHERE EXISTS { MATCH (n)-[:R]->(m:L) WHERE m.x = 1 } RETURN n");
+        round_trip("MATCH (n) WHERE NOT EXISTS { MATCH (n)-[:R]->(:L) } AND n.a = 1 RETURN n");
+        assert_eq!(
+            printed("MATCH (n) WHERE exists { (n)-->(m) } RETURN n"),
+            "MATCH (n) WHERE EXISTS { MATCH (n)-->(m) } RETURN n"
+        );
+    }
+
+    #[test]
+    fn lock_lowers_to_a_property_write() {
+        assert_eq!(
+            printed("MATCH (a), (b) WHERE a._id = $x AND b._id = $y LOCK a, b WITH a, b RETURN a, b"),
+            "MATCH (a), (b) WHERE a._id = $x AND b._id = $y SET a._lk = 0, b._lk = 0 WITH a, b RETURN a, b"
         );
     }
 

@@ -49,7 +49,7 @@ use super::lexer::{is_reserved, tokenize, Token, TokenKind as T};
 use super::{ParseError, ParseErrorKind};
 use crate::ast::{
     BinaryOp, Clause, CreateClause, DeleteClause, Direction, Expr, ExprKind, Func, Hop, Ident,
-    Len, Literal, MatchClause, MergeClause, NodePattern, PathPattern, Projection, ProjectionItem,
+    Len, Literal, LockClause, MatchClause, MergeClause, NodePattern, PathPattern, Projection, ProjectionItem,
     PropEntry, Quantifier, RelPattern, SetClause, SetItem, SortItem, Span, Statement, UnaryOp,
     UnwindClause,
 };
@@ -312,7 +312,7 @@ impl Parser {
 
     fn expected_clause(&self) -> ParseError {
         self.expected(
-            "a clause (MATCH, OPTIONAL MATCH, UNWIND, WITH, RETURN, CREATE, MERGE, SET, DELETE)",
+            "a clause (MATCH, OPTIONAL MATCH, UNWIND, WITH, RETURN, CREATE, MERGE, SET, DELETE, LOCK)",
         )
     }
 
@@ -333,6 +333,7 @@ impl Parser {
             "MERGE" => self.merge_clause(),
             "SET" => self.set_clause(),
             "DELETE" | "DETACH" => self.delete_clause(),
+            "LOCK" => self.lock_clause(),
             "REMOVE" => Err(self
                 .unsupported("`REMOVE`", tok.span)
                 .with_hint("to drop a property, set it to null: `SET n.prop = null`")),
@@ -376,6 +377,19 @@ impl Parser {
         Ok(Clause::Unwind(UnwindClause {
             expr,
             var,
+            span: start.to(self.prev_span()),
+        }))
+    }
+
+    fn lock_clause(&mut self) -> Result<Clause, ParseError> {
+        let start = self.cur_span();
+        self.expect_kw("LOCK")?;
+        let mut targets = vec![self.parse_variable("a variable to lock")?];
+        while self.eat(&T::Comma) {
+            targets.push(self.parse_variable("a variable to lock")?);
+        }
+        Ok(Clause::Lock(LockClause {
+            targets,
             span: start.to(self.prev_span()),
         }))
     }
@@ -605,14 +619,9 @@ impl Parser {
         } else {
             None
         };
-        let mut label = None;
-        if self.eat(&T::Colon) {
-            label = Some(self.parse_name("a label name")?);
-            if self.at(&T::Colon) {
-                return Err(self
-                    .unsupported("multiple labels on a node", self.cur_span())
-                    .with_hint("every node has exactly one label"));
-            }
+        let mut labels = Vec::new();
+        while self.eat(&T::Colon) {
+            labels.push(self.parse_name("a label name")?);
         }
         let props = if self.at(&T::LBrace) {
             self.parse_props()?
@@ -622,7 +631,7 @@ impl Parser {
         let close = self.expect(&T::RParen, "`)` to close the node pattern")?;
         Ok(NodePattern {
             var,
-            label,
+            labels,
             props,
             span: open.to(close),
         })
@@ -1094,6 +1103,10 @@ impl Parser {
                 return Ok(Expr::new(ExprKind::Literal(Literal::Null), span));
             }
             "CASE" => return Err(self.unsupported("`CASE` expressions", span)),
+            "EXISTS" if matches!(self.peek_at(1).map(|t| &t.kind), Some(T::LBrace)) => {
+                self.pos += 1;
+                return self.parse_exists(span);
+            }
             _ => {}
         }
 
@@ -1130,6 +1143,27 @@ impl Parser {
                 variable,
                 collection: Box::new(collection),
                 predicate: Box::new(predicate),
+            },
+            start.to(close),
+        ))
+    }
+
+    /// `EXISTS { [MATCH] pattern, ... [WHERE predicate] }`. The keyword is
+    /// already consumed; `{` is next.
+    fn parse_exists(&mut self, start: Span) -> Result<Expr, ParseError> {
+        self.expect(&T::LBrace, "`{`")?;
+        self.eat_kw("MATCH");
+        let patterns = self.parse_pattern_list()?;
+        let predicate = if self.eat_kw("WHERE") {
+            Some(Box::new(self.parse_expr()?))
+        } else {
+            None
+        };
+        let close = self.expect(&T::RBrace, "`}` to close EXISTS { ... }")?;
+        Ok(Expr::new(
+            ExprKind::Exists {
+                patterns,
+                predicate,
             },
             start.to(close),
         ))
@@ -1290,6 +1324,11 @@ mod tests {
                 args.iter().map(ex).collect::<Vec<_>>().join(",")
             ),
             ExprKind::CountStar => "count(*)".into(),
+            ExprKind::Exists { patterns, predicate } => format!(
+                "exists{{{}{}}}",
+                patterns.iter().map(path).collect::<Vec<_>>().join(","),
+                predicate.as_ref().map(|p| format!(" where {}", ex(p))).unwrap_or_default()
+            ),
             ExprKind::Quantify {
                 quantifier,
                 variable,
@@ -1326,7 +1365,7 @@ mod tests {
         if let Some(v) = &n.var {
             s += &v.name;
         }
-        if let Some(l) = &n.label {
+        for l in &n.labels {
             s += ":";
             s += &l.name;
         }
@@ -1763,8 +1802,12 @@ mod tests {
 
     #[test]
     fn pattern_errors() {
-        let e = err("MATCH (n:A:B)");
-        assert!(unsupported_msg(&e).contains("multiple labels"));
+        let st = ok("MATCH (n:A:`b c`)");
+        let Clause::Match(m) = &st.clauses[0] else { panic!() };
+        let labels: Vec<_> = m.patterns[0].start.labels.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(labels, ["A", "b c"]);
+        let e = err("MATCH (n:A:)");
+        assert!(e.to_string().contains("label"), "{e}");
 
         let e = err("MATCH p = shortestPath((a)-[*]-(b))");
         assert!(unsupported_msg(&e).contains("shortest-path"));
@@ -2030,7 +2073,7 @@ mod tests {
         };
         assert_eq!(m.span.text(src), "MATCH (n:Person)");
         assert_eq!(m.patterns[0].start.span.text(src), "(n:Person)");
-        assert_eq!(m.patterns[0].start.label.as_ref().unwrap().span.text(src), "Person");
+        assert_eq!(m.patterns[0].start.labels[0].span.text(src), "Person");
         let r = proj(&st, 1);
         assert_eq!(r.span.text(src), "RETURN n.name AS name");
         assert_eq!(r.items[0].expr.span.text(src), "n.name");

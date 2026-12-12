@@ -9,12 +9,15 @@
 //! # Dialect
 //!
 //! Clauses: `MATCH`, `OPTIONAL MATCH ... WHERE`, `UNWIND`, `WITH`, `RETURN`,
-//! `CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH DELETE`.
+//! `CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH DELETE`, and `LOCK` (a
+//! write lock on bound nodes; see [`LockClause`]).
+//!
+//! Expressions include `EXISTS { pattern [WHERE predicate] }`.
 //!
 //! Deliberately absent (the parser rejects them with a clear message):
 //! `shortestPath`, `REMOVE`, label mutation, `ON CREATE`/`ON MATCH`,
 //! `UNION`, `CASE`, map literals, subscripts, list comprehensions, `CALL`,
-//! multiple labels per node, `+=`.
+//! `+=`.
 
 // ====================================================================== //
 // Source locations
@@ -150,6 +153,7 @@ pub enum Clause {
     Merge(MergeClause),
     Set(SetClause),
     Delete(DeleteClause),
+    Lock(LockClause),
 }
 
 impl Clause {
@@ -162,16 +166,18 @@ impl Clause {
             Clause::Merge(c) => c.span,
             Clause::Set(c) => c.span,
             Clause::Delete(c) => c.span,
+            Clause::Lock(c) => c.span,
         }
     }
 
     /// True for clauses that modify the graph. Neo4j requires a `WITH`
     /// between a write clause and a following reading clause; `resolve`
     /// enforces that so any accepted text is valid on every backend.
+    /// `LOCK` counts as a write: on Neo4j it is lowered to a `SET`.
     pub fn is_write(&self) -> bool {
         matches!(
             self,
-            Clause::Create(_) | Clause::Merge(_) | Clause::Set(_) | Clause::Delete(_)
+            Clause::Create(_) | Clause::Merge(_) | Clause::Set(_) | Clause::Delete(_) | Clause::Lock(_)
         )
     }
 
@@ -303,6 +309,16 @@ pub struct DeleteClause {
     pub span: Span,
 }
 
+/// `LOCK var, var ...`: take a write lock on each bound node until the
+/// transaction ends. Neo4j has no explicit lock statement, so the backend
+/// writes a throwaway property (`SET var._lk = 0`), which takes the node's
+/// write lock. A SQL backend lowers it to `SELECT ... FOR UPDATE`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LockClause {
+    pub targets: Vec<Ident>,
+    pub span: Span,
+}
+
 // ====================================================================== //
 // Patterns
 // ====================================================================== //
@@ -327,16 +343,17 @@ pub struct Hop {
     pub node: NodePattern,
 }
 
-/// `(var:Label {key: expr, ...})`, every part optional.
+/// `(var:Label1:Label2 {key: expr, ...})`, every part optional.
 ///
-/// At most one label (the data model has exactly one label per node). A
-/// *new* node in `CREATE`/`MERGE` must have one; a reference to an already
-/// bound variable, like `(a)`, need not. `props` preserves source order and
-/// values are full expressions (`{name: a.name}`, `{scheme: $s}`).
+/// A *new* node in `CREATE`/`MERGE` must have at least one label; a
+/// reference to an already bound variable, like `(a)`, need not. In a
+/// pattern, every listed label must be present on the node. `props`
+/// preserves source order and values are full expressions
+/// (`{name: a.name}`, `{scheme: $s}`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodePattern {
     pub var: Option<Ident>,
-    pub label: Option<Ident>,
+    pub labels: Vec<Ident>,
     pub props: Vec<PropEntry>,
     pub span: Span,
 }
@@ -454,6 +471,13 @@ pub enum ExprKind {
     },
     /// `count(*)`
     CountStar,
+    /// `EXISTS { pattern, ... [WHERE predicate] }`: true if the patterns
+    /// match at least once. Variables already in scope are visible inside;
+    /// variables the patterns introduce are local to the braces.
+    Exists {
+        patterns: Vec<PathPattern>,
+        predicate: Option<Box<Expr>>,
+    },
     /// `ALL(x IN collection WHERE predicate)`, and the `ANY`/`NONE`/`SINGLE`
     /// forms. `variable` is scoped to `predicate` only (and, unlike a
     /// pattern or `UNWIND` variable, never outlives the quantifier).

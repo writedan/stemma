@@ -2,6 +2,7 @@ mod ast;
 mod parser;
 mod resolve;
 pub mod values;
+pub mod schema;
 mod query;
 pub use query::{Query, QueryError};
 pub use parser::lexer::{quote_ident, quote_name};

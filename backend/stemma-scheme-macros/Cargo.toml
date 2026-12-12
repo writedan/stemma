@@ -1,0 +1,14 @@
+[package]
+name = "stemma-scheme-macros"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+stemma-scheme = { path = "../stemma-scheme" }
+syn = "2"
+quote = "1"
+proc-macro2 = "1"

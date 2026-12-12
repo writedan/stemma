@@ -254,6 +254,9 @@ pub struct Analysis {
     /// Every `$parameter` the query mentions, so a missing binding can be
     /// reported before anything runs.
     pub params: BTreeSet<String>,
+    /// Parameters used directly as a value that gets stored (`SET n.x =
+    /// $p`, `CREATE (n:L {x: $p})`). These must not be bound to a map.
+    pub stored_params: BTreeSet<String>,
     /// `true` if any clause writes; `false` means the query is read-only.
     pub writes: bool,
 }
@@ -319,6 +322,7 @@ fn clause_name(c: &Clause) -> &'static str {
         Clause::Set(_) => "SET",
         Clause::Delete(d) if d.detach => "DETACH DELETE",
         Clause::Delete(_) => "DELETE",
+        Clause::Lock(_) => "LOCK",
     }
 }
 
@@ -405,6 +409,15 @@ fn declared_names(stmt: &Statement) -> HashSet<String> {
             }
             ExprKind::IsNull { operand, .. } => expr(operand, out),
             ExprKind::Call { args, .. } => args.iter().for_each(|a| expr(a, out)),
+            ExprKind::Exists {
+                patterns,
+                predicate,
+            } => {
+                patterns.iter().for_each(|p| pattern(p, out));
+                if let Some(p) = predicate {
+                    expr(p, out);
+                }
+            }
             ExprKind::Literal(_) | ExprKind::Param(_) | ExprKind::Variable(_) | ExprKind::CountStar => {}
         }
     }
@@ -448,7 +461,7 @@ fn declared_names(stmt: &Statement) -> HashSet<String> {
                     expr(&item.value, &mut out);
                 }
             }
-            Clause::Delete(_) => {}
+            Clause::Delete(_) | Clause::Lock(_) => {}
         }
     }
     out
@@ -628,12 +641,23 @@ impl<'a> Resolver<'a> {
                 for item in &s.items {
                     self.write_target(&item.target.name, item.target.span, &scope)?;
                     self.check_expr(&item.value, &scope, AggPolicy::Forbidden("SET"))?;
+                    self.note_stored(&item.value);
                 }
             }
             Clause::Delete(d) => {
                 self.analysis.writes = true;
                 for t in &d.targets {
                     self.write_target(&t.name, t.span, &scope)?;
+                }
+            }
+            Clause::Lock(l) => {
+                self.analysis.writes = true;
+                for t in &l.targets {
+                    let kind = lookup(&scope, &t.name, t.span)?;
+                    self.analysis.var_kinds.insert(t.span, kind);
+                    if kind != VarKind::Node {
+                        return Err(wrong_kind(&t.name, "a node", kind, t.span));
+                    }
                 }
             }
         }
@@ -733,17 +757,26 @@ impl<'a> Resolver<'a> {
         Ok(())
     }
 
+    fn note_stored(&mut self, e: &Expr) {
+        if let ExprKind::Param(p) = &e.kind {
+            self.analysis.stored_params.insert(p.clone());
+        }
+    }
+
     fn node(&mut self, n: &NodePattern, scope: &mut Scope, mode: Mode) -> Result<(), ResolveError> {
         // Property values are checked before this node's own variable is
         // declared, so a node cannot mention itself.
         for entry in &n.props {
             self.check_expr(&entry.value, scope, AggPolicy::Forbidden("a property map"))?;
+            if mode != Mode::Match {
+                self.note_stored(&entry.value);
+            }
         }
 
         let (name, declares, generated) = match &n.var {
             Some(v) => match scope.get(&v.name) {
                 Some(VarKind::Node) => {
-                    if mode != Mode::Match && (n.label.is_some() || !n.props.is_empty()) {
+                    if mode != Mode::Match && (!n.labels.is_empty() || !n.props.is_empty()) {
                         return Err(ResolveError::new(
                             ResolveErrorKind::RedeclaredNode(v.name.clone()),
                             n.span,
@@ -764,14 +797,14 @@ impl<'a> Resolver<'a> {
             None => (self.fresh(), true, true),
         };
 
-        if declares && mode != Mode::Match && n.label.is_none() {
+        if declares && mode != Mode::Match && n.labels.is_empty() {
             return Err(ResolveError::new(
                 ResolveErrorKind::MissingLabel {
                     clause: mode.clause(),
                 },
                 n.span,
             )
-            .with_hint("every node has exactly one label, e.g. `(n:Person)`"));
+            .with_hint("give the node a label, e.g. `(n:Person)`"));
         }
 
         self.analysis.nodes.insert(
@@ -788,6 +821,9 @@ impl<'a> Resolver<'a> {
     fn rel(&mut self, r: &RelPattern, scope: &mut Scope, mode: Mode) -> Result<(), ResolveError> {
         for entry in &r.props {
             self.check_expr(&entry.value, scope, AggPolicy::Forbidden("a property map"))?;
+            if mode != Mode::Match {
+                self.note_stored(&entry.value);
+            }
         }
 
         if mode != Mode::Match {
@@ -1044,6 +1080,20 @@ impl<'a> Resolver<'a> {
                 predicate,
                 ..
             } => self.check_quantifier(variable, collection, predicate, scope),
+            ExprKind::Exists {
+                patterns,
+                predicate,
+            } => {
+                let forbidden = AggPolicy::Forbidden("EXISTS");
+                let mut inner = scope.clone();
+                for p in patterns {
+                    self.pattern(p, &mut inner, Mode::Match)?;
+                }
+                match predicate {
+                    Some(p) => self.check_expr(p, &inner, forbidden),
+                    None => Ok(()),
+                }
+            }
         }
     }
 
@@ -1269,6 +1319,57 @@ mod tests {
         for q in queries {
             ok(q);
         }
+    }
+
+    #[test]
+    fn lock_rules() {
+        let a = ok("MATCH (n) WHERE n._id = $id LOCK n RETURN n._rev AS rev");
+        assert!(a.writes);
+        assert!(matches!(kind("LOCK n"), ResolveErrorKind::UndefinedVariable(_)));
+        assert_eq!(
+            kind("MATCH (a)-[r]->(b) LOCK r"),
+            wk("r", "a node", "a relationship")
+        );
+        assert_eq!(kind("UNWIND $xs AS x LOCK x"), wk("x", "a node", "a value"));
+        assert!(matches!(
+            kind("MATCH (n) LOCK n MATCH (m) RETURN m"),
+            ResolveErrorKind::ReadAfterWrite { .. }
+        ));
+        ok("MATCH (n) LOCK n WITH n MATCH (n)-->(m) RETURN m");
+    }
+
+    #[test]
+    fn exists_scoping() {
+        ok("MATCH (n) WHERE EXISTS { MATCH (n)-[:R]->(m) WHERE m.x = n.x } RETURN n");
+        assert!(matches!(
+            kind("MATCH (n) WHERE EXISTS { MATCH (n)-->(m) } RETURN m"),
+            ResolveErrorKind::UndefinedVariable(_)
+        ));
+        assert!(matches!(
+            kind("MATCH (n) WHERE EXISTS { MATCH (n)-->(m) WHERE count(*) > 1 } RETURN n"),
+            ResolveErrorKind::AggregateNotAllowed { .. }
+        ));
+        ok("MATCH (n) WHERE EXISTS { MATCH (n)-->(m) } AND EXISTS { MATCH (n)<--(m) } RETURN n");
+        let a = ok("MATCH (n) WHERE EXISTS { MATCH (n)-->(:L) } RETURN n");
+        let anon: Vec<_> = a.nodes.values().filter(|b| b.generated).collect();
+        assert_eq!(anon.len(), 1);
+        ok("MATCH (n) WHERE EXISTS { MATCH (n)-->(x) } WITH n MATCH (n)<--(x) RETURN x");
+    }
+
+    #[test]
+    fn multiple_labels() {
+        ok("CREATE (n:Obj:`p::Person` {_id: $id})");
+        ok("MATCH (n:Obj:Person) RETURN n");
+        assert!(matches!(
+            kind("MATCH (n) MERGE (n:Obj)"),
+            ResolveErrorKind::RedeclaredNode(_)
+        ));
+    }
+
+    #[test]
+    fn unwound_maps_allow_property_access() {
+        ok("UNWIND $rows AS row MERGE (n:SchemeEntity {name: row.name}) SET n.display = row.display");
+        ok("UNWIND $rows AS row MATCH (a:X {name: row.from}), (b:X {name: row.to}) MERGE (a)-[:R {name: row.field}]->(b)");
     }
 
     #[test]

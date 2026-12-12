@@ -52,6 +52,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     dotenv::dotenv().ok();
 
     let db = init_neo4j().await?;
+    stemma_server::init(&db).await.map_err(|e| format!("{e:#}"))?;
     let db = Arc::new(db);
 
     let app = stemma_server::router(db);

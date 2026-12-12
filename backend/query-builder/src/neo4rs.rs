@@ -41,8 +41,9 @@ use crate::query::{Query, QueryError};
 use crate::resolve::{Column, VarKind};
 use crate::values::{Node, Path, PropertyValue, QueryResult, Relation, Row, RowValue};
 use ::neo4rs as driver;
-use ::neo4rs::{Graph, Node as NeoNode, Path as NeoPath, Relation as NeoRelation, Row as NeoRow};
-use std::collections::HashMap;
+use ::neo4rs::{Graph, Node as NeoNode, Path as NeoPath, Relation as NeoRelation, Row as NeoRow, Txn};
+use crate::schema::SchemaOp;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 // ====================================================================== //
@@ -171,6 +172,25 @@ impl Error {
         }
     }
 
+    /// The class of the Neo4j status code, when there is one.
+    pub fn status_class(&self) -> StatusClass {
+        match self.code() {
+            Some(code) => StatusClass::of(code),
+            None => StatusClass::Unknown,
+        }
+    }
+
+    /// For a constraint violation, which label and property it was on, as
+    /// far as the server's message says.
+    pub fn constraint(&self) -> Option<ConstraintInfo> {
+        match &self.kind {
+            ErrorKind::ConstraintViolation { source, .. } => {
+                Some(ConstraintInfo::parse(&format!("{source} {source:?}")))
+            }
+            _ => None,
+        }
+    }
+
     /// `true` if running the same statement again may succeed.
     pub fn is_retryable(&self) -> bool {
         matches!(
@@ -209,6 +229,53 @@ fn decode(column: &str, detail: impl Into<String>) -> Error {
         column: column.to_string(),
         detail: detail.into(),
     })
+}
+
+/// The classification part of a Neo4j status code
+/// (`Neo.<Classification>.<Category>.<Title>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusClass {
+    ClientError,
+    ClientNotification,
+    TransientError,
+    DatabaseError,
+    Unknown,
+}
+
+impl StatusClass {
+    pub fn of(code: &str) -> StatusClass {
+        match code.split('.').nth(1) {
+            Some("ClientError") => StatusClass::ClientError,
+            Some("ClientNotification") => StatusClass::ClientNotification,
+            Some("TransientError") => StatusClass::TransientError,
+            Some("DatabaseError") => StatusClass::DatabaseError,
+            _ => StatusClass::Unknown,
+        }
+    }
+}
+
+/// What a uniqueness violation was about. Neo4j only reports this in the
+/// message text (`Node(5) already exists with label `IdentKey` and property
+/// `k` = 'x'`), so either part may be missing if the wording changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConstraintInfo {
+    pub label: Option<String>,
+    pub property: Option<String>,
+}
+
+impl ConstraintInfo {
+    pub(crate) fn parse(text: &str) -> ConstraintInfo {
+        fn after(text: &str, marker: &str) -> Option<String> {
+            let start = text.find(marker)? + marker.len();
+            let rest = &text[start..];
+            let end = rest.find('`')?;
+            Some(rest[..end].to_string())
+        }
+        ConstraintInfo {
+            label: after(text, "label `"),
+            property: after(text, "property `"),
+        }
+    }
 }
 
 // ---- classification ----------------------------------------------------------
@@ -308,18 +375,31 @@ pub async fn execute(graph: &Graph, query: &Query) -> Result<QueryResult, Error>
     result.map_err(|e| e.with_cypher(cypher))
 }
 
+/// Runs `query` inside an open transaction and collects its rows. Nothing
+/// is committed; the caller commits or rolls back `txn`.
+pub async fn execute_in(txn: &mut Txn, query: &Query) -> Result<QueryResult, Error> {
+    query.check_params()?;
+    let cypher = print(query.statement());
+    let columns = query.analysis().result.clone().unwrap_or_default();
+    let result = run_in(txn, &cypher, query, &columns).await;
+    result.map_err(|e| e.with_cypher(cypher))
+}
+
+fn driver_query(cypher: &str, query: &Query) -> driver::Query {
+    let mut q = driver::query(cypher);
+    for (name, value) in query.parameters() {
+        q = q.param(name, to_bolt(value));
+    }
+    q
+}
+
 async fn run(
     graph: &Graph,
     cypher: &str,
     query: &Query,
     columns: &[Column],
 ) -> Result<QueryResult, Error> {
-    let mut q = driver::query(cypher);
-    for (name, value) in query.parameters() {
-        q = bind_param(q, name, value);
-    }
-
-    let mut stream = graph.execute(q).await.map_err(classify)?;
+    let mut stream = graph.execute(driver_query(cypher, query)).await.map_err(classify)?;
     let mut rows = Vec::new();
     loop {
         match stream.next().await {
@@ -332,19 +412,59 @@ async fn run(
     Ok(QueryResult { rows })
 }
 
-fn bind_param(q: driver::Query, name: &str, value: &PropertyValue) -> driver::Query {
-    match value {
-        PropertyValue::String(s) => q.param(name, s.clone()),
-        PropertyValue::Integer(i) => q.param(name, *i),
-        PropertyValue::Float(f) => q.param(name, *f),
-        PropertyValue::Boolean(b) => q.param(name, *b),
-        PropertyValue::StringArray(v) => q.param(name, v.clone()),
-        PropertyValue::IntegerArray(v) => q.param(name, v.clone()),
-        PropertyValue::FloatArray(v) => q.param(name, v.clone()),
-        PropertyValue::BooleanArray(v) => q.param(name, v.clone()),
-        // An explicit null, not an omitted parameter.
-        PropertyValue::Null => q.param(name, Option::<String>::None),
+async fn run_in(txn: &mut Txn, cypher: &str, query: &Query, columns: &[Column]) -> Result<QueryResult, Error> {
+    let mut stream = txn.execute(driver_query(cypher, query)).await.map_err(classify)?;
+    let mut rows = Vec::new();
+    loop {
+        match stream.next(txn.handle()).await {
+            Ok(Some(neo_row)) => rows.push(map_row(&neo_row, columns)?),
+            Ok(None) => break,
+            Err(e) => return Err(classify(e)),
+        }
     }
+    Ok(QueryResult { rows })
+}
+
+fn to_bolt(value: &PropertyValue) -> driver::BoltType {
+    fn map(m: &BTreeMap<String, PropertyValue>) -> driver::BoltType {
+        m.iter()
+            .map(|(k, v)| (k.clone(), to_bolt(v)))
+            .collect::<HashMap<String, driver::BoltType>>()
+            .into()
+    }
+    match value {
+        PropertyValue::String(s) => s.clone().into(),
+        PropertyValue::Integer(i) => (*i).into(),
+        PropertyValue::Float(f) => (*f).into(),
+        PropertyValue::Boolean(b) => (*b).into(),
+        PropertyValue::StringArray(v) => v.clone().into(),
+        PropertyValue::IntegerArray(v) => v.clone().into(),
+        PropertyValue::FloatArray(v) => v.clone().into(),
+        PropertyValue::BooleanArray(v) => v.clone().into(),
+        // An explicit null, not an omitted parameter.
+        PropertyValue::Null => Option::<String>::None.into(),
+        PropertyValue::Map(m) => map(m),
+        PropertyValue::MapArray(ms) => ms.iter().map(map).collect::<Vec<_>>().into(),
+    }
+}
+
+// ====================================================================== //
+// Schema management
+// ====================================================================== //
+
+/// Creates every constraint and index in `ops` that doesn't exist yet.
+/// Idempotent: each one is named deterministically and created with
+/// `IF NOT EXISTS`. Schema statements can't share a transaction with data
+/// writes in Neo4j, so each runs on its own.
+pub async fn ensure(graph: &Graph, ops: &[SchemaOp]) -> Result<(), Error> {
+    for op in ops {
+        let cypher = op.to_cypher();
+        graph
+            .run(driver::query(&cypher))
+            .await
+            .map_err(|e| classify(e).with_cypher(cypher.clone()))?;
+    }
+    Ok(())
 }
 
 // ====================================================================== //
@@ -507,6 +627,7 @@ fn map_node(n: &NeoNode, column: &str) -> Result<Node, Error> {
     Ok(Node {
         id: n.id(),
         label: n.labels().into_iter().next().unwrap_or("").to_string(),
+        labels: n.labels().into_iter().map(str::to_string).collect(),
         properties,
     })
 }
@@ -628,6 +749,49 @@ mod tests {
 
     fn boxed(msg: &str) -> BoxError {
         msg.to_string().into()
+    }
+
+    #[test]
+    fn status_classes() {
+        assert_eq!(StatusClass::of("Neo.ClientError.Schema.ConstraintValidationFailed"), StatusClass::ClientError);
+        assert_eq!(StatusClass::of("Neo.TransientError.Transaction.DeadlockDetected"), StatusClass::TransientError);
+        assert_eq!(StatusClass::of("Neo.DatabaseError.General.UnknownError"), StatusClass::DatabaseError);
+        assert_eq!(StatusClass::of("nonsense"), StatusClass::Unknown);
+        let e = Error::new(ErrorKind::Transient {
+            code: Some("Neo.TransientError.Transaction.LockClientStopped".into()),
+            source: boxed("x"),
+        });
+        assert_eq!(e.status_class(), StatusClass::TransientError);
+    }
+
+    #[test]
+    fn constraint_details_come_from_the_message() {
+        let e = Error::new(ErrorKind::ConstraintViolation {
+            code: Some("Neo.ClientError.Schema.ConstraintValidationFailed".into()),
+            source: boxed("Node(5) already exists with label `IdentKey` and property `k` = 'a|b|c'"),
+        });
+        assert_eq!(
+            e.constraint(),
+            Some(ConstraintInfo {
+                label: Some("IdentKey".into()),
+                property: Some("k".into()),
+            })
+        );
+        assert_eq!(decode("n", "x").constraint(), None);
+    }
+
+    #[test]
+    fn map_parameters_convert_to_bolt_maps() {
+        let mut row = BTreeMap::new();
+        row.insert("name".to_string(), PropertyValue::from("Person"));
+        row.insert("n".to_string(), PropertyValue::Integer(2));
+        match to_bolt(&PropertyValue::MapArray(vec![row])) {
+            driver::BoltType::List(l) => {
+                assert_eq!(l.len(), 1);
+                assert!(matches!(l.value[0], driver::BoltType::Map(_)));
+            }
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
