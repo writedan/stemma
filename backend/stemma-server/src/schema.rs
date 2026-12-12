@@ -23,18 +23,16 @@
 //! plugin `host`, scheme 0.
 //!
 //! An instance's identity is found by walking its entity's `identify`
-//! fields down to a scalar; see [`resolve`].
+//! fields down to a scalar; see [`identify_chain`]. The values found there
+//! are kept as `IdentKey`s by the write path (`write::ident`).
 
 use crate::scalars::{HostScalar, HOST_PLUGIN, HOST_SCHEME};
-use anyhow::{anyhow, Context, Result};
-use neo4rs::Graph;
-use query_builder::neo4rs::execute;
-use query_builder::{query, quote_name, values::{Node, PropertyValue}};
+use anyhow::{anyhow, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, LazyLock, RwLock};
 use stemma_scheme::{
-    EntityDecl, FieldDecl, QualifiedName, Schema, TriggerDecl, TypeDecl, VariantDecl, VariantPayload,
+    EntityDecl, FieldDecl, QualifiedName, Schema, TypeDecl, VariantDecl, VariantPayload,
 };
 
 /// Identifies which plugin's schema/instances a lookup is scoped to.
@@ -209,6 +207,9 @@ pub struct FieldDef {
     pub many: bool,
     pub optional: bool,
     pub via: bool,
+    /// For a `via` field, the edge entity it goes through; `target` is
+    /// where the edge points.
+    pub edge: Option<FieldTarget>,
     pub identify: bool,
     pub auto: bool,
     pub kind: bool,
@@ -220,27 +221,30 @@ pub struct FieldDef {
     pub derived: Option<Vec<String>>,
 }
 
+impl FieldDef {
+    /// Whether the field owns what it points at: an owned entity, a `via`
+    /// edge entity, or a type value. Owned nodes live and die with their
+    /// owner; everything else is a reference.
+    pub fn is_owned(&self) -> bool {
+        self.derived.is_none()
+            && match self.target {
+                FieldTarget::Entity { .. } => self.via || !self.is_ref,
+                FieldTarget::Type { .. } => true,
+                FieldTarget::Scalar { .. } => false,
+            }
+    }
+
+    pub fn is_scalar(&self) -> bool {
+        matches!(self.target, FieldTarget::Scalar { .. })
+    }
+}
+
 /// The plugin, name and pinned scheme of a `via` field's ultimate target.
 #[derive(Debug, Clone)]
 pub struct ViaTarget {
     pub plugin: PluginId,
     pub name: String,
     pub version: i64,
-}
-
-/// A trigger's label and, if it has a discriminant, the field to read it
-/// from.
-#[derive(Debug, Clone)]
-pub struct TriggerInfo {
-    pub label: String,
-    pub kind_property: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct OnTriggerFields {
-    pub from_field: String,
-    pub to_field: String,
-    pub info: TriggerInfo,
 }
 
 fn all_types(schema: &Schema) -> Vec<&TypeDecl> {
@@ -311,6 +315,10 @@ fn field_def(p: &Published, f: &FieldDecl) -> Result<FieldDef> {
         many: f.many,
         optional: f.optional,
         via: f.via.is_some(),
+        edge: match &f.via {
+            Some(qn) => Some(resolve_target(p, qn, false)?),
+            None => None,
+        },
         identify: f.identify,
         auto: f.auto,
         kind: f.kind,
@@ -350,6 +358,7 @@ fn variant_def(p: &Published, v: &VariantDecl) -> Result<Option<Vec<FieldDef>>> 
                         many: false,
                         optional: false,
                         via: false,
+                        edge: None,
                         identify: false,
                         auto: false,
                         kind: false,
@@ -439,41 +448,53 @@ pub fn via_target(plugin: &PluginId, edge_entity: &str, version: i64) -> Result<
     }
 }
 
-/// The trigger, if any, declared `via` this edge entity.
-pub fn trigger_for_edge(plugin: &PluginId, edge_entity: &str, version: i64) -> Result<Option<TriggerInfo>> {
-    let p = published(plugin, version)?;
-    let kind_property = find_entity(&p, edge_entity)
-        .and_then(|e| e.fields.iter().find(|f| f.kind))
-        .map(|f| f.name.clone());
-    Ok(p.ir.triggers.iter().find_map(|t| match t {
-        TriggerDecl::Via { label, edge } if edge.ns.is_none() && edge.name == edge_entity => {
-            Some(TriggerInfo { label: label.clone(), kind_property: kind_property.clone() })
-        }
-        _ => None,
-    }))
+/// The fields of a stored node: an entity's fields, or, for a type value
+/// node (`ty` is its type), its variant's payload fields.
+pub fn node_fields(plugin: &PluginId, entity: &str, ty: Option<&str>, version: i64) -> Result<Vec<FieldDef>> {
+    match ty {
+        None => entity_fields(plugin, entity, version),
+        Some(t) => Ok(type_variant_fields(plugin, t, entity, version)?.unwrap_or_default()),
+    }
 }
 
-/// Every `on`-form trigger declared on `entity`.
-pub fn triggers_on_entity(plugin: &PluginId, entity: &str, version: i64) -> Result<Vec<OnTriggerFields>> {
+/// `name` and, if it is a group, every choice inside it: what a search
+/// filter `[type = name]` matches.
+pub fn variant_names_under(plugin: &PluginId, type_name: &str, name: &str, version: i64) -> Result<Vec<String>> {
+    fn find<'a>(t: &'a TypeDecl, name: &str) -> Option<&'a VariantDecl> {
+        for v in &t.variants {
+            if v.name == name {
+                return Some(v);
+            }
+            if let VariantPayload::Group { group } = &v.payload {
+                if group.name == name {
+                    return Some(v);
+                }
+                if let Some(found) = find(group, name) {
+                    return Some(found);
+                }
+            }
+        }
+        None
+    }
     let p = published(plugin, version)?;
-    let decl = find_entity(&p, entity);
-    Ok(p.ir
-        .triggers
-        .iter()
-        .filter_map(|t| match t {
-            TriggerDecl::On { label, entity: e, from, to, kind } if e == entity => Some(OnTriggerFields {
-                from_field: from.clone(),
-                to_field: to.clone(),
-                info: TriggerInfo {
-                    label: label.clone(),
-                    kind_property: kind.as_ref().and_then(|k| {
-                        decl.and_then(|d| d.fields.iter().find(|f| &f.target == k)).map(|f| f.name.clone())
-                    }),
-                },
-            }),
-            _ => None,
-        })
-        .collect())
+    let t = all_types(&p.ir)
+        .into_iter()
+        .find(|t| t.name == type_name)
+        .ok_or_else(|| anyhow!("'{type_name}' is not a known type (plugin '{plugin}', v{version})"))?;
+    let mut out = vec![name.to_string()];
+    if let Some(v) = find(t, name) {
+        if let VariantPayload::Group { group } = &v.payload {
+            out.push(group.name.clone());
+            collect_variant_names(group, &mut out);
+        }
+    }
+    Ok(out)
+}
+
+/// The search keys `plugin` declares on `entity` at `version`.
+pub fn searches(plugin: &PluginId, entity: &str, version: i64) -> Result<Vec<stemma_scheme::SearchKey>> {
+    let p = published(plugin, version)?;
+    Ok(p.ir.searches.iter().filter(|s| s.entity == entity).flat_map(|s| s.keys.clone()).collect())
 }
 
 /// The name of the default choice of `type_name`.
@@ -496,12 +517,13 @@ pub fn default_variant(plugin: &PluginId, type_name: &str, version: i64) -> Resu
 /// The `identify` chain from an entity to the scalar holding its
 /// identifier: the hops (with the plugin each lands in) and the scalar's
 /// property name.
-struct IdentifyChain {
-    hops: Vec<(String, PluginId)>,
-    terminal_property: String,
+pub struct IdentifyChain {
+    pub hops: Vec<(String, PluginId)>,
+    pub terminal_property: String,
+    pub terminal: FieldTarget,
 }
 
-fn identify_chain(plugin: &PluginId, entity: &str, version: i64) -> Result<IdentifyChain> {
+pub fn identify_chain(plugin: &PluginId, entity: &str, version: i64) -> Result<IdentifyChain> {
     let mut hops = Vec::new();
     let (mut cur_plugin, mut cur_entity, mut cur_version) = (plugin.clone(), entity.to_string(), version);
     for _ in 0..32 {
@@ -516,7 +538,9 @@ fn identify_chain(plugin: &PluginId, entity: &str, version: i64) -> Result<Ident
                 cur_entity = name.clone();
                 cur_version = *v;
             }
-            FieldTarget::Scalar { .. } => return Ok(IdentifyChain { hops, terminal_property: f.name.clone() }),
+            FieldTarget::Scalar { .. } => {
+                return Ok(IdentifyChain { hops, terminal_property: f.name.clone(), terminal: f.target.clone() })
+            }
             FieldTarget::Type { .. } => {
                 return Err(anyhow!(
                     "'{cur_entity}'s identify field '{}' targets a type, which is never identifiable",
@@ -526,42 +550,6 @@ fn identify_chain(plugin: &PluginId, entity: &str, version: i64) -> Result<Ident
         }
     }
     Err(anyhow!("'{entity}'s identify chain is too long"))
-}
-
-/// Finds an instance of `plugin`'s `entity` by one of its identifiers.
-/// Scoped to `plugin`: the same entity name in another plugin is never
-/// matched.
-pub async fn resolve(graph: &Graph, plugin: &PluginId, entity: &str, identifier: &str) -> Result<Node> {
-    let ctx = || format!("resolve: failed to find '{entity}' '{identifier}' (plugin '{plugin}')");
-    let version = current_version(plugin).with_context(ctx)?;
-    let chain = identify_chain(plugin, entity, version).with_context(ctx)?;
-
-    let mut cy = format!("MATCH (owner:{} {{plugin:$p0}})", quote_name(entity));
-    let mut params: Vec<(String, PropertyValue)> =
-        vec![("p0".to_string(), PropertyValue::String(plugin.as_str().to_string()))];
-    let mut prev_var = "owner".to_string();
-    for (i, (hop, hop_plugin)) in chain.hops.iter().enumerate() {
-        let var = format!("h{i}");
-        let name_param = format!("hop{i}");
-        let plugin_param = format!("hopPlugin{i}");
-        cy.push_str(&format!("-[:HAS_VALUE {{name:${name_param}}}]->({var} {{plugin:${plugin_param}}})"));
-        params.push((name_param, PropertyValue::String(hop.clone())));
-        params.push((plugin_param, PropertyValue::String(hop_plugin.as_str().to_string())));
-        prev_var = var;
-    }
-    cy.push_str(&format!(" WHERE {}.{} = $identifier RETURN owner", prev_var, quote_name(&chain.terminal_property)));
-
-    let mut q = query!(cy).param("identifier", PropertyValue::String(identifier.to_string()));
-    for (k, v) in params {
-        q = q.param(&k, v);
-    }
-
-    let result = execute(graph, &q).await.with_context(ctx)?;
-    result
-        .nodes_for("owner")
-        .into_iter()
-        .next()
-        .ok_or_else(|| anyhow!("no '{entity}' found for identifier '{identifier}' (plugin '{plugin}')").context(ctx()))
 }
 
 // =====================================================================

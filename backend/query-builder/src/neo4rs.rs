@@ -332,6 +332,12 @@ pub(crate) fn looks_like_auth(debug: &str) -> bool {
     debug.starts_with("AuthenticationError")
 }
 
+/// Classifies an error the driver returned outside [`execute`], such as
+/// from a transaction's commit.
+pub fn classify_driver_error(e: driver::Error) -> Error {
+    classify(e)
+}
+
 fn classify(e: driver::Error) -> Error {
     let text = e.to_string();
     let debug = format!("{e:?}");

@@ -4,9 +4,10 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! The phase 0 round trip, kept passing through phase 1: install the
-//! gedcomx schema (now as a default plugin), create a Person, QUERY it,
-//! patch its names, QUERY again.
+//! The phase 0 round trip, kept passing since: install the gedcomx schema
+//! (as a default plugin), create a Person, QUERY it, patch its names, QUERY
+//! again. Since phase 2 records are addressed by `_id` and patches need
+//! `If-Match`.
 //!
 //! Needs Neo4j 5, so it is `#[ignore]`d. Credentials are read from
 //! `backend/.env` (or the environment, which takes precedence). To run it:
@@ -56,12 +57,15 @@ async fn fresh_install(graph: &Graph) {
 }
 
 async fn call(app: &axum::Router, method: Method, uri: &str, body: Value) -> (StatusCode, Value) {
-    let req = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header("content-type", "application/json")
-        .body(Body::from(body.to_string()))
-        .unwrap();
+    call_with(app, method, uri, body, &[]).await
+}
+
+async fn call_with(app: &axum::Router, method: Method, uri: &str, body: Value, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri).header("content-type", "application/json");
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let req = req.body(Body::from(body.to_string())).unwrap();
     let res = app.clone().oneshot(req).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
@@ -85,7 +89,7 @@ fn full_texts(person: &Value) -> Vec<String> {
 
 const SCHEMA_NODES: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger)";
 const BOOKKEEPING: &str = "(n:SchemeEntity OR n:SchemeType OR n:SchemeScalar OR n:SchemeHop OR n:SchemeTrigger \
-                           OR n:Scheme OR n:PluginRelease OR n:StemmaState)";
+                           OR n:Scheme OR n:PluginRelease OR n:StemmaState OR n:Change OR n:IdentKey OR n:SearchKey)";
 
 #[tokio::test]
 #[ignore = "needs Neo4j 5 (backend/docker-compose.yml); run with --ignored"]
@@ -125,31 +129,35 @@ async fn round_trip() {
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "create failed: {body}");
-    assert!(body["_ref"].is_i64(), "create should return a _ref: {body}");
+    assert_eq!(status, StatusCode::CREATED, "create failed: {body}");
+    let id = body["_id"].as_str().expect("create should return an _id").to_string();
 
     let unstamped = count(
         &graph,
-        &format!("MATCH (n) WHERE NOT {BOOKKEEPING} AND (n.plugin IS NULL OR n.scheme IS NULL) RETURN count(n) AS c"),
+        &format!(
+            "MATCH (n) WHERE NOT {BOOKKEEPING} AND (NOT n:Obj OR n._id IS NULL OR n._rev IS NULL OR n._plugin IS NULL \
+             OR n._entity IS NULL OR n._scheme IS NULL) RETURN count(n) AS c"
+        ),
     )
     .await;
-    assert_eq!(unstamped, 0, "instance nodes without plugin/scheme");
+    assert_eq!(unstamped, 0, "instance nodes without the storage model's properties");
 
     let (status, person) = call(&app, query_method(), &person_url, names_selection.clone()).await;
     assert_eq!(status, StatusCode::OK, "query failed: {person}");
     assert_eq!(full_texts(&person), vec!["Alice Smith"]);
+    assert_eq!(person["_id"], json!(id));
+    assert_eq!(person["_rev"], json!(1));
+    assert_eq!(person["_entity"], json!("Person"));
 
     let (status, _) = call(&app, query_method(), &format!("/plugins/other/objects/Person/{ALICE}"), json!([])).await;
     assert_ne!(status, StatusCode::OK, "lookup leaked across plugins");
 
-    let (status, body) = call(
-        &app,
-        Method::PATCH,
-        &format!("{person_url}/names"),
-        json!({ "add": [ { "conclusion": {}, "nameForms": [ { "fullText": "Alice Jones" } ] } ] }),
-    )
-    .await;
+    let add = json!({ "add": [ { "conclusion": {}, "nameForms": [ { "fullText": "Alice Jones" } ] } ] });
+    let (status, _) = call(&app, Method::PATCH, &format!("{person_url}/names"), add.clone()).await;
+    assert_eq!(status, StatusCode::PRECONDITION_REQUIRED, "a patch without If-Match should be refused");
+    let (status, body) = call_with(&app, Method::PATCH, &format!("{person_url}/names"), add, &[("if-match", "\"1\"")]).await;
     assert_eq!(status, StatusCode::OK, "patch failed: {body}");
+    assert_eq!(body["_rev"], json!(2));
 
     let (status, person) = call(&app, query_method(), &person_url, names_selection).await;
     assert_eq!(status, StatusCode::OK, "query after patch failed: {person}");
@@ -173,10 +181,10 @@ async fn round_trip() {
         json!({ "subject": { "conclusion": {} } }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK, "`auto` should make the identifier: {body}");
+    assert_eq!(status, StatusCode::CREATED, "`auto` should make the identifier: {body}");
     let generated = count(
         &graph,
-        "MATCH (i:Identifier) WHERE i.value STARTS WITH 'urn:uuid:' AND i.type = 'Primary' RETURN count(i) AS c",
+        "MATCH (i:Obj {_entity: 'Identifier'}) WHERE i.value STARTS WITH 'urn:uuid:' AND i.type = 'Primary' RETURN count(i) AS c",
     )
     .await;
     assert_eq!(generated, 1, "Identifier.value should come from uuidUrn and its type default to Primary");

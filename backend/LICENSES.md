@@ -967,7 +967,7 @@ DEALINGS IN THE SOFTWARE.
 
 <details>
 <summary>
-<a href="https://github.com/indexmap-rs/indexmap">indexmap 2.14.2</a>
+<a href="https://github.com/indexmap-rs/indexmap">indexmap 2.15.0</a>
 </summary>
 
 ```text
