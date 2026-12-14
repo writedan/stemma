@@ -14,12 +14,14 @@
 //!
 //! **Each test deletes everything in the database first.**
 
+mod common;
+
 use neo4rs::{BoltType, ConfigBuilder, Graph};
 use std::collections::BTreeMap;
 use stemma_server::install::{self, Publication};
 use stemma_server::schema::{self, PluginId};
 
-const GEDCOMX_ID: &str = "github.com/writedan/stemma-gedcomx";
+const DEFAULT_ID: &str = "github.com/writedan/stemma-default";
 const LEGACY: &str = include_str!("fixtures/legacy-gedcomx.cypher");
 
 async fn fresh() -> Graph {
@@ -156,22 +158,18 @@ fn assert_same(what: &str, legacy: &[String], ours: &[String]) {
 
 #[tokio::test]
 #[ignore = "needs Neo4j 5"]
-async fn gedcomx_installs_like_the_legacy_generator() {
+async fn the_default_schema_installs_like_the_legacy_generator() {
     let graph = fresh().await;
     for stmt in statements(LEGACY) {
         graph.run(neo4rs::query(&stmt)).await.unwrap_or_else(|e| panic!("legacy statement failed: {e}\n{stmt}"));
     }
 
-    let dir = stemma_server::plugins::load_dir(std::path::Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../plugins/gedcomx"
-    )))
-    .unwrap();
+    let dir = stemma_server::plugins::load_dir(&common::phase1_schema_only()).unwrap();
     let publication = stemma_server::plugins::install_dir(&graph, &dir).await.unwrap();
     assert_eq!(publication, Publication::New { scheme: 1 });
 
     let (legacy_nodes, legacy_rels) = shape(&graph, None).await;
-    let (nodes, rels) = shape(&graph, Some(GEDCOMX_ID)).await;
+    let (nodes, rels) = shape(&graph, Some(DEFAULT_ID)).await;
     assert!(legacy_rels.len() > 400, "the legacy schema didn't install: {} relationships", legacy_rels.len());
     assert_same("nodes", &legacy_nodes, &nodes);
     assert_same("relationships", &legacy_rels, &rels);
@@ -179,7 +177,7 @@ async fn gedcomx_installs_like_the_legacy_generator() {
     let mut rows = graph
         .execute(
             neo4rs::query("MATCH (s:Scheme {plugin: $p}) RETURN s.scheme AS scheme, s.source AS source, s.hash AS hash, s.pins AS pins, s.ir AS ir")
-                .param("p", GEDCOMX_ID),
+                .param("p", DEFAULT_ID),
         )
         .await
         .unwrap();

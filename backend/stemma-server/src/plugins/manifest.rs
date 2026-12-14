@@ -8,7 +8,7 @@
 //! may touch, and what its WASM provides.
 //!
 //! Names of other plugins' entities and functions are written with the
-//! aliases of the schema's `use` lines (`gedcomx::Person`); the plugin's own
+//! aliases of the schema's `use` lines (`stemma::Person`); the plugin's own
 //! are written bare (`Person`) or with its own alias.
 
 use crate::read::MAX_DEPTH;
@@ -46,6 +46,9 @@ pub struct Capabilities {
     pub relink: bool,
     #[serde(default)]
     pub import: bool,
+    /// May the plugin read stored files and store new ones (D56)?
+    #[serde(default)]
+    pub files: bool,
     /// Generators written under `[capabilities]`, as in the spec's example;
     /// they are moved to the manifest's own `generators`.
     #[serde(default)]
@@ -63,6 +66,7 @@ impl Capabilities {
             || more(&self.hook, &other.hook)
             || (self.relink && !other.relink)
             || (self.import && !other.import)
+            || (self.files && !other.files)
     }
 }
 
@@ -153,6 +157,10 @@ pub struct Migrations {
 pub struct Manifest {
     pub id: String,
     pub alias: String,
+    /// The name people see in messages, in plain words. The alias is used
+    /// when there is none.
+    #[serde(default)]
+    pub title: Option<String>,
     pub version: String,
     pub ir_version: u32,
     #[serde(default)]
@@ -193,6 +201,9 @@ impl Manifest {
         if !is_name(&m.alias) {
             bail!("the alias `{}` should be a single word of letters and digits", m.alias);
         }
+        if m.title.as_deref().is_some_and(|t| t.trim().is_empty()) {
+            m.title = None;
+        }
         semver::Version::parse(&m.version).with_context(|| format!("`{}` isn't a valid version", m.version))?;
         if m.ir_version != stemma_scheme::IR_VERSION {
             bail!("the plugin is written for schema version {}, but this server understands version {}", m.ir_version, stemma_scheme::IR_VERSION);
@@ -205,6 +216,11 @@ impl Manifest {
             semver::VersionReq::parse(r).with_context(|| format!("`[migrations] from` has `{r}`, which isn't a valid range"))?;
         }
         Ok(m)
+    }
+
+    /// The name people see: the title, or else the alias.
+    pub fn name(&self) -> &str {
+        self.title.as_deref().map(str::trim).unwrap_or(&self.alias)
     }
 
     pub fn semver(&self) -> semver::Version {
@@ -377,7 +393,13 @@ impl Manifest {
         Ok(())
     }
 
+    /// A function's parameter or result type: `json`, a host scalar
+    /// (`host::string`), an entity (`Person`, `alias::Person`), or a list of
+    /// one of those (`[Person]`).
     fn check_type(&self, schema: &Schema, ty: &str) -> Result<()> {
+        if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            return self.check_type(schema, inner.trim());
+        }
         if ty == "json" || crate::scalars::HostScalar::from_name(ty).is_some() && ty.starts_with("host::") {
             return Ok(());
         }
@@ -416,8 +438,8 @@ mod tests {
     fn the_full_example_reads() {
         let m = Manifest::parse(
             r#"
-id = "github.com/writedan/stemma-gedcomx"
-alias = "gedcomx"
+id = "github.com/writedan/stemma-default"
+alias = "stemma"
 version = "1.0.0"
 ir_version = 1
 
@@ -436,8 +458,8 @@ generators = []
 [[functions]]
 name = "merge"
 kind = "command"
-params = [ { name = "a", type = "gedcomx::Person" }, { name = "b", type = "gedcomx::Person" } ]
-returns = "gedcomx::Person"
+params = [ { name = "a", type = "stemma::Person" }, { name = "b", type = "stemma::Person" } ]
+returns = "stemma::Person"
 display = "Merge people"
 
 [[functions]]
@@ -445,7 +467,7 @@ name = "importGedcomX"
 kind = "import"
 
 [[hooks]]
-entity = "gedcomx::*"
+entity = "stemma::*"
 ops = ["create", "patch", "delete"]
 fields = []
 phase = "after"
@@ -464,7 +486,7 @@ from = ["^1.0"]
         assert_eq!(m.functions.len(), 2);
         assert!(m.hooks[0].batch && m.hooks[0].wants_origin(Origin::User) && !m.hooks[0].wants_origin(Origin::Hook));
         assert!(m.migrates_from("1.4.2") && !m.migrates_from("2.0.0"));
-        assert_eq!(m.qualify("gedcomx::Person").unwrap(), ("github.com/writedan/stemma-gedcomx".into(), "Person".into()));
+        assert_eq!(m.qualify("stemma::Person").unwrap(), ("github.com/writedan/stemma-default".into(), "Person".into()));
         let gx = schema("entity Person { names: [host::string] identify }");
         m.check(&gx, true).unwrap();
         let e = m.check(&gx, false).unwrap_err();

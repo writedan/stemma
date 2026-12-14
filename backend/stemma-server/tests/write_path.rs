@@ -19,6 +19,8 @@
 //! The concurrency tests are really concurrent: separate tasks, each with
 //! its own transaction, lined up with a barrier.
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -32,8 +34,8 @@ use stemma_server::write::{self, nodes, Ctx, FieldPatch, ObjId, Principal, TxnSp
 use tokio::sync::Barrier;
 use tower::ServiceExt;
 
-const GX: &str = "github.com/writedan/stemma-gedcomx";
-const GX_PATH: &str = "github.com%2Fwritedan%2Fstemma-gedcomx";
+const SD: &str = "github.com/writedan/stemma-default";
+const SD_PATH: &str = "github.com%2Fwritedan%2Fstemma-default";
 
 async fn fresh() -> Graph {
     dotenv::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/../.env")).ok();
@@ -48,7 +50,7 @@ async fn fresh() -> Graph {
     let graph = Graph::connect(config).await.unwrap();
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.unwrap();
     unsafe {
-        std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
+        std::env::set_var("STEMMA_DEFAULT_PLUGINS", common::default_schema_only());
         std::env::set_var("STEMMA_BLOB_DIR", std::env::temp_dir().join(format!("stemma-write-path-blobs-{}", std::process::id())));
     }
     stemma_server::init(&graph).await.unwrap();
@@ -56,7 +58,7 @@ async fn fresh() -> Graph {
 }
 
 fn gx() -> PluginId {
-    PluginId::new(GX)
+    PluginId::new(SD)
 }
 
 fn spec() -> TxnSpec {
@@ -177,7 +179,7 @@ async fn every_node_follows_the_storage_model() {
     )
     .await;
     assert_eq!(bad, 0);
-    let labelled = count(&graph, "MATCH (n:Obj:`github.com/writedan/stemma-gedcomx::Person`) RETURN count(n) AS c").await;
+    let labelled = count(&graph, "MATCH (n:Obj:`github.com/writedan/stemma-default::Person`) RETURN count(n) AS c").await;
     assert_eq!(labelled, 1);
     assert_eq!(count(&graph, "MATCH (n:Obj {_root: true}) RETURN count(n) AS c").await, 1);
     assert_eq!(count(&graph, "MATCH (k:IdentKey)-[:IDENTIFIES]->(:Obj) RETURN count(k) AS c").await, 1);
@@ -645,9 +647,9 @@ async fn batches_are_atomic_and_idempotent() {
     let graph = fresh().await;
     let app = stemma_server::router(Arc::new(graph.clone()));
     let good = json!({ "ops": [
-        { "op": "create", "as": "$p1", "plugin": GX, "entity": "Person", "payload": person("urn:test:bp1", &["Batch One"]) },
-        { "op": "create", "as": "$p2", "plugin": GX, "entity": "Person", "payload": person("urn:test:bp2", &[]) },
-        { "op": "create", "plugin": GX, "entity": "Relationship", "payload": {
+        { "op": "create", "as": "$p1", "plugin": SD, "entity": "Person", "payload": person("urn:test:bp1", &["Batch One"]) },
+        { "op": "create", "as": "$p2", "plugin": SD, "entity": "Person", "payload": person("urn:test:bp2", &[]) },
+        { "op": "create", "plugin": SD, "entity": "Relationship", "payload": {
             "subject": { "conclusion": {} }, "person1": { "_id": "$p1" }, "person2": { "_id": "$p2" } } },
         { "op": "patch", "id": "$p2", "field": "names", "patch": { "add": [ { "conclusion": {}, "nameForms": [ { "fullText": "Batch Two" } ] } ] } }
     ]});
@@ -667,8 +669,8 @@ async fn batches_are_atomic_and_idempotent() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
 
     let bad = json!({ "ops": [
-        { "op": "create", "as": "$p", "plugin": GX, "entity": "Person", "payload": person("urn:test:bp3", &[]) },
-        { "op": "create", "plugin": GX, "entity": "Person", "payload": person("urn:test:bp1", &[]) }
+        { "op": "create", "as": "$p", "plugin": SD, "entity": "Person", "payload": person("urn:test:bp3", &[]) },
+        { "op": "create", "plugin": SD, "entity": "Person", "payload": person("urn:test:bp1", &[]) }
     ]});
     let (status, body) = http(&app, Method::POST, "/batch", bad, &[]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
@@ -689,7 +691,7 @@ async fn batches_are_atomic_and_idempotent() {
 async fn identifiers_are_unique_and_follow_patches() {
     let graph = fresh().await;
     let app = stemma_server::router(Arc::new(graph.clone()));
-    let create_url = format!("/plugins/{GX_PATH}/objects/Person");
+    let create_url = format!("/plugins/{SD_PATH}/objects/Person");
     let (status, body) = http(&app, Method::POST, &create_url, person("urn:test:id1", &["Id One"]), &[]).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let p: ObjId = body["_id"].as_str().unwrap().parse().unwrap();
@@ -731,7 +733,7 @@ async fn reindex_rebuilds_every_key() {
     )
     .await;
     graph.run(neo4rs::query("MATCH (s:SearchKey) DETACH DELETE s")).await.unwrap();
-    let n = stemma_server::admin::reindex(&graph, Some(GX)).await.unwrap();
+    let n = stemma_server::admin::reindex(&graph, Some(SD)).await.unwrap();
     assert_eq!(n, 2);
     assert_eq!(name_keys(&graph, p).await, vec!["muller"]);
     assert_eq!(count(&graph, "MATCH (s:SearchKey {key: 'date'}) WHERE s.v < s.v2 RETURN count(s) AS c").await, 1);

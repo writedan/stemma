@@ -279,12 +279,12 @@ pub(crate) mod tests {
     use std::collections::{BTreeMap, HashMap};
     use uuid::Uuid;
 
-    pub(crate) const GX: &str = "github.com/writedan/stemma-gedcomx";
+    pub(crate) const SD: &str = "github.com/writedan/stemma-default";
 
-    pub(crate) fn load_gedcomx() -> PluginId {
-        let dir = crate::plugins::load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx")))
+    pub(crate) fn load_default() -> PluginId {
+        let dir = crate::plugins::load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/stemma-default")))
             .unwrap();
-        let id = PluginId::new(GX);
+        let id = PluginId::new(SD);
         schema::cache_insert(Published {
             plugin: id.clone(),
             scheme: 1,
@@ -320,7 +320,7 @@ pub(crate) mod tests {
         NodeRec {
             id: Uuid::now_v7(),
             rev: 1,
-            plugin: PluginId::new(GX),
+            plugin: PluginId::new(SD),
             entity: entity.to_string(),
             ty: ty.map(str::to_string),
             scheme: 1,
@@ -362,7 +362,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_person_gets_name_and_date_keys() {
-        load_gedcomx();
+        load_default();
         let b = person();
         let keys = keys_for(&b.tree, &KeyConfig::default()).unwrap();
         let names: Vec<_> = keys.iter().filter(|k| k.key == "name").collect();
@@ -381,7 +381,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_choice_at_the_end_of_a_path_is_its_name() {
-        let id = load_gedcomx();
+        let id = load_default();
         let b = Builder::new("Event", &[("type", s("Birth"))]);
         let keys = keys_for(&b.tree, &KeyConfig::default()).unwrap();
         assert_eq!(keys, vec![Key { key: "type".into(), v: "Birth".into(), vl: None, v2: None, release: None }]);
@@ -390,7 +390,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_group_filter_matches_the_choices_inside_it() {
-        let id = load_gedcomx();
+        let id = load_default();
         let names = schema::variant_names_under(&id, "FactType", "PersonalFact", 1).unwrap();
         assert!(names.contains(&"Birth".to_string()) && names.contains(&"PersonalFactType".to_string()));
         assert_eq!(schema::variant_names_under(&id, "FactType", "Birth", 1).unwrap(), vec!["Birth"]);
@@ -398,27 +398,27 @@ pub(crate) mod tests {
 
     #[test]
     fn identifier_values_follow_the_identify_chain() {
-        load_gedcomx();
+        load_default();
         let b = person();
         let mut v = crate::write::ident::values(&b.tree).unwrap();
         v.sort();
         assert_eq!(v, vec!["urn:x:1", "urn:x:2"]);
         assert_eq!(
-            crate::write::ident::key(&PluginId::new(GX), "Person", "urn:x:1"),
-            "github.com/writedan/stemma-gedcomx|Person|urn:x:1"
+            crate::write::ident::key(&PluginId::new(SD), "Person", "urn:x:1"),
+            "github.com/writedan/stemma-default|Person|urn:x:1"
         );
     }
 
     #[test]
     fn identifiers_are_looked_up_as_stored() {
-        let id = load_gedcomx();
+        let id = load_default();
         assert_eq!(crate::write::ident::normalize(&id, "Person", "HTTPS://Example.COM/a").unwrap(), "https://example.com/a");
         assert_eq!(crate::write::ident::normalize(&id, "Person", "not a uri").unwrap(), "not a uri");
     }
 
     #[test]
     fn ownership_follows_the_schema() {
-        let id = load_gedcomx();
+        let id = load_default();
         let f = |e: &str, name: &str| schema::entity_fields(&id, e, 1).unwrap().into_iter().find(|f| f.name == name).unwrap();
         assert!(f("Person", "names").is_owned());
         assert!(f("Person", "events").is_owned(), "a via field owns its edge entities");

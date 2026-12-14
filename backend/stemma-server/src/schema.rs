@@ -38,7 +38,7 @@ use stemma_scheme::{
 /// Identifies which plugin's schema/instances a lookup is scoped to.
 /// Newtyped so its representation can change without every signature
 /// changing with it. Canonical IDs are URL-like
-/// (`github.com/writedan/stemma-gedcomx`); user schemas are `local:<name>`.
+/// (`github.com/writedan/stemma-default`); user schemas are `local:<name>`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PluginId(String);
 
@@ -295,6 +295,168 @@ fn all_types(schema: &Schema) -> Vec<&TypeDecl> {
     out
 }
 
+/// Where `ext` points: the plugin it names, through `from`'s `use` lines.
+fn extension_target(from: &Published, ext: &stemma_scheme::TypeExtension) -> Option<PluginId> {
+    match &ext.target.ns {
+        None => Some(from.plugin.clone()),
+        Some(alias) => from.ir.uses.iter().find(|u| &u.alias == alias).map(|u| PluginId::new(u.plugin.clone())),
+    }
+}
+
+fn find_choice_mut<'a>(t: &'a mut TypeDecl, name: &str) -> Option<&'a mut VariantDecl> {
+    for v in t.variants.iter_mut() {
+        if v.name == name {
+            return Some(v);
+        }
+        if let VariantPayload::Group { group } = &mut v.payload {
+            if let Some(found) = find_choice_mut(group, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn find_group_mut<'a>(t: &'a mut TypeDecl, name: &str) -> Option<&'a mut TypeDecl> {
+    if t.name == name {
+        return Some(t);
+    }
+    for v in t.variants.iter_mut() {
+        if let VariantPayload::Group { group } = &mut v.payload {
+            if let Some(found) = find_group_mut(group, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// Adds `entries` to `here` (D54): an entry naming a choice already there
+/// adds its spellings, and its children under it (making a plain choice a
+/// group that can still be chosen); any other entry is a new choice.
+pub fn merge_choices(here: &mut TypeDecl, entries: &[VariantDecl]) {
+    for e in entries {
+        match find_choice_mut(here, &e.name) {
+            Some(existing) => {
+                for sp in &e.spellings {
+                    if !existing.spellings.contains(sp) {
+                        existing.spellings.push(sp.clone());
+                    }
+                }
+                if let VariantPayload::Group { group: added } = &e.payload {
+                    if matches!(existing.payload, VariantPayload::Unit) {
+                        existing.payload = VariantPayload::Group {
+                            group: Box::new(TypeDecl {
+                                name: format!("{}Type", existing.name),
+                                display: existing.display.clone(),
+                                description: None,
+                                exhaustive: false,
+                                variants: Vec::new(),
+                            }),
+                        };
+                    }
+                    if let VariantPayload::Group { group } = &mut existing.payload {
+                        merge_choices(group, &added.variants);
+                    }
+                }
+            }
+            None => here.variants.push(e.clone()),
+        }
+    }
+}
+
+/// The type `type_name` of `p` (a type or a group in one), with the choices
+/// every installed plugin adds to it merged in (D54).
+fn effective_type(p: &Published, type_name: &str) -> Option<TypeDecl> {
+    let root = p.ir.types.iter().find(|t| t.name == type_name || all_types_of(t).iter().any(|g| g.name == type_name))?;
+    let mut merged = root.clone();
+    for other in installed_current() {
+        for ext in &other.ir.extends {
+            if extension_target(&other, ext).as_ref() != Some(&p.plugin) {
+                continue;
+            }
+            if let Some(group) = find_group_mut(&mut merged, &ext.target.name) {
+                merge_choices(group, &ext.variants);
+            }
+        }
+    }
+    find_group_mut(&mut merged, type_name).map(|t| t.clone())
+}
+
+fn all_types_of(t: &TypeDecl) -> Vec<&TypeDecl> {
+    let mut out = vec![t];
+    for v in &t.variants {
+        if let VariantPayload::Group { group } = &v.payload {
+            out.extend(all_types_of(group));
+        }
+    }
+    out
+}
+
+fn type_of(plugin: &PluginId, type_name: &str, version: i64) -> Result<(Arc<Published>, TypeDecl)> {
+    let p = published(plugin, version)?;
+    let t = effective_type(&p, type_name).ok_or_else(|| anyhow!("'{type_name}' is not a known type (plugin '{plugin}', v{version})"))?;
+    Ok((p, t))
+}
+
+/// The whole of `type_name`, with every installed extension: what a
+/// person can choose from.
+pub fn choices_of(plugin: &PluginId, type_name: &str, version: i64) -> Result<TypeDecl> {
+    type_of(plugin, type_name, version).map(|(_, t)| t)
+}
+
+/// The group `name` in `t`, if `t` is open and has one: a group a person may
+/// choose as a whole ("Christian", details unknown).
+fn choosable_group<'a>(t: &'a TypeDecl, name: &str) -> Option<&'a VariantDecl> {
+    if t.exhaustive {
+        return None;
+    }
+    for v in &t.variants {
+        if let VariantPayload::Group { group } = &v.payload {
+            if v.name == name {
+                return Some(v);
+            }
+            if let Some(found) = choosable_group(group, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+fn fold(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+fn find_by_words<'a>(t: &'a TypeDecl, words: &str) -> Option<&'a VariantDecl> {
+    for v in &t.variants {
+        let hit = fold(&v.name) == words
+            || v.display.as_deref().is_some_and(|d| fold(d) == words)
+            || v.spellings.iter().any(|sp| fold(sp) == words);
+        if hit {
+            return Some(v);
+        }
+        if let VariantPayload::Group { group } = &v.payload {
+            if let Some(found) = find_by_words(group, words) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The choice of `type_name` that `input` names: its name, or, ignoring
+/// capitals and spacing, its label or one of its spellings (D55). Input
+/// naming nothing is returned as it is, to be refused with the list of
+/// choices.
+pub fn resolve_choice(plugin: &PluginId, type_name: &str, input: &str, version: i64) -> Result<String> {
+    let (_, t) = type_of(plugin, type_name, version)?;
+    if find_variant(&t, input).is_some() || choosable_group(&t, input).is_some() {
+        return Ok(input.to_string());
+    }
+    Ok(find_by_words(&t, &fold(input)).map(|v| v.name.clone()).unwrap_or_else(|| input.to_string()))
+}
+
 fn find_entity<'a>(p: &'a Published, name: &str) -> Option<&'a EntityDecl> {
     p.ir.entities.iter().find(|e| e.name == name)
 }
@@ -388,13 +550,13 @@ fn variant_def(p: &Published, v: &VariantDecl) -> Result<Option<Vec<FieldDef>>> 
                         name: vf.name.clone(),
                         target: resolve_target(p, &vf.target, vf.is_ref)?,
                         many: false,
-                        optional: false,
                         via: false,
                         edge: None,
                         identify: false,
                         auto: false,
                         kind: false,
                         is_ref: vf.is_ref,
+                        optional: vf.optional,
                         within: None,
                         generate: None,
                         derived: None,
@@ -422,17 +584,16 @@ fn find_variant<'a>(t: &'a TypeDecl, name: &str) -> Option<&'a VariantDecl> {
 /// The payload fields of `variant`, one of the choices of `type_name` (in
 /// any of its groups). `None` for a bare choice with no payload.
 pub fn type_variant_fields(plugin: &PluginId, type_name: &str, variant: &str, version: i64) -> Result<Option<Vec<FieldDef>>> {
-    let p = published(plugin, version)?;
-    let t = all_types(&p.ir)
-        .into_iter()
-        .find(|t| t.name == type_name)
-        .ok_or_else(|| anyhow!("'{type_name}' is not a known type (plugin '{plugin}', v{version})"))?;
-    let v = find_variant(t, variant).ok_or_else(|| {
-        let mut names = Vec::new();
-        collect_variant_names(t, &mut names);
-        anyhow!("'{variant}' isn't one of the choices for '{type_name}'. The choices are: {}", names.join(", "))
-    })?;
-    variant_def(&p, v)
+    let (p, t) = type_of(plugin, type_name, version)?;
+    if let Some(v) = find_variant(&t, variant) {
+        return variant_def(&p, v);
+    }
+    if choosable_group(&t, variant).is_some() {
+        return Ok(None);
+    }
+    let mut names = Vec::new();
+    collect_variant_names(&t, &mut names);
+    Err(anyhow!("'{variant}' isn't one of the choices for '{type_name}'. The choices are: {}", names.join(", ")))
 }
 
 fn collect_variant_names(t: &TypeDecl, out: &mut Vec<String>) {
@@ -508,13 +669,9 @@ pub fn variant_names_under(plugin: &PluginId, type_name: &str, name: &str, versi
         }
         None
     }
-    let p = published(plugin, version)?;
-    let t = all_types(&p.ir)
-        .into_iter()
-        .find(|t| t.name == type_name)
-        .ok_or_else(|| anyhow!("'{type_name}' is not a known type (plugin '{plugin}', v{version})"))?;
+    let (_, t) = type_of(plugin, type_name, version)?;
     let mut out = vec![name.to_string()];
-    if let Some(v) = find(t, name) {
+    if let Some(v) = find(&t, name) {
         if let VariantPayload::Group { group } = &v.payload {
             out.push(group.name.clone());
             collect_variant_names(group, &mut out);
@@ -532,12 +689,8 @@ pub fn searches(plugin: &PluginId, entity: &str, version: i64) -> Result<Vec<ste
 /// The label a person sees for the choice `variant` of `type_name`: its
 /// `display` text, or else its name.
 pub fn variant_label(plugin: &PluginId, type_name: &str, variant: &str, version: i64) -> String {
-    let found = published(plugin, version).ok().and_then(|p| {
-        all_types(&p.ir)
-            .into_iter()
-            .find(|t| t.name == type_name)
-            .and_then(|t| find_variant(t, variant))
-            .and_then(|v| v.display.clone())
+    let found = type_of(plugin, type_name, version).ok().and_then(|(_, t)| {
+        find_variant(&t, variant).or_else(|| choosable_group(&t, variant)).and_then(|v| v.display.clone())
     });
     found.unwrap_or_else(|| variant.to_string())
 }
@@ -724,11 +877,11 @@ pub fn selection_entities(plugin: &PluginId, entity: &str, ty: Option<&str>, ver
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::search::tests::load_gedcomx;
+    use crate::write::search::tests::load_default;
 
     #[test]
     fn selections_name_what_they_touch() {
-        let gx = load_gedcomx();
+        let gx = load_default();
         let sel: Selection = serde_json::from_value(serde_json::json!([{ "field": "names", "select": ["nameForms"] }, "facts"])).unwrap();
         let touched: Vec<String> = selection_entities(&gx, "Person", None, 1, &sel).unwrap().into_iter().map(|(_, e)| e).collect();
         assert!(touched.contains(&"Name".to_string()) && touched.contains(&"NameForm".to_string()) && touched.contains(&"Fact".to_string()), "{touched:?}");
@@ -741,7 +894,7 @@ mod tests {
 
     #[test]
     fn selections_are_checked_against_the_schema() {
-        let gx = load_gedcomx();
+        let gx = load_default();
         let ok = |v| check_selection(&gx, "Person", None, 1, &sel(v));
         ok(serde_json::json!(["names", "facts"])).unwrap();
         ok(serde_json::json!([{ "field": "names", "select": [{ "field": "nameForms", "select": ["fullText"] }] }])).unwrap();
@@ -764,7 +917,7 @@ mod tests {
 
     #[test]
     fn choices_are_labelled_for_people() {
-        let gx = load_gedcomx();
+        let gx = load_default();
         assert_eq!(variant_label(&gx, "FactType", "Birth", 1), "Birth");
         assert_eq!(variant_label(&gx, "RelationshipType", "AncestorDescendant", 1), "Ancestor-Descendant");
         assert_eq!(variant_label(&gx, "NoSuchType", "Birth", 1), "Birth");

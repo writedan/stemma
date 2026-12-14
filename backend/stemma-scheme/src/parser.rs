@@ -268,7 +268,7 @@ impl<'s> Parser<'s> {
             Some(Token { tok: Tok::Ident(w), span }) => (w, span),
             _ => {
                 return Err(self.error(format!(
-                    "expected `use`, `scalar`, `entity`, `edge`, `type`, `trigger`, `search` or `container`, but found {}",
+                    "expected `use`, `scalar`, `entity`, `edge`, `type`, `trigger`, `search`, `container` or `extend`, but found {}",
                     self.found()
                 )))
             }
@@ -281,9 +281,10 @@ impl<'s> Parser<'s> {
             "trigger" => self.trigger(),
             "search" => self.search(),
             "container" => self.container(doc),
+            "extend" => self.extend(),
             other => Err(SchemeError::at(
                 format!(
-                    "expected `use`, `scalar`, `entity`, `edge`, `type`, `trigger`, `search` or `container`, but found `{other}`"
+                    "expected `use`, `scalar`, `entity`, `edge`, `type`, `trigger`, `search`, `container` or `extend`, but found `{other}`"
                 ),
                 kw_span,
             )),
@@ -412,6 +413,7 @@ impl<'s> Parser<'s> {
                 description: doc,
                 default: false,
                 payload: VariantPayload::Unit,
+                spellings: Vec::new(),
             };
             let mut meta = Vec::new();
             if self.at_punct('(') {
@@ -438,6 +440,7 @@ impl<'s> Parser<'s> {
                     "display" => v.display = Some(val.clone()),
                     "description" => v.description = Some(val.clone()),
                     "default" => v.default = val == "true",
+                    "spellings" => v.spellings = val.split('|').map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect(),
                     "exhaustive" => match &mut v.payload {
                         VariantPayload::Group { group } => group.exhaustive = val == "true",
                         _ => {
@@ -495,15 +498,17 @@ impl<'s> Parser<'s> {
                 self.pos += 1;
                 let (target, _) = self.qualified("the field's type")?;
                 let is_ref = self.eat_word("ref");
-                named.push(VariantField { name: to_camel_case(&fname), target, is_ref });
+                let optional = self.eat_word("opt");
+                named.push(VariantField { name: to_camel_case(&fname), target, is_ref, optional });
             } else {
                 let (target, _) = self.qualified("a type").map_err(|_| {
                     self.error(format!(
-                        "variant `{variant}` has a malformed field; expected `name: Type`, `name: Type ref`, `Type` or `Type ref`"
+                        "variant `{variant}` has a malformed field; expected `name: Type`, `name: Type ref`, `Type` or `Type ref`, each optionally followed by `opt`"
                     ))
                 })?;
                 let is_ref = self.eat_word("ref");
-                positional.push(VariantField { name: positional.len().to_string(), target, is_ref });
+                let optional = self.eat_word("opt");
+                positional.push(VariantField { name: positional.len().to_string(), target, is_ref, optional });
             }
             if !self.eat_punct(',') {
                 if !self.at_punct(']') {
@@ -909,6 +914,21 @@ impl<'s> Parser<'s> {
     }
 
     // ---- search ----------------------------------------------------------
+
+    /// `extend alias::SomeType { ... }`, at `extend`.
+    fn extend(&mut self) -> PResult<()> {
+        let start = self.here();
+        self.pos += 1;
+        let (target, _) = self.qualified("the type to extend")?;
+        if !self.at_punct('{') {
+            return Err(self.error(format!("expected `{{` after `extend {target}`")));
+        }
+        let parent = format!("extend {target}");
+        let variants = self.variant_list(&parent)?;
+        self.map.insert(Loc::Extend(target.to_string()), start.to(Span::new(self.prev_end(), self.prev_end())));
+        self.schema.extends.push(TypeExtension { target, variants });
+        Ok(())
+    }
 
     fn search(&mut self) -> PResult<()> {
         let start = self.here();

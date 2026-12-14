@@ -93,6 +93,7 @@ pub(crate) fn create_node<'a>(
                 let mut payloads = Vec::new();
                 for item in as_items(&f.name, f.many, &value)? {
                     let (variant, body) = parse_type_value(&f.name, item)?;
+                    let variant = schema::resolve_choice(tp, tn, &variant, *version)?;
                     match schema::type_variant_fields(tp, tn, &variant, *version)? {
                         None => tags.push(variant),
                         Some(_) => payloads.push(json!({ "variant": variant, "payload": body.cloned().unwrap_or(json!({})) })),
@@ -161,6 +162,7 @@ async fn add_item_inner(c: &mut WriteCtx, owner: ObjId, f: &FieldDef, item: &Jso
         FieldTarget::Scalar { .. } => Err(WriteError::Invalid(format!("'{}' holds plain values.", f.name))),
         FieldTarget::Type { plugin, name, version } => {
             let (variant, body) = parse_type_value(&f.name, item)?;
+            let variant = schema::resolve_choice(plugin, name, &variant, *version)?;
             match schema::type_variant_fields(plugin, name, &variant, *version)? {
                 None => Err(WriteError::Invalid(format!("'{variant}' carries no details."))),
                 Some(_) => {

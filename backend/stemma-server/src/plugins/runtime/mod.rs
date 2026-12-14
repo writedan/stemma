@@ -32,6 +32,7 @@
 //! through the write path (`write::apply_as`), like everyone else's.
 
 pub mod calls;
+pub mod files;
 pub mod host;
 
 use super::registry::Release;
@@ -311,14 +312,31 @@ pub struct Session {
     pool: Mutex<HashMap<String, Vec<Pooled>>>,
     host_error: Mutex<Option<WriteError>>,
     poisoned: AtomicBool,
+    open_files: Mutex<Vec<u32>>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        let open = std::mem::take(&mut *self.open_files.lock().unwrap_or_else(|e| e.into_inner()));
+        files::abandon(&open);
+    }
 }
 
 impl Session {
+    pub(crate) fn opened(&self, handle: u32) {
+        self.open_files.lock().unwrap_or_else(|e| e.into_inner()).push(handle);
+    }
+
+    pub(crate) fn closed(&self, handle: u32) {
+        self.open_files.lock().unwrap_or_else(|e| e.into_inner()).retain(|h| *h != handle);
+    }
+
     pub fn new() -> Arc<Session> {
         Arc::new(Session {
             fuel_left: AtomicU64::new(TXN_FUEL),
             calls_left: AtomicU64::new(TXN_CALLS),
             depth: AtomicUsize::new(0),
+            open_files: Mutex::new(Vec::new()),
             pool: Mutex::new(HashMap::new()),
             host_error: Mutex::new(None),
             poisoned: AtomicBool::new(false),
@@ -485,6 +503,7 @@ pub enum Resp {
     Hint(wit::InputHint),
     Keys(Vec<Result<Vec<String>, wit::Error>>),
     Cursor(Result<Option<String>, wit::Error>),
+    Step(Result<wit::ImportStep, wit::Error>),
     Done(Result<(), wit::Error>),
 }
 
@@ -499,7 +518,7 @@ async fn invoke(p: &Bindings, s: &mut Store<State>, req: Req, context: &wit::Cal
         Req::Migrate { entity, from, tree } => Resp::Json(p.call_migrate(&mut *s, &entity, &from, &tree).await?),
         Req::Call { function, args } => Resp::Json(p.call_call(&mut *s, &function, &args).await?),
         Req::ImportChunk { function, job, cursor, input } => {
-            Resp::Cursor(p.call_import_chunk(&mut *s, &function, &job, cursor.as_deref(), &input).await?)
+            Resp::Step(p.call_import_chunk(&mut *s, &function, &job, cursor.as_deref(), &input).await?)
         }
         Req::OnBefore(evt) => Resp::Cursor(p.call_on_before(&mut *s, &evt).await?),
         Req::OnAfter(evt) => Resp::Done(p.call_on_after(&mut *s, &evt).await?),

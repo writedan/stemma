@@ -296,6 +296,20 @@ pub async fn install(graph: &Graph, bytes: Vec<u8>, default: bool) -> Result<Out
     activate(graph, rel, &pkg).await
 }
 
+/// Points `rel` at a package stored again under `hash`, after its old file
+/// went missing (see `plugins::repair_defaults`).
+pub async fn repoint(graph: &Graph, rel: &Release, hash: &str) -> Result<(), WriteError> {
+    let q = query!("MATCH (b:BlobRef)-[u:USED_BY]->(r:PluginRelease {id: $id, version: $version}) DELETE u")
+        .param("id", rel.id.as_str())
+        .param("version", rel.version.to_string());
+    execute(graph, &q).await.map_err(db)?;
+    let mut fixed = rel.clone();
+    fixed.package = Some(hash.to_string());
+    save(graph, &fixed).await?;
+    runtime::forget(&fixed.key());
+    Ok(())
+}
+
 /// Approves the plugin's waiting release and activates it.
 pub async fn approve(graph: &Graph, id: &PluginId) -> Result<Outcome, WriteError> {
     let pending = registry::pending(id).ok_or_else(|| WriteError::NotFound("Nothing is waiting for approval for this plugin.".into()))?;
@@ -344,7 +358,7 @@ fn breaks(id: &PluginId, pkg: &Package) -> Vec<String> {
     for d in registry::dependents(id) {
         let Some(dep) = d.manifest.dependencies.values().find(|x| x.id == id.as_str()) else { continue };
         if !semver::VersionReq::parse(&dep.version).is_ok_and(|r| r.matches(&version)) {
-            out.push(format!("'{}' needs {} {}", d.name(), pkg.manifest.alias, dep.version));
+            out.push(format!("'{}' needs '{}' {}", d.name(), pkg.manifest.name(), dep.version));
             continue;
         }
         let Ok(cur) = schema::current_version(&d.id).and_then(|s| schema::published(&d.id, s)) else { continue };
@@ -504,6 +518,7 @@ pub fn describe(r: &Release) -> serde_json::Value {
     serde_json::json!({
         "id": r.id,
         "alias": r.manifest.alias,
+        "title": r.name(),
         "version": r.version.to_string(),
         "state": r.state.as_str(),
         "approved": r.approved,

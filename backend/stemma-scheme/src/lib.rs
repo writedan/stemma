@@ -22,7 +22,7 @@
 //!
 //! The grammar is the old `scheme!` grammar plus qualified names
 //! (`alias::Name`, `host::string`), `use` headers, `search` and
-//! `container` declarations. See `plugins/gedcomx/schema.scheme` for a
+//! `container` declarations. See `plugins/stemma-default/schema.scheme` for a
 //! full example.
 
 pub mod ir;
@@ -83,6 +83,7 @@ pub enum Loc {
     SearchKey(String, String),
     Container(String),
     ContainerEntry(String, String),
+    Extend(String),
 }
 
 #[derive(Debug, Clone, Default)]

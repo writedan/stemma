@@ -20,7 +20,7 @@ use std::fmt;
 
 pub const IR_VERSION: u32 = 1;
 
-/// A possibly-qualified name: `Person`, `gedcomx::Person`, `host::string`.
+/// A possibly-qualified name: `Person`, `stemma::Person`, `host::string`.
 /// `ns` is a `use` alias, or `host` for the host's own scalars.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct QualifiedName {
@@ -86,6 +86,10 @@ pub struct Schema {
     pub triggers: Vec<TriggerDecl>,
     pub searches: Vec<SearchDecl>,
     pub containers: Vec<ContainerDecl>,
+    /// Choices added to other types (D54). Not part of the structural
+    /// hash: adding a choice never makes a new scheme.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extends: Vec<TypeExtension>,
 }
 
 impl Default for Schema {
@@ -99,6 +103,7 @@ impl Default for Schema {
             triggers: Vec::new(),
             searches: Vec::new(),
             containers: Vec::new(),
+            extends: Vec::new(),
         }
     }
 }
@@ -143,6 +148,21 @@ pub struct VariantDecl {
     /// Whether this is the default child of its parent type.
     pub default: bool,
     pub payload: VariantPayload,
+    /// Other ways of writing this choice ("R.C." for Catholic, D55). Typing
+    /// or importing one of them picks the choice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spellings: Vec<String>,
+}
+
+/// `extend alias::SomeType { ... }`: choices added to a type, or to a group
+/// in it. An entry naming a choice the type already has refers to that
+/// choice: its spellings are added to it, and the choices inside it are
+/// added under it. Every other entry is a new choice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeExtension {
+    pub target: QualifiedName,
+    pub variants: Vec<VariantDecl>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +183,10 @@ pub struct VariantField {
     pub name: String,
     pub target: QualifiedName,
     pub is_ref: bool,
+    /// `opt`: the choice may be made without this detail ("served in the
+    /// military", branch unknown).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -14,6 +14,6 @@ fn inline_schemas_expand_to_their_text() {
 
 #[test]
 fn schema_files_expand_to_their_contents() {
-    let src: &'static str = scheme_file!("../../plugins/gedcomx/schema.scheme");
+    let src: &'static str = scheme_file!("../../plugins/stemma-default/schema.scheme");
     assert!(src.contains("entity Person"));
 }

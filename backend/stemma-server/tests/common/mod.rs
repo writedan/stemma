@@ -5,7 +5,7 @@
 */
 
 //! The test plugin (`plugins/test-plugin`), built and packed for the phase 4
-//! tests.
+//! tests, and stemma-default, with or without its WASM.
 //!
 //! Its WASM is built with `cargo build --release --target wasm32-wasip2`
 //! the first time a test needs it (`rustup target add wasm32-wasip2` once).
@@ -37,6 +37,74 @@ pub fn wasm() -> Vec<u8> {
             .expect("cargo couldn't be run to build the test plugin");
         assert!(status.success(), "the test plugin didn't build; is the wasm32-wasip2 target installed (rustup target add wasm32-wasip2)?");
         std::fs::read(dir.join("target/wasm32-wasip2/release/stemma_test_plugin.wasm")).expect("the test plugin's WASM is missing")
+    })
+    .clone()
+}
+
+pub fn default_plugin_source() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/stemma-default")
+}
+
+/// stemma-default's schema and views without its WASM, as a plugin
+/// directory: what the tests of phases 0 to 4 were written against, so the
+/// host is tested without the plugin's hooks and summaries.
+pub fn default_schema_only() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let from = default_plugin_source();
+        let to = std::env::temp_dir().join(format!("stemma-default-schema-{}", std::process::id()));
+        std::fs::create_dir_all(&to).unwrap();
+        let manifest = std::fs::read_to_string(from.join("manifest.toml")).unwrap();
+        let plain = manifest.split("\n[[").next().unwrap().to_string();
+        std::fs::write(to.join("manifest.toml"), plain).unwrap();
+        for f in ["schema.scheme", "views.json"] {
+            std::fs::copy(from.join(f), to.join(f)).unwrap();
+        }
+        to
+    })
+    .clone()
+}
+
+/// stemma-default's schema as it stood when it was checked against the old
+/// generator (`fixtures/phase1-schema.scheme`), as a plugin directory.
+pub fn phase1_schema_only() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let to = std::env::temp_dir().join(format!("stemma-default-phase1-{}", std::process::id()));
+        std::fs::create_dir_all(&to).unwrap();
+        let from = default_schema_only();
+        for f in ["manifest.toml", "views.json"] {
+            std::fs::copy(from.join(f), to.join(f)).unwrap();
+        }
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/phase1-schema.scheme");
+        std::fs::copy(fixture, to.join("schema.scheme")).unwrap();
+        to
+    })
+    .clone()
+}
+
+/// stemma-default, built. `STEMMA_DEFAULT_WASM` may name a WASM
+/// file to use instead of building it.
+pub fn default_plugin_dir() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let from = default_plugin_source();
+        if let Ok(p) = std::env::var("STEMMA_DEFAULT_WASM") {
+            let to = std::env::temp_dir().join(format!("stemma-default-{}", std::process::id()));
+            std::fs::create_dir_all(&to).unwrap();
+            for f in ["manifest.toml", "schema.scheme", "views.json"] {
+                std::fs::copy(from.join(f), to.join(f)).unwrap();
+            }
+            std::fs::copy(&p, to.join("plugin.wasm")).unwrap_or_else(|e| panic!("STEMMA_DEFAULT_WASM ({p}): {e}"));
+            return to;
+        }
+        let status = std::process::Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
+            .args(["build", "--release", "--target", "wasm32-wasip2"])
+            .current_dir(&from)
+            .status()
+            .expect("cargo couldn't be run to build stemma-default");
+        assert!(status.success(), "stemma-default didn't build; is the wasm32-wasip2 target installed (rustup target add wasm32-wasip2)?");
+        from
     })
     .clone()
 }

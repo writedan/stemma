@@ -1,0 +1,71 @@
+# Copyright (C) 2026 Daniel Joseph Michael Write
+#
+# This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
+
+id = "github.com/writedan/stemma-test-plugin"
+alias = "tp"
+version = "1.0.0"
+ir_version = 1
+generators = ["serial"]
+
+[dependencies]
+stemma = { id = "github.com/writedan/stemma-default", version = "^1" }
+
+[capabilities]
+read = ["stemma::Person", "stemma::Name", "stemma::NameForm"]
+write = []
+call = []
+hook = ["github.com/writedan/stemma-test-plugin-2::Memo"]
+relink = true
+import = true
+
+[[functions]]
+name = "echo"
+kind = "query"
+params = [ { name = "memo", type = "Memo" } ]
+returns = "json"
+display = "Read a memo"
+
+[[functions]]
+name = "touch"
+kind = "command"
+params = [ { name = "memo", type = "Memo" } ]
+returns = "Memo"
+display = "Count a memo"
+
+[[functions]]
+name = "probe"
+kind = "query"
+params = [ { name = "what", type = "json" }, { name = "record", type = "json" } ]
+returns = "json"
+
+[[functions]]
+name = "act"
+kind = "command"
+params = [ { name = "what", type = "json" }, { name = "record", type = "json" } ]
+returns = "json"
+
+[[functions]]
+name = "importMemos"
+kind = "import"
+
+[[hooks]]
+entity = "Memo"
+ops = ["patch"]
+fields = ["count"]
+phase = "after"
+
+[[hooks]]
+entity = "Memo"
+ops = ["create"]
+phase = "before"
+
+[[hooks]]
+entity = "github.com/writedan/stemma-test-plugin-2::Memo"
+ops = ["create"]
+phase = "after"
+batch = true
+
+[[summaries]]
+entity = "Memo"
+select = ["text", "grid"]

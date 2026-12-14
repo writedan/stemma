@@ -76,9 +76,9 @@ impl Release {
         format!("{}@{}", self.id, self.version)
     }
 
-    /// The name people see: the manifest's alias.
+    /// The name people see: the manifest's title, or else its alias.
     pub fn name(&self) -> &str {
-        &self.manifest.alias
+        self.manifest.name()
     }
 
     /// Whether this is the plugin's current release, whatever its state.

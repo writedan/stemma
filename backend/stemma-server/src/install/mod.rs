@@ -442,6 +442,7 @@ pub fn plan(
                             y.insert("parent".into(), s(&t.name));
                             y.insert("field".into(), s(&vf.name));
                             y.insert("ref".into(), flag(vf.is_ref));
+                            y.insert("optional".into(), flag(vf.optional));
                             target.put(&mut y, "t");
                             variant_fields.entry(target.label).or_default().push(y);
                         }
@@ -472,7 +473,7 @@ pub fn plan(
                  -[:HAS_TYPE]->(v:SchemeType {{plugin: row.plugin, scheme: row.scheme, name: row.name}}), \
                  (t:{label} {{plugin: row.tplugin, scheme: row.tscheme, name: row.tname}}) \
                  MERGE (v)-[r:HAS_FIELD {{name: row.field}}]->(t) \
-                 SET r.cardinality = 'one', r.optional = false, r.ref = row.ref"
+                 SET r.cardinality = 'one', r.optional = row.optional, r.ref = row.ref"
             ),
             variant_fields.remove(label).unwrap_or_default(),
         );

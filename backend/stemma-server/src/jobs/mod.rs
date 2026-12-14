@@ -45,6 +45,15 @@ pub struct Job {
     pub failures: Vec<Json>,
     pub error: Option<String>,
     pub user: String,
+    /// An import's extra settings, as JSON: the file's `name`, and `media`,
+    /// the files uploaded with it by name.
+    pub params: Option<String>,
+    /// What an import is waiting to ask the person (D57), as JSON.
+    pub questions: Option<String>,
+    /// The person's answers, as JSON, given to every later chunk.
+    pub answers: Option<String>,
+    /// What an import says it did, for the person, as JSON.
+    pub summary: Option<String>,
 }
 
 fn db(e: impl std::fmt::Display) -> WriteError {
@@ -59,7 +68,8 @@ fn save_query(job: &Job) -> query_builder::Query {
     query!(
         "MERGE (j:Job {_id: $id}) SET j.kind = $kind, j.plugin = $plugin, j.entity = $entity, j.function = $function, \
          j.input = $input, j.cursor = $cursor, j.state = $state, j.done = $done, j.from = $from, j.failures = $failures, \
-         j.error = $error, j.user = $user, j.updated = $now"
+         j.error = $error, j.user = $user, j.params = $params, j.questions = $questions, j.answers = $answers, \
+         j.summary = $summary, j.updated = $now"
     )
     .param("id", job.id.to_string())
     .param("kind", job.kind.clone())
@@ -74,6 +84,10 @@ fn save_query(job: &Job) -> query_builder::Query {
     .param("failures", serde_json::to_string(&job.failures).unwrap_or_else(|_| "[]".into()))
     .param("error", opt(&job.error))
     .param("user", job.user.clone())
+    .param("params", opt(&job.params))
+    .param("questions", opt(&job.questions))
+    .param("answers", opt(&job.answers))
+    .param("summary", opt(&job.summary))
     .param("now", chrono::Utc::now().timestamp_millis())
 }
 
@@ -115,6 +129,10 @@ pub async fn get(graph: &Graph, id: Uuid) -> Result<Option<Job>, WriteError> {
         failures: s("failures").and_then(|f| serde_json::from_str(&f).ok()).unwrap_or_default(),
         error: s("error"),
         user: s("user").unwrap_or_default(),
+        params: s("params"),
+        questions: s("questions"),
+        answers: s("answers"),
+        summary: s("summary"),
     }))
 }
 
@@ -130,6 +148,8 @@ pub fn to_json(job: &Job) -> Json {
         "from": job.from,
         "failures": job.failures,
         "error": job.error,
+        "questions": job.questions.as_deref().and_then(|q| serde_json::from_str::<Json>(q).ok()),
+        "summary": job.summary.as_deref().and_then(|q| serde_json::from_str::<Json>(q).ok()),
     })
 }
 

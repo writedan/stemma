@@ -649,10 +649,10 @@ pub fn ids_of(page: &Json) -> Vec<ObjId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::search::tests::load_gedcomx;
+    use crate::write::search::tests::load_default;
 
     fn person_keys() -> Vec<(String, KeyKind)> {
-        let gx = load_gedcomx();
+        let gx = load_default();
         keys(&gx, "Person", 1).unwrap()
     }
 
@@ -671,7 +671,7 @@ mod tests {
         let k = person_keys();
         assert_eq!(k[0], ("name".to_string(), KeyKind::Host(HostScalar::String)));
         assert_eq!(k[1], ("birth".to_string(), KeyKind::Host(HostScalar::Date)));
-        let gx = load_gedcomx();
+        let gx = load_default();
         let ev = keys(&gx, "Event", 1).unwrap();
         assert!(matches!(&ev.iter().find(|(n, _)| n == "type").unwrap().1, KeyKind::Choice { name, .. } if name == "EventType"));
     }
@@ -724,7 +724,7 @@ mod tests {
 
     #[test]
     fn choices_match_their_groups() {
-        let gx = load_gedcomx();
+        let gx = load_default();
         let ev = keys(&gx, "Event", 1).unwrap();
         let f = parse_filter(&json!({ "key": "type", "eq": "Birth" }), &ev, "Event", &KeyConfig::default()).unwrap();
         assert!(matches!(f, Filter::Key { test: Test::In(ref n), .. } if n == &vec!["Birth".to_string()]));

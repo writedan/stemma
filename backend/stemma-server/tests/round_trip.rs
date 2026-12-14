@@ -4,7 +4,7 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! The phase 0 round trip, kept passing since: install the gedcomx schema
+//! The phase 0 round trip, kept passing since: install the stemma-default schema
 //! (as a default plugin), create a Person, QUERY it, patch its names, QUERY
 //! again. Since phase 2 records are addressed by `_id` and patches need
 //! `If-Match`.
@@ -19,6 +19,8 @@
 //!
 //! **The test deletes everything in the database first.**
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -27,7 +29,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use tower::ServiceExt;
 
-const PLUGIN: &str = "github.com%2Fwritedan%2Fstemma-gedcomx";
+const PLUGIN: &str = "github.com%2Fwritedan%2Fstemma-default";
 const ALICE: &str = "urn:stemma:test:alice";
 
 async fn connect() -> Graph {
@@ -51,7 +53,7 @@ async fn count(graph: &Graph, cypher: &str) -> i64 {
 async fn fresh_install(graph: &Graph) {
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.expect("couldn't clear the database");
     unsafe {
-        std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
+        std::env::set_var("STEMMA_DEFAULT_PLUGINS", common::default_schema_only());
     }
     stemma_server::init(graph).await.expect("init failed");
 }
@@ -100,7 +102,7 @@ async fn round_trip() {
     let unstamped = count(&graph, &format!("MATCH (n) WHERE {SCHEMA_NODES} AND n.plugin IS NULL RETURN count(n) AS c")).await;
     assert_eq!(unstamped, 0, "schema nodes without a plugin");
     assert_eq!(
-        count(&graph, "MATCH (n:SchemeEntity {plugin:'github.com/writedan/stemma-gedcomx', name:'Person'}) RETURN count(n) AS c").await,
+        count(&graph, "MATCH (n:SchemeEntity {plugin:'github.com/writedan/stemma-default', name:'Person'}) RETURN count(n) AS c").await,
         1
     );
 

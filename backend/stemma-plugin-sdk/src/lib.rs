@@ -39,7 +39,20 @@ pub mod bindings {
 }
 
 use bindings::stemma::plugin::host as raw;
+use bindings::stemma::plugin::types::ImportStep;
 pub use bindings::stemma::plugin::types::{CallContext, InputHint, ObjId, Op, Origin, ParseError, Principal, WriteEvent};
+
+/// What one import chunk did (D57).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// Carry on from this cursor.
+    More(String),
+    /// Finished, with a summary for the person, if there is one.
+    Done(Option<Value>),
+    /// Stop and ask the person; carry on from the cursor with their
+    /// answers, which arrive as `input.answers`.
+    Ask(String, Value),
+}
 pub use serde_json::{self, json, Value};
 
 /// A plugin's error: a message for the person using Stemma.
@@ -182,6 +195,15 @@ pub trait Plugin {
         Err(not_provided(&format!("the import '{function}'")))
     }
 
+    /// Imports the next piece of `input`, and may stop to ask the person
+    /// something (D57). By default this runs [`Plugin::import_chunk`].
+    fn import_step(function: &str, job: &str, cursor: Option<String>, input: &Value) -> Result<Step> {
+        Ok(match Self::import_chunk(function, job, cursor, input)? {
+            Some(next) => Step::More(next),
+            None => Step::Done(None),
+        })
+    }
+
     /// Sees a change before it is made; may return a replacement payload or
     /// patch, or an error to stop it.
     fn before(evt: &Event) -> Result<Option<Value>> {
@@ -248,8 +270,12 @@ impl<T: Plugin> bindings::Guest for Export<T> {
         wire(parse_json(&args).and_then(|a| T::call(&function, a)).map(|v| v.to_string()))
     }
 
-    fn import_chunk(function: String, job: String, cursor: Option<String>, input: String) -> std::result::Result<Option<String>, bindings::stemma::plugin::types::Error> {
-        wire(parse_json(&input).and_then(|i| T::import_chunk(&function, &job, cursor, &i)))
+    fn import_chunk(function: String, job: String, cursor: Option<String>, input: String) -> std::result::Result<ImportStep, bindings::stemma::plugin::types::Error> {
+        wire(parse_json(&input).and_then(|i| T::import_step(&function, &job, cursor, &i)).map(|s| match s {
+            Step::More(c) => ImportStep::More(c),
+            Step::Done(summary) => ImportStep::Done(summary.map(|v| v.to_string())),
+            Step::Ask(c, q) => ImportStep::Ask((c, q.to_string())),
+        }))
     }
 
     fn on_before(evt: WriteEvent) -> std::result::Result<Option<String>, bindings::stemma::plugin::types::Error> {
@@ -344,6 +370,46 @@ pub mod host {
     /// Calls another plugin's function (`alias::name`).
     pub fn call(function: &str, args: &Value) -> Result<Value> {
         parse_json(&raw::call(function, &args.to_string())?)
+    }
+
+    /// Every choice of a type (`Type`, `alias::Type`), with the user's own
+    /// additions, labels and spellings, as `GET /choices` shows them.
+    pub fn choices(type_name: &str) -> Result<Value> {
+        parse_json(&raw::choices(type_name)?)
+    }
+
+    /// Reads up to `length` bytes of a stored file from `offset`. Needs
+    /// `capabilities.files`.
+    pub fn read_file(hash: &str, offset: u64, length: u32) -> Result<Vec<u8>> {
+        Ok(raw::read_file(hash, offset, length)?)
+    }
+
+    /// A new file, written in pieces, so files larger than a plugin's memory
+    /// can be made. Needs `capabilities.files`, and a call that may write.
+    pub struct NewFile(u32);
+
+    impl NewFile {
+        pub fn begin() -> Result<NewFile> {
+            Ok(NewFile(raw::begin_file()?))
+        }
+
+        pub fn write(&mut self, data: &[u8]) -> Result<()> {
+            Ok(raw::write_file(self.0, data)?)
+        }
+
+        /// Stores the file, returning its hash.
+        pub fn finish(self) -> Result<String> {
+            Ok(raw::finish_file(self.0)?)
+        }
+    }
+
+    /// Stores `data` as a file, returning its hash.
+    pub fn store_file(data: &[u8]) -> Result<String> {
+        let mut f = NewFile::begin()?;
+        for piece in data.chunks(4 * 1024 * 1024) {
+            f.write(piece)?;
+        }
+        f.finish()
     }
 
     pub fn log(level: Level, message: &str) {

@@ -81,20 +81,33 @@ pub fn check(json: &serde_json::Value, plugin: &PluginId, schemes: &[i64]) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::write::search::tests::load_gedcomx;
+    use crate::write::search::tests::load_default;
     use serde_json::json;
 
     #[test]
-    fn the_gedcomx_views_are_valid() {
-        let gx = load_gedcomx();
-        let dir = crate::plugins::load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"))).unwrap();
+    fn the_default_views_are_valid() {
+        let gx = load_default();
+        let dir = crate::plugins::load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/stemma-default"))).unwrap();
         let views = check(&dir.views, &gx, &[1]).unwrap();
-        assert!(views.views.iter().any(|v| v.entity == "Person" && v.name == "default"));
+        for entity in ["Person", "Relationship", "Event", "Place", "Group", "Artifact", "Source", "Agent"] {
+            assert!(views.views.iter().any(|v| v.entity == entity && v.name == "default"), "{entity} has no default view");
+        }
+    }
+
+    #[test]
+    fn the_default_manifest_and_summaries_are_valid() {
+        let gx = load_default();
+        let dir = crate::plugins::load_dir(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/stemma-default"))).unwrap();
+        dir.manifest.check(&dir.schema, true).unwrap();
+        assert!(dir.manifest.capabilities.relink && dir.manifest.capabilities.import);
+        for s in &dir.manifest.summaries {
+            schema::check_selection(&gx, &s.entity, None, 1, &s.select).unwrap_or_else(|e| panic!("the summary of {}: {e}", s.entity));
+        }
     }
 
     #[test]
     fn bad_views_are_refused_with_a_reason() {
-        let gx = load_gedcomx();
+        let gx = load_default();
         let refused = |j: serde_json::Value| check(&j, &gx, &[1]).unwrap_err().to_string();
         assert!(refused(json!({ "views": [ { "entity": "Unicorn", "name": "default" } ] })).contains("Unicorn"));
         assert!(refused(json!({ "views": [ { "entity": "Person", "name": "default", "order": ["height"] } ] })).contains("height"));

@@ -7,12 +7,14 @@
 //! Plugins (phase 4): packages, the plugin lifecycle, the WASM runtime,
 //! hooks and functions.
 //!
-//! No plugin is privileged: GEDCOM-X is simply the usual default, named in
+//! No plugin is privileged: stemma-default is simply the usual default, named in
 //! `STEMMA_DEFAULT_PLUGINS` (a comma-separated list of plugin directories
 //! or `.stemma` packages). Defaults are installed once, on the first start
 //! against an empty database, and are approved automatically (D42). After
 //! that, a `defaults_applied` flag stops them being installed again, so
-//! removing a default plugin later sticks.
+//! removing a default plugin later sticks. On every start the default
+//! plugins' stored packages are checked, and one whose file has gone
+//! missing is put back from its folder.
 //!
 //! This module writes plugin bookkeeping (`:PluginRelease`, the flag)
 //! directly, as the plugin lifecycle is one of the modules allowed to.
@@ -31,7 +33,7 @@ pub mod views;
 pub use manifest::{Dependency, Manifest};
 
 use crate::install::Publication;
-use crate::schema::PluginId;
+use crate::schema::{self, PluginId};
 use anyhow::{anyhow, bail, Context, Result};
 use neo4rs::Graph;
 use query_builder::neo4rs::execute;
@@ -164,17 +166,79 @@ pub async fn apply_defaults(graph: &Graph) -> Result<Vec<(PluginId, Publication)
     Ok(done)
 }
 
+/// The bytes of the default plugin at `path`, a folder or a package.
+fn default_package(path: &Path) -> Result<Vec<u8>> {
+    if path.is_file() {
+        std::fs::read(path).with_context(|| format!("couldn't read {}", path.display()))
+    } else {
+        package::pack_dir(path)
+    }
+}
+
+/// Puts back the stored package of an installed default plugin whose file
+/// has gone missing, as happens when the file folder is cleared but the
+/// database is kept. Without its package the plugin can't run, and every
+/// import or function of it fails.
+///
+/// A package is only put back when it is the same plugin, version,
+/// manifest and schema as the installed one, so this never changes what
+/// is installed; otherwise the server says what to do instead.
+pub async fn repair_defaults(graph: &Graph) -> Result<Vec<PluginId>> {
+    let mut fixed = Vec::new();
+    for path in default_plugin_paths() {
+        let bytes = match default_package(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("Couldn't check the default plugin in {}: {e:#}", path.display());
+                continue;
+            }
+        };
+        let pkg = match package::read(&bytes) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("Couldn't check the default plugin in {}: {e:#}", path.display());
+                continue;
+            }
+        };
+        let id = pkg.id();
+        let version = pkg.manifest.semver();
+        let Some(rel) = registry::releases(&id).into_iter().find(|r| r.version == version) else { continue };
+        let Some(hash) = rel.package.clone() else { continue };
+        if crate::blobs::store().stat(&hash).await.map_err(|e| anyhow!("{e}"))?.is_some() {
+            continue;
+        }
+        let same_schema = schema::schemes_of(&id).iter().any(|p| p.hash == stemma_scheme::structural_hash(&pkg.schema));
+        if pkg.wasm.is_none() && rel.has_wasm {
+            eprintln!("The stored copy of the plugin '{}' is missing. Build it in {} and start the server again to put it back.", rel.name(), path.display());
+            continue;
+        }
+        if rel.manifest_text.trim() != pkg.manifest_text.trim() || !same_schema {
+            eprintln!(
+                "The stored copy of the plugin '{}' is missing, and the one in {} has changed since it was installed, so it wasn't put back. Raise its version number to install it as an upgrade, or clear the database to start again.",
+                rel.name(),
+                path.display()
+            );
+            continue;
+        }
+        let stored = crate::blobs::put_bytes(bytes).await.map_err(|e| anyhow!("couldn't store the plugin '{}' again: {e}", rel.name()))?;
+        lifecycle::repoint(graph, &rel, &stored.hash).await.map_err(|e| anyhow!("couldn't repair the plugin '{}': {e}", rel.name()))?;
+        fixed.push(id);
+    }
+    Ok(fixed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const GEDCOMX_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx");
+    const DEFAULT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/stemma-default");
 
     #[test]
-    fn the_gedcomx_directory_loads() {
-        let d = load_dir(Path::new(GEDCOMX_DIR)).unwrap();
-        assert_eq!(d.manifest.id, "github.com/writedan/stemma-gedcomx");
-        assert_eq!(d.manifest.alias, "gedcomx");
+    fn the_default_plugin_directory_loads() {
+        let d = load_dir(Path::new(DEFAULT_DIR)).unwrap();
+        assert_eq!(d.manifest.id, "github.com/writedan/stemma-default");
+        assert_eq!(d.manifest.alias, "stemma");
+        assert_eq!(d.manifest.name(), "Stemma's standard records");
         assert!(d.schema.entities.iter().any(|e| e.name == "Person"));
         assert!(d.views["views"].is_array());
     }
@@ -202,6 +266,8 @@ mod tests {
         assert!(Manifest::parse("id = \"local:x\"\nalias = \"h\"\nversion = \"1.0.0\"\nir_version = 1").is_err());
         assert!(Manifest::parse("id = \"a/b\"\nalias = \"h\"\nversion = \"one\"\nir_version = 1").is_err());
         assert!(Manifest::parse("id = \"a/b\"\nalias = \"h\"\nversion = \"1.0.0\"\nir_version = 2").is_err());
+        assert_eq!(Manifest::parse("id = \"a/b\"\nalias = \"h\"\nversion = \"1.0.0\"\nir_version = 1").unwrap().name(), "h");
+        assert_eq!(Manifest::parse("id = \"a/b\"\nalias = \"h\"\ntitle = \" \"\nversion = \"1.0.0\"\nir_version = 1").unwrap().name(), "h");
     }
 
     #[test]

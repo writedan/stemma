@@ -29,6 +29,12 @@ interface types {
 
   record call-context { now-ms: s64, server-url: string, seed: u64 }
 
+  variant import-step {
+    more(string),
+    done(option<json>),
+    ask(tuple<string, json>),
+  }
+
   record write-event {
     op: op,
     origin: origin,
@@ -64,10 +70,15 @@ interface host {
   move: func(child: obj-id, new-owner: obj-id, field: string) -> result<_, error>;
   call: func(function: string, args: json) -> result<json, error>;
   log: func(level: u8, msg: string);
+  choices: func(type-name: string) -> result<json, error>;
+  read-file: func(hash: string, offset: u64, length: u32) -> result<list<u8>, error>;
+  begin-file: func() -> result<u32, error>;
+  write-file: func(handle: u32, data: list<u8>) -> result<_, error>;
+  finish-file: func(handle: u32) -> result<string, error>;
 }
 
 world plugin {
-  use types.{json, error, parse-error, input-hint, write-event, call-context};
+  use types.{json, error, parse-error, input-hint, write-event, call-context, import-step};
 
   import host;
 
@@ -79,7 +90,7 @@ world plugin {
   export summarize-many: func(entity: string, objs: list<json>, locale: string) -> list<result<string, error>>;
   export migrate: func(entity: string, from-version: string, tree: json) -> result<json, error>;
   export call: func(function: string, args: json) -> result<json, error>;
-  export import-chunk: func(function: string, job: string, cursor: option<string>, input: json) -> result<option<string>, error>;
+  export import-chunk: func(function: string, job: string, cursor: option<string>, input: json) -> result<import-step, error>;
   export on-before: func(evt: write-event) -> result<option<json>, error>;
   export on-after: func(evt: write-event) -> result<_, error>;
   export on-after-batch: func(evts: list<write-event>) -> result<_, error>;

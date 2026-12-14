@@ -16,7 +16,7 @@ use crate::ir::Schema;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const METADATA_KEYS: [&str; 2] = ["display", "description"];
+const METADATA_KEYS: [&str; 3] = ["display", "description", "spellings"];
 
 fn structural_value(schema: &Schema) -> Value {
     fn strip(v: &mut Value) {
@@ -32,12 +32,16 @@ fn structural_value(schema: &Schema) -> Value {
         }
     }
     let mut v = serde_json::to_value(schema).expect("the IR always serializes");
+    if let Value::Object(m) = &mut v {
+        m.remove("extends");
+    }
     strip(&mut v);
     v
 }
 
-/// A SHA-256 (hex) of the IR with every `display` and `description`
-/// removed.
+/// A SHA-256 (hex) of the IR with every `display`, `description` and
+/// `spellings` removed, and without `extends`: adding choices to a type is
+/// never a structural change (D54).
 pub fn structural_hash(schema: &Schema) -> String {
     let text = serde_json::to_string(&structural_value(schema)).expect("the IR always serializes");
     let digest = Sha256::digest(text.as_bytes());
@@ -73,7 +77,7 @@ pub fn diff(old: &Schema, new: &Schema) -> SchemaDiff {
                 for (k, av) in x {
                     let bv = y.get(k).unwrap_or(&Value::Null);
                     let p = if path.is_empty() { k.clone() } else { format!("{path}.{k}") };
-                    if METADATA_KEYS.contains(&k.as_str()) {
+                    if METADATA_KEYS.contains(&k.as_str()) || (path.is_empty() && k == "extends") {
                         if av != bv {
                             out.push(MetadataChange {
                                 path: p,
@@ -94,8 +98,13 @@ pub fn diff(old: &Schema, new: &Schema) -> SchemaDiff {
             _ => {}
         }
     }
-    let a = serde_json::to_value(old).expect("the IR always serializes");
-    let b = serde_json::to_value(new).expect("the IR always serializes");
+    let mut a = serde_json::to_value(old).expect("the IR always serializes");
+    let mut b = serde_json::to_value(new).expect("the IR always serializes");
+    for v in [&mut a, &mut b] {
+        if let Value::Object(m) = v {
+            m.entry("extends").or_insert(Value::Array(Vec::new()));
+        }
+    }
     walk("", &a, &b, &mut changes);
     if changes.is_empty() {
         SchemaDiff::Unchanged

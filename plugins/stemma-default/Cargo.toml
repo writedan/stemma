@@ -1,0 +1,21 @@
+[package]
+name = "stemma-default"
+version = "1.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+stemma-plugin-sdk = { path = "../../backend/stemma-plugin-sdk" }
+stemma-date = { path = "../../backend/stemma-date" }
+unicode-normalization = "0.1"
+miniz_oxide = "0.8"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+stemma-scheme = { path = "../../backend/stemma-scheme" }
+
+[workspace]

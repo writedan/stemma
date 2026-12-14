@@ -2,7 +2,7 @@
 //
 // This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 
-// The GEDCOM-X schema, as changed for Stemma (see GEDCOMX-CHANGES.md).
+// Stemma's default records: GEDCOM-X's model, much changed (see GEDCOMX-CHANGES.md).
 // Scalars are the host's own (`host::string`, `host::date`, ...).
 
 /// A unique identifier of a genealogical resource.
@@ -11,7 +11,7 @@ entity Identifier {
     value: host::uri identify generate("uuidUrn")
 }
 
-type Identifier (display = "Identifier Type") {
+type Identifier (display = "Identifier Type", exhaustive = true) {
     /// The primary identifier for a resource.
     Primary(default),
     /// A deprecated identifier for a resource.
@@ -43,7 +43,7 @@ entity Relationship {
 type Relationship (display = "Relationship Type") {
     AncestorDescendant (display = "Ancestor-Descendant"),
     Couple,
-    EnslaverOf (display = "Enslaved by"),
+    EnslaverOf (display = "Enslaver of"),
     GodparentOf (display = "Godparent of"),
     ParentChild (display = "Parent of")
 }
@@ -163,6 +163,7 @@ entity Artifact {
     /// in (see [`MediaReference.target`] and [`ArtifactReference.media`], both of
     /// which are restricted with `within` to this very field).
     media: [Media] opt,
+    notes: [Note] opt,
     attribution: Attribution opt
 }
 
@@ -193,6 +194,10 @@ entity Source {
     published: Date opt,
     titles: [TextValue] opt,
     descriptions: [TextValue] opt,
+    /// The citation as it would be printed, or the text the source gives.
+    citations: [TextValue] opt,
+    notes: [Note] opt,
+    attribution: Attribution opt,
     /// The [`Artifact`]s cited as evidence, each optionally pinned to one specific
     /// [`Media`] representation (and a region within it) by way of an
     /// [`ArtifactReference`].
@@ -201,7 +206,7 @@ entity Source {
 }
 
 type Qualifier (display = "Qualifier Type") {
-    RegionQualifier (display = "Region Qualifier Type") {
+    RegionQualifier (display = "Region Qualifier Type", exhaustive = true) {
         /// A selection of characters in a text document.
         CharacterRegion = [start: host::int, end: host::int] (display = "Character Region Qualifier"),
         /// A spatial selection measured in pixels, for example in a digitized photograph.
@@ -232,8 +237,8 @@ type Qualifier (display = "Qualifier Type") {
     },
 
     FactQualifier (display = "Fact Qualifier Type") {
-        /// The age of a person at the time of the fact.
-        Age = [value: host::int],
+        /// The age of a person at the time of the fact, as written: "40", "8m", "40y 3m".
+        Age = [value: host::string],
         /// The cause of the fact.
         Cause = [value: FactCauseType],
         /// The religion associated with the fact.
@@ -258,6 +263,8 @@ entity Conclusion {
     lang: host::language opt,
     confidence: ConfidenceType opt,
     attribution: Attribution opt,
+    /// Whether this should be left out when the tree is shared.
+    private: host::bool opt,
     /// A list of citations to the sources supporting this conclusion.
     sources: [Citation] opt,
     analyses: [Artifact ref] opt,
@@ -277,7 +284,9 @@ entity Agent {
     emails: [host::uri] opt,
     phones: [host::uri] opt,
     addresses: [Address] opt,
-    person: Person opt ref
+    person: Person opt ref,
+    notes: [Note] opt,
+    attribution: Attribution opt
 }
 
 /// An edge-node connecting a [`Person`] to a particular [`Event`], describing his role in the event.
@@ -334,6 +343,8 @@ entity TextValue {
 entity Citation {
     source: Source ref,
     locator: [Locator] opt,
+    /// What is said about this one use of the source: a link to the record online, the words it gives, how far it can be trusted here.
+    notes: [Note] opt,
     attribution: Attribution opt,
 }
 
@@ -433,7 +444,7 @@ entity NamePart (display = "Name Part") {
     qualifiers: [NamePartQualifierType] opt
 }
 
-type NamePart (display = "Name Part Type") {
+type NamePart (display = "Name Part Type", exhaustive = true) {
     Prefix, Suffix, Given, Surname
 }
 
@@ -495,7 +506,8 @@ type Fact (display = "Fact Type") {
         MilitaryDischarge = [value: MilitaryDischargeType] (display = "Military Discharge"),
         MilitaryDraftRegistration (display = "Military Draft Registration"),
         MilitaryInduction (display = "Military Induction"),
-        MilitaryService = [value: MilitaryServiceType] (display = "Military Service"),
+        /// Service in the armed forces; the branch may not be known.
+        MilitaryService = [value: MilitaryServiceType opt] (display = "Military Service"),
         Mission = [value: Group ref],
         MoveFrom (display = "Move from"),
         MoveTo (display = "Move to"),
@@ -504,14 +516,16 @@ type Fact (display = "Fact Type") {
         /// Any form of national identification, eg a  Social Security Number.
         NationalId = [value: TextValue] (display = "National ID"),
         Nationality = [value: NationalityType],
-        Naturalization = [value: NationalityType],
+        /// Becoming a citizen; the country may not be known.
+        Naturalization = [value: NationalityType opt],
         /// How many children this person gave birth to or fathered.
         NumberOfChildren = [value: host::int] (display = "Number of Children"),
         NumberOfMarriages = [value: host::int] (display = "Number of Marriages"),
         Obituary,
         OfficialPosition = [value: OfficialPositionType] (display = "Official Position"),
         Occupation = [value: OccupationType],
-        Ordination = [value: OfficialPositionType],
+        /// Being ordained; the office may not be known.
+        Ordination = [value: OfficialPositionType opt],
         Pardon,
         PhysicalDescription = [value: TextValue] (display = "Physical Description"),
         Probate,

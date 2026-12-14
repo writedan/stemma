@@ -7,6 +7,7 @@
 pub mod admin;
 pub mod blobs;
 pub mod functions;
+pub mod lists;
 pub mod objects;
 pub mod plugins;
 pub mod read;

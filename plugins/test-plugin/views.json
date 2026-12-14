@@ -1,0 +1,10 @@
+{
+  "views": [
+    {
+      "entity": "Memo",
+      "name": "default",
+      "order": ["text", "grid", "count", "tags"],
+      "select": ["text", "grid", "count", { "field": "tags", "select": ["label"] }]
+    }
+  ]
+}

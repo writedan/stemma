@@ -7,7 +7,7 @@
 use crate::*;
 use std::collections::BTreeMap;
 
-const GEDCOMX: &str = include_str!("../../../plugins/gedcomx/schema.scheme");
+const DEFAULT_SCHEMA: &str = include_str!("../../../plugins/stemma-default/schema.scheme");
 
 fn errors(src: &str) -> Vec<SchemeError> {
     match check(src, &Deps::none()) {
@@ -44,8 +44,8 @@ fn with_base(extra: &str) -> String {
 }
 
 #[test]
-fn gedcomx_parses_and_validates() {
-    let s = passes(GEDCOMX);
+fn the_default_schema_parses_and_validates() {
+    let s = passes(DEFAULT_SCHEMA);
     assert_eq!(s.ir_version, 1);
     assert!(s.scalars.is_empty());
     let person = s.entities.iter().find(|e| e.name == "Person").unwrap();
@@ -73,7 +73,7 @@ fn gedcomx_parses_and_validates() {
 
 #[test]
 fn ir_round_trips_through_json() {
-    let s = passes(GEDCOMX);
+    let s = passes(DEFAULT_SCHEMA);
     let json = serde_json::to_string(&s).unwrap();
     assert!(json.contains("\"irVersion\":1"));
     let back: Schema = serde_json::from_str(&json).unwrap();
@@ -185,13 +185,13 @@ fn containers_parse_and_check() {
         "entity Person { id: host::uri identify, names: [Name] opt, main: Name opt }\nentity Name { text: host::string opt }",
     );
     let mut schemas = BTreeMap::new();
-    schemas.insert("github.com/writedan/stemma-gedcomx".to_string(), dep);
+    schemas.insert("github.com/writedan/stemma-default".to_string(), dep);
     let deps = Deps::new("local:mine", schemas);
     let src = r#"
-        use gedcomx = "github.com/writedan/stemma-gedcomx" ^1;
+        use stemma = "github.com/writedan/stemma-default" ^1;
         container MyPerson {
-            gx: gedcomx::Person member,
-            other: gedcomx::Person member opt,
+            gx: stemma::Person member,
+            other: stemma::Person member opt,
             summary from gx,
             names: from gx.names,
             text: from gx.main.text,
@@ -207,7 +207,7 @@ fn containers_parse_and_check() {
     assert_eq!(c.fields[0].source, ContainerFieldSource::From { member: "gx".into(), path: vec!["names".into()] });
 
     let bad = |body: &str, needle: &str| {
-        let src = format!("use gedcomx = \"github.com/writedan/stemma-gedcomx\" ^1;\ncontainer C {{ gx: gedcomx::Person member, {body} }}");
+        let src = format!("use stemma = \"github.com/writedan/stemma-default\" ^1;\ncontainer C {{ gx: stemma::Person member, {body} }}");
         let errs = check(&src, &deps).unwrap_err();
         assert!(errs.iter().any(|e| e.message.contains(needle)), "{body}: {errs:?}");
     };
@@ -217,7 +217,7 @@ fn containers_parse_and_check() {
     bad("a: from nobody.names", "isn't a member");
     bad("gx: host::string", "uses the name `gx` twice");
     let errs = check(
-        "use gedcomx = \"github.com/writedan/stemma-gedcomx\" ^1;\ncontainer C { gx: gedcomx::Person member, n: from gx.names }\nsearch C { n: n }",
+        "use stemma = \"github.com/writedan/stemma-default\" ^1;\ncontainer C { gx: stemma::Person member, n: from gx.names }\nsearch C { n: n }",
         &deps,
     )
     .unwrap_err();
@@ -240,7 +240,7 @@ fn metadata_changes_keep_the_structural_hash() {
     }
     assert_eq!(diff(&a, &a), SchemaDiff::Unchanged);
     assert_eq!(diff(&a, &c), SchemaDiff::Structural);
-    assert_eq!(structural_hash(&passes(GEDCOMX)), structural_hash(&passes(GEDCOMX)));
+    assert_eq!(structural_hash(&passes(DEFAULT_SCHEMA)), structural_hash(&passes(DEFAULT_SCHEMA)));
 }
 
 /// Every panic the old `scheme!` generator could raise is now a
@@ -328,4 +328,50 @@ fn former_panics_are_errors() {
     for (src, needle) in cases {
         fails(&with_base(src), needle);
     }
+}
+#[test]
+fn extensions_add_choices_and_respect_closed_lists() {
+    let dep = passes(
+        "type Religion { Christian { Catholic, Orthodox }, Jewish, Other = [text: host::string] }\ntype Region (exhaustive = true) { Page, Line }\nentity P { id: host::uri identify }",
+    );
+    let mut schemas = BTreeMap::new();
+    schemas.insert("github.com/x/base".to_string(), dep);
+    let src = r#"
+        use base = "github.com/x/base" ^1;
+        extend base::ReligionType {
+            Christian { Catholic { Latin (display = "Latin Rite") { SSPX } }, Anglican },
+            Jewish (spellings = "Jew|Hebrew"),
+            Atheist
+        }
+    "#;
+    let s = check(src, &Deps::new("local:mine", schemas.clone())).unwrap();
+    assert_eq!(s.extends.len(), 1);
+    assert_eq!(s.extends[0].variants[1].spellings, ["Jew", "Hebrew"]);
+    let bare = check("use base = \"github.com/x/base\" ^1;", &Deps::new("local:mine", schemas.clone())).unwrap();
+    assert_eq!(structural_hash(&s), structural_hash(&bare), "extensions never make a new scheme");
+    assert!(matches!(diff(&bare, &s), SchemaDiff::MetadataOnly(_)));
+
+    let user = |body: &str| check(&format!("use base = \"github.com/x/base\" ^1;\nextend {body}"), &Deps::new("local:mine", schemas.clone()));
+    let plugin = |body: &str| check(&format!("use base = \"github.com/x/base\" ^1;\nextend {body}"), &Deps::new("github.com/x/plugin", schemas.clone()));
+    let msg = |r: Result<Schema, Vec<SchemeError>>| r.unwrap_err().iter().map(|e| e.message.clone()).collect::<Vec<_>>().join("; ");
+    assert!(msg(user("base::RegionType { Column }")).contains("closed list"));
+    plugin("base::RegionType { Column }").unwrap();
+    user("base::ReligionType { Jewish { Reform, Orthodox } }").unwrap_err();
+    user("base::ReligionType { Jewish { Reform } }").unwrap();
+    assert!(msg(user("base::RegionType { Page { Recto } }")).contains("closed list"));
+    assert!(msg(user("base::ReligionType { Quaker, Quaker }")).contains("named twice"));
+    assert!(msg(user("base::ReligionType { Odd = [x: host::int] }")).contains("can't carry details"));
+    assert!(msg(user("base::ReligionType { Other { Pagan } }")).contains("with details"));
+    assert!(msg(user("base::P { X }")).contains("isn't a type"));
+}
+
+#[test]
+fn a_choice_may_leave_its_details_out() {
+    let s = parse("type Fact { Served = [value: host::string opt], Born = [value: host::string] }").unwrap();
+    let VariantPayload::Struct { fields } = &s.types[0].variants[0].payload else { panic!() };
+    assert!(fields[0].optional);
+    let VariantPayload::Struct { fields } = &s.types[0].variants[1].payload else { panic!() };
+    assert!(!fields[0].optional);
+    let plain = parse("type Fact { Born = [value: host::string] }").unwrap();
+    assert!(!serde_json::to_string(&plain).unwrap().contains("optional"), "schemas without `opt` hash as before");
 }

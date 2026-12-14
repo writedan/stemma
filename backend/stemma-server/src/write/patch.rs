@@ -243,6 +243,7 @@ async fn clear_type(c: &mut WriteCtx, rec: &NodeRec, def: &FieldDef) -> Result<(
 async fn add_choice(c: &mut WriteCtx, owner: ObjId, def: &FieldDef, item: &Json) -> Result<(), WriteError> {
     let FieldTarget::Type { plugin, name, version } = &def.target else { unreachable!() };
     let (variant, _) = parse_type_value(&def.name, item)?;
+    let variant = schema::resolve_choice(plugin, name, &variant, *version)?;
     match schema::type_variant_fields(plugin, name, &variant, *version)? {
         None => {
             let cur = nodes::read(c, owner).await?;

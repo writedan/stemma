@@ -44,6 +44,9 @@ pub fn describe(r: &Release, f: &FunctionDecl) -> Json {
 
 /// A type named in a manifest, written with the plugin ID in full.
 fn qualified(r: &Release, ty: &str) -> String {
+    if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        return format!("[{}]", qualified(r, inner.trim()));
+    }
     if ty == "json" || ty.starts_with("host::") {
         return ty.to_string();
     }
@@ -113,20 +116,37 @@ pub async fn check_args(rc: &mut ReadCtx, release: &Release, decl: &FunctionDecl
             out.insert(p.name.clone(), v);
             continue;
         }
-        let id = match &v {
-            Json::String(s) => s.clone(),
-            Json::Object(o) => o.get("_id").and_then(Json::as_str).unwrap_or_default().to_string(),
-            _ => String::new(),
-        };
-        let parsed = uuid::Uuid::parse_str(&id).map_err(|_| invalid(format!("'{}' needs the record number of a {}.", p.name, p.ty)))?;
-        let (plugin, entity) = release.manifest.qualify(&p.ty).map_err(|e| invalid(format!("{e:#}")))?;
-        let rec = render::fetch(rc, parsed).await.map_err(|_| invalid(format!("There is no record {parsed} for '{}'.", p.name)))?;
-        if rec.plugin.as_str() != plugin || rec.entity != entity {
-            return Err(invalid(format!("'{}' needs a {entity}, and {parsed} is a {}.", p.name, rec.entity)));
+        if let Some(inner) = p.ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+            let Json::Array(given) = &v else {
+                return Err(invalid(format!("'{}' needs a list of records.", p.name)));
+            };
+            let mut ids = Vec::new();
+            for item in given {
+                ids.push(Json::String(record_arg(rc, release, &p.name, inner.trim(), item).await?));
+            }
+            out.insert(p.name.clone(), Json::Array(ids));
+            continue;
         }
-        out.insert(p.name.clone(), Json::String(id));
+        out.insert(p.name.clone(), Json::String(record_arg(rc, release, &p.name, &p.ty, &v).await?));
     }
     Ok(Json::Object(out))
+}
+
+/// One record argument, given as an `_id` or `{ "_id" }`, checked to be of
+/// the kind `ty`.
+async fn record_arg(rc: &mut ReadCtx, release: &Release, name: &str, ty: &str, v: &Json) -> Result<String, WriteError> {
+    let id = match v {
+        Json::String(s) => s.clone(),
+        Json::Object(o) => o.get("_id").and_then(Json::as_str).unwrap_or_default().to_string(),
+        _ => String::new(),
+    };
+    let parsed = uuid::Uuid::parse_str(&id).map_err(|_| invalid(format!("'{name}' needs the record number of a {ty}.")))?;
+    let (plugin, entity) = release.manifest.qualify(ty).map_err(|e| invalid(format!("{e:#}")))?;
+    let rec = render::fetch(rc, parsed).await.map_err(|_| invalid(format!("There is no record {parsed} for '{name}'.")))?;
+    if rec.plugin.as_str() != plugin || rec.entity != entity {
+        return Err(invalid(format!("'{name}' needs a {entity}, and {parsed} is a {}.", rec.entity)));
+    }
+    Ok(id)
 }
 
 fn parse_out(release: &Release, text: &str) -> Result<Json, WriteError> {

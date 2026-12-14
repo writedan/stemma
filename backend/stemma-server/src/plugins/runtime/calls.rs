@@ -146,11 +146,11 @@ pub async fn import_chunk(
     job: &str,
     cursor: Option<String>,
     input: String,
-) -> Result<Option<String>, WriteError> {
+) -> Result<wit::ImportStep, WriteError> {
     let call = Call { release: release.clone(), session: session.clone(), imports: Imports::Write, access, acting, principal, what: "importing" };
     let req = Req::ImportChunk { function: function.into(), job: job.into(), cursor, input };
     match run(call, req).await? {
-        Resp::Cursor(r) => r.map_err(|e| session.plugin_error(release, e.message)),
+        Resp::Step(r) => r.map_err(|e| session.plugin_error(release, e.message)),
         _ => Err(odd(release)),
     }
 }

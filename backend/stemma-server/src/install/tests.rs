@@ -4,7 +4,7 @@
  * This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License version 3. See the "LICENSE" file in the root of this project or <https://www.gnu.org/licenses/#AGPL> for details.
 */
 
-//! The install plan for gedcomx must describe the same graph the old
+//! The install plan for stemma-default must describe the same graph the old
 //! `scheme!` generator did (`tests/fixtures/legacy-gedcomx.cypher`, its
 //! output at `5c64232`), apart from the planned changes: every node gains
 //! `plugin`, scalars are the host's, and `Identifier.value` generates
@@ -12,14 +12,18 @@
 //! and name, relationships with their properties) and compared as
 //! multisets, so this needs no database. `tests/install.rs` makes the same
 //! comparison against a real Neo4j.
+//!
+//! The schema compared is stemma-default's as it stood when it was checked
+//! against the generator (`tests/fixtures/phase1-schema.scheme`): its later
+//! changes are its own, and the generator knew nothing of them.
 
 use super::*;
 use regex::Regex;
 use std::collections::BTreeMap;
 
 const LEGACY: &str = include_str!("../../tests/fixtures/legacy-gedcomx.cypher");
-const GEDCOMX: &str = include_str!("../../../../plugins/gedcomx/schema.scheme");
-const PLUGIN: &str = "github.com/writedan/stemma-gedcomx";
+const DEFAULT_SCHEMA: &str = include_str!("../../tests/fixtures/phase1-schema.scheme");
+const PLUGIN: &str = "github.com/writedan/stemma-default";
 
 #[derive(Debug, Default)]
 struct Shape {
@@ -413,15 +417,15 @@ fn assert_same(what: &str, legacy: &[String], ours: &[String]) {
     );
 }
 
-fn gedcomx_plan() -> Plan {
-    let schema = stemma_scheme::parse(GEDCOMX).unwrap();
+fn default_plan() -> Plan {
+    let schema = stemma_scheme::parse(DEFAULT_SCHEMA).unwrap();
     plan(&PluginId::new(PLUGIN), 1, &schema, "1.0.0", &BTreeMap::new()).unwrap()
 }
 
 #[test]
 fn the_plan_matches_the_legacy_generator() {
     let legacy = legacy_shape();
-    let ours = plan_shape(&gedcomx_plan());
+    let ours = plan_shape(&default_plan());
     assert!(legacy.rels.len() > 400, "legacy fixture read badly: {} relationships", legacy.rels.len());
     assert_same("entities", &legacy.entities, &ours.entities);
     assert_same("types", &legacy.types, &ours.types);
@@ -433,7 +437,7 @@ fn the_plan_matches_the_legacy_generator() {
 
 #[test]
 fn every_plan_statement_is_valid_and_stamped() {
-    let plan = gedcomx_plan();
+    let plan = default_plan();
     for step in &plan.steps {
         let q = step.query();
         q.check_params().unwrap_or_else(|e| panic!("{}: {e}", step.name));
@@ -443,14 +447,14 @@ fn every_plan_statement_is_valid_and_stamped() {
     }
     let scheme = &plan.step("scheme").unwrap().rows[0];
     assert_eq!(scheme["source"], PropertyValue::String("1.0.0".into()));
-    assert_eq!(scheme["hash"], PropertyValue::String(stemma_scheme::structural_hash(&stemma_scheme::parse(GEDCOMX).unwrap())));
+    assert_eq!(scheme["hash"], PropertyValue::String(stemma_scheme::structural_hash(&stemma_scheme::parse(DEFAULT_SCHEMA).unwrap())));
     let host_targets: Vec<_> = plan.rows("fields:SchemeScalar").iter().map(|r| text(r, "tplugin")).collect();
     assert!(!host_targets.is_empty() && host_targets.iter().all(|p| p == "host"));
 }
 
 #[test]
 fn metadata_plans_only_touch_labels() {
-    let schema = stemma_scheme::parse(GEDCOMX).unwrap();
+    let schema = stemma_scheme::parse(DEFAULT_SCHEMA).unwrap();
     let plan = metadata_plan(&PluginId::new(PLUGIN), 3, &schema).unwrap();
     for step in &plan.steps {
         assert!(!step.cypher.contains("MERGE") && !step.cypher.contains("CREATE"), "{}", step.name);

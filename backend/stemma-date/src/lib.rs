@@ -21,6 +21,7 @@ use thiserror::Error;
 mod tests;
 
 mod span;
+pub mod words;
 pub use span::{span, Bound, Day, MAX_YEAR, MIN_YEAR};
 
 /// A list specifying everything that can go wrong in date parsing.

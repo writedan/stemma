@@ -35,6 +35,7 @@ pub struct Caps {
     hook: Vec<Pattern>,
     pub relink: bool,
     pub import: bool,
+    pub files: bool,
 }
 
 fn patterns(m: &Manifest, list: &[String]) -> Vec<Pattern> {
@@ -54,12 +55,13 @@ impl Caps {
             hook: patterns(m, &m.capabilities.hook),
             relink: m.capabilities.relink,
             import: m.capabilities.import,
+            files: m.capabilities.files,
         }
     }
 
     /// No capabilities beyond the plugin's own entities.
     pub fn own_only(plugin: PluginId) -> Caps {
-        Caps { plugin, read: Vec::new(), write: Vec::new(), call: Vec::new(), hook: Vec::new(), relink: false, import: false }
+        Caps { plugin, read: Vec::new(), write: Vec::new(), call: Vec::new(), hook: Vec::new(), relink: false, import: false, files: false }
     }
 
     pub fn is_own(&self, plugin: &PluginId) -> bool {

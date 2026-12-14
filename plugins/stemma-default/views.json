@@ -1,0 +1,121 @@
+{
+  "views": [
+    {
+      "entity": "Person",
+      "name": "default",
+      "order": ["names", "facts", "events", "roles", "subject"],
+      "select": [
+        { "field": "names", "select": ["type", { "field": "nameForms", "select": ["fullText"] }, { "field": "date", "select": ["value"] }] },
+        { "field": "facts", "select": ["type", { "field": "date", "select": ["value"] }, "place", "qualifiers"] },
+        { "field": "events", "select": ["type", { "field": "date", "select": ["value"] }, "place"], "edge": ["type"] },
+        { "field": "roles", "select": [{ "field": "names", "select": ["value"] }], "edge": ["type", { "field": "date", "select": ["value"] }] },
+        { "field": "subject", "select": [
+          { "field": "conclusion", "select": [
+            "confidence",
+            { "field": "sources", "select": ["source", { "field": "locator", "select": ["type", { "field": "value", "select": ["value"] }] }] },
+            { "field": "notes", "select": ["title", "text"] }
+          ] }
+        ] }
+      ]
+    },
+    {
+      "entity": "Relationship",
+      "name": "default",
+      "order": ["type", "person1", "person2", "facts", "subject"],
+      "select": [
+        "type",
+        "person1",
+        "person2",
+        { "field": "facts", "select": ["type", { "field": "date", "select": ["value"] }, "place"] },
+        { "field": "subject", "select": [
+          { "field": "conclusion", "select": [
+            "confidence",
+            { "field": "sources", "select": ["source"] },
+            { "field": "notes", "select": ["title", "text"] }
+          ] }
+        ] }
+      ]
+    },
+    {
+      "entity": "Event",
+      "name": "default",
+      "order": ["type", "date", "place", "subject"],
+      "select": [
+        "type",
+        { "field": "date", "select": ["value"] },
+        "place",
+        { "field": "subject", "select": [
+          { "field": "conclusion", "select": [
+            { "field": "sources", "select": ["source"] },
+            { "field": "notes", "select": ["title", "text"] }
+          ] }
+        ] }
+      ]
+    },
+    {
+      "entity": "Place",
+      "name": "default",
+      "order": ["names", "type", "jurisdictions", "latitude", "longitude", "temporalDescription", "address"],
+      "select": [
+        { "field": "names", "select": ["value"] },
+        "type",
+        { "field": "jurisdictions", "select": [{ "field": "date", "select": ["value"] }, "place"], "edge": ["type"] },
+        "latitude",
+        "longitude",
+        { "field": "temporalDescription", "select": ["value"] },
+        { "field": "address", "select": ["street", "city", "province", "postalCode", "country"] }
+      ]
+    },
+    {
+      "entity": "Group",
+      "name": "default",
+      "order": ["names", "date", "places", "parent"],
+      "select": [
+        { "field": "names", "select": ["value"] },
+        { "field": "date", "select": ["value"] },
+        { "field": "places", "select": [{ "field": "date", "select": ["value"] }, "place"] },
+        { "field": "parent", "select": [{ "field": "date", "select": ["value"] }, "group"] }
+      ]
+    },
+    {
+      "entity": "Artifact",
+      "name": "default",
+      "order": ["titles", "type", "media"],
+      "select": [
+        { "field": "titles", "select": ["value"] },
+        "type",
+        { "field": "media", "select": ["mime", "types", "data"] }
+      ]
+    },
+    {
+      "entity": "Source",
+      "name": "default",
+      "order": ["titles", "authors", "publisher", "repository", "published", "descriptions", "about", "componentOf", "artifacts"],
+      "select": [
+        { "field": "titles", "select": ["value"] },
+        "authors",
+        "publisher",
+        "repository",
+        { "field": "published", "select": ["value"] },
+        { "field": "descriptions", "select": ["value"] },
+        "about",
+        "componentOf",
+        { "field": "artifacts", "select": ["artifact", "qualifiers"] }
+      ]
+    },
+    {
+      "entity": "Agent",
+      "name": "default",
+      "order": ["names", "accounts", "emails", "phones", "homepage", "addresses", "person"],
+      "select": [
+        { "field": "names", "select": ["value"] },
+        { "field": "accounts", "select": ["serviceHomepage", "accountName"] },
+        "emails",
+        "phones",
+        "homepage",
+        { "field": "addresses", "select": ["street", "city", "province", "postalCode", "country"] },
+        "person"
+      ]
+    }
+  ]
+}

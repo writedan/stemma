@@ -185,6 +185,7 @@ impl Planner<'_> {
                         let mut tags = Vec::new();
                         for item in &items {
                             let (variant, body) = parse_type_value(&f.name, item)?;
+                            let variant = schema::resolve_choice(plugin, name, &variant, *version)?;
                             match schema::type_variant_fields(plugin, name, &variant, *version)? {
                                 None => tags.push(PropertyValue::String(variant)),
                                 Some(_) => {

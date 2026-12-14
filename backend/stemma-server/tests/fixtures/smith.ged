@@ -1,0 +1,85 @@
+0 HEAD
+1 SOUR FTM
+2 NAME Family Tree Maker
+1 GEDC
+2 VERS 5.5.1
+1 CHAR UTF-8
+1 FILE smith.ged
+0 @I1@ INDI
+1 _UID 4A6F686E
+1 NAME John /Smith/ Jr
+2 NICK Jack
+2 GIVN John
+2 SURN Smith
+2 NSFX Jr
+1 SEX M
+1 BIRT
+2 DATE ABT 1850
+2 PLAC Boston, Suffolk, Massachusetts, USA
+3 MAP
+4 LATI N42.36
+4 LONG W71.06
+2 SOUR @S1@
+3 PAGE p. 12
+3 QUAY 3
+1 OCCU Carpenter
+2 DATE 1880
+1 RELI Roman Catholic
+1 EVEN
+2 TYPE Bar Exam
+2 DATE 1875
+1 DEAT
+2 DATE sometime after the war
+2 CAUS Fever
+1 _APID 1,7602::1234
+1 NOTE @N1@
+1 OBJE @O1@
+1 FAMS @F1@
+1 FAMS @F3@
+1 RESN privacy
+0 @I2@ INDI
+1 NAME Mary /Jones/
+2 TYPE maiden
+1 SEX F
+1 OCCU worked as a seamstress at the mill from 1870 to 1880
+1 FAMS @F1@
+0 @I3@ INDI
+1 NAME Tom /Smith/
+1 SEX M
+1 FAMC @F1@
+2 PEDI adopted
+0 @I4@ INDI
+1 NAME Ann /Smith/
+1 FAMC @F1@
+0 @F1@ FAM
+1 HUSB @I1@
+1 WIFE @I2@
+1 CHIL @I3@
+1 CHIL @I4@
+2 _MREL Step
+1 MARR
+2 DATE 12 JUN 1875
+2 PLAC Boston, Suffolk, Massachusetts, USA
+0 @F3@ FAM
+1 HUSB @I1@
+1 MARR
+2 DATE 1890
+0 @S1@ SOUR
+1 TITL Boston Births
+1 AUTH City Clerk
+1 REPO @R1@
+2 CALN 12/34
+0 @R1@ REPO
+1 NAME Boston Archives
+1 PHON +1 617 555 0100
+0 @N1@ NOTE A carpenter
+1 CONT by trade.
+0 @O1@ OBJE
+1 FILE C:\Pictures\john.jpg
+2 FORM jpg
+2 TITL John in 1880
+0 @O2@ OBJE
+1 FILE missing.jpg
+2 FORM jpg
+not a real line
+0 TRLR

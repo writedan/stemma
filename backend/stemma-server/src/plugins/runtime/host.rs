@@ -252,6 +252,43 @@ impl CallState {
         self.apply(WriteOp::Move { child, new_owner, field }).await.map(|_| ())
     }
 
+    async fn choices(&self, type_name: String) -> Result<String, WriteError> {
+        let (plugin, name) = self.release.manifest.qualify(&type_name).map_err(|e| invalid(format!("{e:#}")))?;
+        to_text(&crate::lists::show(&crate::schema::PluginId::new(plugin), &name)?)
+    }
+
+    fn may_use_files(&self) -> Result<(), WriteError> {
+        if self.acting.files() {
+            Ok(())
+        } else {
+            Err(WriteError::Forbidden(format!("The plugin \"{}\" isn't allowed to use files (it needs `capabilities.files`).", self.release.name())))
+        }
+    }
+
+    async fn read_file(&self, hash: String, offset: u64, length: u32) -> Result<Vec<u8>, WriteError> {
+        self.may_use_files()?;
+        super::files::read(&hash, offset, length).await
+    }
+
+    fn begin_file(&self) -> Result<u32, WriteError> {
+        self.may_use_files()?;
+        let h = super::files::begin()?;
+        self.session.opened(h);
+        Ok(h)
+    }
+
+    fn write_file(&self, handle: u32, data: Vec<u8>) -> Result<(), WriteError> {
+        self.may_use_files()?;
+        super::files::write(handle, &data)
+    }
+
+    async fn finish_file(&self, handle: u32) -> Result<String, WriteError> {
+        self.may_use_files()?;
+        let hash = super::files::finish(handle).await?;
+        self.session.closed(handle);
+        Ok(hash)
+    }
+
     async fn call(&self, function: String, args: String) -> Result<String, WriteError> {
         let args: Json = parse_json("arguments", &args)?;
         let out = crate::plugins::functions::call_from_plugin(self, &function, args).await?;
@@ -356,6 +393,42 @@ impl bindings_host::Host for State {
         let call = self.allow("call", Imports::Read)?;
         self.time_in();
         let r = call.call(function, args).await;
+        self.time_out();
+        Ok(self.answer(&call, r))
+    }
+
+    async fn choices(&mut self, type_name: String) -> Answer<wit::Json> {
+        let call = self.allow("choices", Imports::Read)?;
+        let r = call.choices(type_name).await;
+        Ok(self.answer(&call, r))
+    }
+
+    async fn read_file(&mut self, hash: String, offset: u64, length: u32) -> Answer<Vec<u8>> {
+        let call = self.allow("read-file", Imports::Read)?;
+        self.time_in();
+        let r = call.read_file(hash, offset, length).await;
+        self.time_out();
+        Ok(self.answer(&call, r))
+    }
+
+    async fn begin_file(&mut self) -> Answer<u32> {
+        let call = self.allow("begin-file", Imports::Write)?;
+        let r = call.begin_file();
+        Ok(self.answer(&call, r))
+    }
+
+    async fn write_file(&mut self, handle: u32, data: Vec<u8>) -> Answer<()> {
+        let call = self.allow("write-file", Imports::Write)?;
+        self.time_in();
+        let r = call.write_file(handle, data);
+        self.time_out();
+        Ok(self.answer(&call, r))
+    }
+
+    async fn finish_file(&mut self, handle: u32) -> Answer<String> {
+        let call = self.allow("finish-file", Imports::Write)?;
+        self.time_in();
+        let r = call.finish_file(handle).await;
         self.time_out();
         Ok(self.answer(&call, r))
     }

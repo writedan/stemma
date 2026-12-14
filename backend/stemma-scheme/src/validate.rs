@@ -823,6 +823,92 @@ impl<'a> V<'a> {
     }
 }
 
+/// Finds the choice or group called `name` anywhere in `t`.
+pub fn find_choice<'a>(t: &'a TypeDecl, name: &str) -> Option<&'a VariantDecl> {
+    for v in &t.variants {
+        if v.name == name {
+            return Some(v);
+        }
+        if let VariantPayload::Group { group } = &v.payload {
+            if let Some(found) = find_choice(group, name) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+impl<'a> V<'a> {
+    /// D52, D54: extensions add plain choices and groups; anything they
+    /// name that the type already has is that choice; nobody but a plugin
+    /// adds to a closed (`exhaustive`) list.
+    fn extends(&mut self) {
+        let by_user = self.deps.own_id.as_deref().is_some_and(|id| id.starts_with("local:"));
+        for ext in &self.own.extends {
+            let loc = Loc::Extend(ext.target.to_string());
+            let root = match self.resolve(self.own_ctx(), &ext.target) {
+                Ok(Target::Type(_, t)) => t,
+                Ok(_) => {
+                    self.err(loc, format!("`extend {}` names something that isn't a type", ext.target));
+                    continue;
+                }
+                Err(m) => {
+                    self.err(loc, m);
+                    continue;
+                }
+            };
+            let mut seen = BTreeSet::new();
+            self.extension_level(&loc, root, root, &ext.variants, by_user, &mut seen);
+        }
+    }
+
+    fn extension_level(&mut self, loc: &Loc, root: &TypeDecl, here: &TypeDecl, entries: &[VariantDecl], by_user: bool, seen: &mut BTreeSet<String>) {
+        for e in entries {
+            if let Some(existing) = find_choice(here, &e.name) {
+                match (&e.payload, &existing.payload) {
+                    (VariantPayload::Unit, _) => {}
+                    (VariantPayload::Group { group }, VariantPayload::Group { group: base }) => {
+                        self.extension_level(loc, root, base, &group.variants, by_user, seen);
+                    }
+                    (VariantPayload::Group { group }, VariantPayload::Unit) => {
+                        if here.exhaustive && by_user {
+                            self.err(loc.clone(), format!("`{}` is a closed list, so only a plugin can add choices under `{}`", here.name, e.name));
+                        } else {
+                            self.new_choices(loc, root, &group.variants, seen);
+                        }
+                    }
+                    (VariantPayload::Group { .. }, _) => {
+                        self.err(loc.clone(), format!("`{}` is a choice with details in `{}`, so nothing can go inside it", e.name, root.name));
+                    }
+                    _ => self.err(loc.clone(), format!("`{}` is already a choice of `{}`; an extension can only add spellings to it", e.name, root.name)),
+                }
+                continue;
+            }
+            if here.exhaustive && by_user {
+                self.err(loc.clone(), format!("`{}` is a closed list, so only a plugin can add `{}` to it", here.name, e.name));
+                continue;
+            }
+            self.new_choices(loc, root, std::slice::from_ref(e), seen);
+        }
+    }
+
+    fn new_choices(&mut self, loc: &Loc, root: &TypeDecl, entries: &[VariantDecl], seen: &mut BTreeSet<String>) {
+        for e in entries {
+            if find_choice(root, &e.name).is_some() || !seen.insert(e.name.clone()) {
+                self.err(loc.clone(), format!("`{}` is named twice in `{}`", e.name, root.name));
+            }
+            if e.default {
+                self.err(loc.clone(), format!("an added choice can't be the default (`{}`)", e.name));
+            }
+            match &e.payload {
+                VariantPayload::Unit => {}
+                VariantPayload::Group { group } => self.new_choices(loc, root, &group.variants, seen),
+                _ => self.err(loc.clone(), format!("an added choice can't carry details (`{}`); add a plain choice or a group", e.name)),
+            }
+        }
+    }
+}
+
 /// Validates `schema` against `deps`. Every problem is reported.
 pub fn validate(schema: &Schema, deps: &Deps) -> Result<(), Vec<SchemeError>> {
     let mut v = V { own: schema, deps, errors: Vec::new() };
@@ -840,6 +926,7 @@ pub fn validate(schema: &Schema, deps: &Deps) -> Result<(), Vec<SchemeError>> {
     v.triggers();
     v.searches();
     v.containers();
+    v.extends();
     v.cycles();
     if v.errors.is_empty() { Ok(()) } else { Err(v.errors) }
 }

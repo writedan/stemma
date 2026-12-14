@@ -142,11 +142,15 @@ impl Acting {
     pub fn relink(&self) -> bool {
         self.caps.iter().all(|c| c.relink)
     }
+
+    pub fn files(&self) -> bool {
+        self.caps.iter().all(|c| c.files)
+    }
 }
 
-/// The name people know a plugin by: its alias.
+/// The name people know a plugin by: its title, or else its alias.
 pub fn plugin_name(id: &PluginId) -> String {
-    registry::head(id).map(|r| r.manifest.alias.clone()).unwrap_or_else(|| id.to_string())
+    registry::head(id).map(|r| r.name().to_string()).unwrap_or_else(|| id.to_string())
 }
 
 /// What one transaction is for.

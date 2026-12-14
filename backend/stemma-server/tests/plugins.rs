@@ -32,7 +32,7 @@ use stemma_server::schema::PluginId;
 use stemma_server::write::{self, Ctx, FieldPatch, ObjId, Principal, TxnSpec, WriteError, WriteOp, WriteResult};
 use tower::ServiceExt;
 
-const GX: &str = "github.com/writedan/stemma-gedcomx";
+const SD: &str = "github.com/writedan/stemma-default";
 
 fn path(id: &str) -> String {
     id.replace('/', "%2F")
@@ -51,7 +51,7 @@ async fn fresh() -> (Graph, axum::Router) {
     let graph = Graph::connect(config).await.unwrap();
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.unwrap();
     unsafe {
-        std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
+        std::env::set_var("STEMMA_DEFAULT_PLUGINS", common::default_schema_only());
         std::env::set_var("STEMMA_BLOB_DIR", std::env::temp_dir().join(format!("stemma-plugin-blobs-{}", std::process::id())));
     }
     stemma_server::init(&graph).await.unwrap();
@@ -107,7 +107,7 @@ async fn memo(graph: &Graph, payload: Value) -> ObjId {
 }
 
 async fn person(graph: &Graph, name: &str) -> ObjId {
-    create_in(graph, GX, "Person", json!({ "subject": { "conclusion": {} }, "names": [ { "conclusion": {}, "nameForms": [ { "fullText": name } ] } ] }))
+    create_in(graph, SD, "Person", json!({ "subject": { "conclusion": {} }, "names": [ { "conclusion": {}, "nameForms": [ { "fullText": name } ] } ] }))
         .await
         .unwrap()
 }
@@ -201,7 +201,7 @@ async fn a_new_plugin_waits_for_approval_and_upgrades_keep_their_schema() {
     assert_eq!(described["scheme"].as_i64(), Some(scheme), "a description change keeps the number");
     assert_eq!(described["publication"], "metadata");
 
-    let wider = common::package(|m| m.replace("version = \"1.0.0\"", "version = \"1.0.3\"").replace("call = []", "call = [\"gx::*\"]"), |s| s);
+    let wider = common::package(|m| m.replace("version = \"1.0.0\"", "version = \"1.0.3\"").replace("call = []", "call = [\"stemma::*\"]"), |s| s);
     let (status, out) = send(&app, "POST", "/plugins", Body::from(wider)).await;
     assert_eq!(status, StatusCode::ACCEPTED, "wider capabilities wait for approval: {out}");
     let (_, list) = http(&app, "GET", &format!("/plugins/{}", path(TP)), Value::Null).await;
@@ -499,6 +499,35 @@ async fn upload(app: &axum::Router, bytes: Vec<u8>) -> String {
     j["hash"].as_str().unwrap().to_string()
 }
 
+/// Which of the 20,000 imported memos are missing, and whether they exist
+/// without this import's tag, for when the count comes up short.
+async fn missing_imports(graph: &Graph, import: &str) -> String {
+    let mut rows = graph
+        .execute(neo4rs::query("MATCH (n:Obj {_root: true}) WHERE n.key STARTS WITH 'imp-' RETURN n.key AS k, n._import AS i"))
+        .await
+        .unwrap();
+    let mut tagged = std::collections::HashSet::new();
+    let mut untagged = std::collections::HashSet::new();
+    while let Some(r) = rows.next().await.unwrap() {
+        let k: String = r.get("k").unwrap();
+        let n: usize = k.trim_start_matches("imp-").parse().unwrap();
+        if r.get::<Option<String>>("i").unwrap().as_deref() == Some(import) {
+            tagged.insert(n);
+        } else {
+            untagged.insert(n);
+        }
+    }
+    let missing: Vec<usize> = (0..20_000).filter(|n| !tagged.contains(n)).collect();
+    let untagged_missing = missing.iter().filter(|n| untagged.contains(n)).count();
+    format!(
+        "{} memos missing from the import (first {:?}, last {:?}); {} of them exist without its tag",
+        missing.len(),
+        missing.first(),
+        missing.last(),
+        untagged_missing
+    )
+}
+
 #[tokio::test]
 #[ignore = "needs Neo4j and the test plugin's WASM"]
 async fn a_large_import_resumes_and_undoes() {
@@ -533,6 +562,9 @@ async fn a_large_import_resumes_and_undoes() {
     assert_eq!(status, StatusCode::OK, "{out}");
     let done = wait_up_to(&app, &uri, long, |v| v["state"] != "running").await;
     assert_eq!(done["state"], "done", "{done}");
+    if done["created"] != 20_000 {
+        println!("{}", missing_imports(&graph, &id).await);
+    }
     assert_eq!(done["created"], 20_000, "{done}");
     assert_eq!(count(&graph, "MATCH (n:Obj {_root: true}) WHERE n.key STARTS WITH 'imp-' RETURN count(n) AS c").await, 20_000);
 

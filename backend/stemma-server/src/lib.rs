@@ -16,6 +16,7 @@ pub mod blobs;
 pub mod convert;
 pub mod install;
 pub mod jobs;
+pub mod lists;
 pub mod plugins;
 pub mod read;
 pub mod scalars;
@@ -44,13 +45,16 @@ pub async fn init(graph: &Graph) -> anyhow::Result<()> {
     for (id, publication) in plugins::apply_defaults(graph).await? {
         println!("Installed default plugin {id} ({publication:?})");
     }
+    for id in plugins::repair_defaults(graph).await? {
+        println!("Put back the missing stored copy of the default plugin {id}");
+    }
     admin::reindex_if_needed(graph).await?;
     jobs::resume_all(graph).await?;
     Ok(())
 }
 
 /// Plugin IDs contain slashes, so they are percent-encoded in paths
-/// (`github.com%2Fwritedan%2Fstemma-gedcomx`). Each path has one handler,
+/// (`github.com%2Fwritedan%2Fstemma-default`). Each path has one handler,
 /// which dispatches on the method.
 pub fn router(db: Arc<Graph>) -> Router {
     let state = Arc::new(AppState { db });
@@ -78,6 +82,8 @@ pub fn router(db: Arc<Graph>) -> Router {
         .route("/migrations", any(api::functions::migrations_route))
         .route("/migrations/jobs/{id}", any(api::functions::migration_job_route))
         .route("/migrations/{plugin}/{entity}/run", any(api::functions::run_route))
+        .route("/choices/{plugin}/{ty}", any(api::lists::type_route))
+        .route("/choices/{plugin}/{ty}/{action}", any(api::lists::action_route))
         .layer(axum::extract::DefaultBodyLimit::max(MAX_JSON_BODY))
         .with_state(state)
 }

@@ -16,6 +16,8 @@
 //! cargo test -p stemma-server --test read_api -- --ignored --test-threads=1
 //! ```
 
+mod common;
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -32,8 +34,8 @@ use stemma_server::write::{self, Ctx, FieldPatch, ObjId, Principal, TxnSpec, Wri
 use tokio::sync::Barrier;
 use tower::ServiceExt;
 
-const GX: &str = "github.com/writedan/stemma-gedcomx";
-const GX_PATH: &str = "github.com%2Fwritedan%2Fstemma-gedcomx";
+const SD: &str = "github.com/writedan/stemma-default";
+const SD_PATH: &str = "github.com%2Fwritedan%2Fstemma-default";
 
 fn blob_dir() -> PathBuf {
     std::env::temp_dir().join(format!("stemma-read-api-blobs-{}", std::process::id()))
@@ -52,7 +54,7 @@ async fn fresh() -> Graph {
     let graph = Graph::connect(config).await.unwrap();
     graph.run(neo4rs::query("MATCH (n) DETACH DELETE n")).await.unwrap();
     unsafe {
-        std::env::set_var("STEMMA_DEFAULT_PLUGINS", concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/gedcomx"));
+        std::env::set_var("STEMMA_DEFAULT_PLUGINS", common::default_schema_only());
         std::env::set_var("STEMMA_BLOB_DIR", blob_dir());
     }
     stemma_server::init(&graph).await.unwrap();
@@ -60,7 +62,7 @@ async fn fresh() -> Graph {
 }
 
 fn gx() -> PluginId {
-    PluginId::new(GX)
+    PluginId::new(SD)
 }
 
 async fn one(graph: &Graph, op: impl Fn() -> WriteOp + Send + Sync) -> Result<WriteResult, WriteError> {
@@ -112,7 +114,7 @@ async fn http(app: &axum::Router, method: &str, uri: &str, body: Value) -> (Stat
 }
 
 async fn search(app: &axum::Router, entity: &str, body: Value) -> Value {
-    let (status, page) = http(app, "QUERY", &format!("/plugins/{GX_PATH}/objects/{entity}"), body.clone()).await;
+    let (status, page) = http(app, "QUERY", &format!("/plugins/{SD_PATH}/objects/{entity}"), body.clone()).await;
     assert_eq!(status, StatusCode::OK, "search {body}: {page}");
     page
 }
@@ -284,7 +286,7 @@ async fn a_thousand_people_page_correctly_even_while_being_edited() {
     assert_eq!(page["items"].as_array().unwrap().len(), 3);
     assert!(page["items"][0]["summary"].as_str().unwrap().starts_with("urn:uuid:"));
     assert!(page["items"][0]["names"][0]["nameForms"][0]["fullText"].is_string());
-    let (status, _) = http(&app, "QUERY", &format!("/plugins/{GX_PATH}/objects/Person"), json!({ "limit": 501 })).await;
+    let (status, _) = http(&app, "QUERY", &format!("/plugins/{SD_PATH}/objects/Person"), json!({ "limit": 501 })).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
@@ -454,23 +456,23 @@ async fn the_sweep_spares_fresh_and_used_files() {
 
 #[tokio::test]
 #[ignore = "needs Neo4j 5"]
-async fn the_schema_describes_gedcomx_and_how_to_type_values() {
+async fn the_schema_describes_the_default_plugin_and_how_to_type_values() {
     let graph = fresh().await;
     let app = stemma_server::router(Arc::new(graph.clone()));
     let (status, s) = http(&app, "GET", "/schema?locale=en", Value::Null).await;
     assert_eq!(status, StatusCode::OK, "{s}");
-    let gx = s["plugins"].as_array().unwrap().iter().find(|p| p["plugin"] == json!(GX)).expect("gedcomx is listed");
-    assert_eq!(gx["manifest"]["alias"], json!("gedcomx"));
+    let gx = s["plugins"].as_array().unwrap().iter().find(|p| p["plugin"] == json!(SD)).expect("stemma-default is listed");
+    assert_eq!(gx["manifest"]["alias"], json!("stemma"));
     assert_eq!(gx["scheme"], json!(1));
     assert!(gx["ir"]["entities"].as_array().unwrap().iter().any(|e| e["name"] == json!("Person")));
     assert!(gx["views"].as_array().unwrap().iter().any(|v| v["entity"] == json!("Person")));
     let date = s["scalars"].as_array().unwrap().iter().find(|h| h["name"] == json!("host::date")).unwrap();
     assert!(date["inputHint"]["text"].as_str().unwrap().contains("about"));
 
-    let (status, one) = http(&app, "GET", &format!("/schema/{GX_PATH}/1"), Value::Null).await;
+    let (status, one) = http(&app, "GET", &format!("/schema/{SD_PATH}/1"), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(one["source"], json!("1.0.0"));
     assert!(one["hash"].as_str().is_some_and(|h| !h.is_empty()));
-    let (status, _) = http(&app, "GET", &format!("/schema/{GX_PATH}/99"), Value::Null).await;
+    let (status, _) = http(&app, "GET", &format!("/schema/{SD_PATH}/99"), Value::Null).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }

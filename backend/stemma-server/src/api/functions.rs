@@ -135,6 +135,12 @@ pub async fn call_route(
 pub struct ImportBody {
     #[serde(default)]
     pub input: String,
+    /// The file's name, as it was on the person's computer.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Files uploaded with it, such as photos, by name: `{ "grandpa.jpg": "<hash>" }`.
+    #[serde(default)]
+    pub media: Option<serde_json::Map<String, Json_>>,
 }
 
 /// `/imports/{a}/{b}`: `POST /imports/{plugin}/{name}` starts an import,
@@ -148,6 +154,18 @@ pub async fn import_route(
 ) -> Response {
     if method != Method::POST {
         return method_not_allowed();
+    }
+    if b == "answers" {
+        if let Ok(id) = Uuid::parse_str(&a) {
+            let answers: Json_ = match serde_json::from_slice(&body) {
+                Ok(v) => v,
+                Err(e) => return error_response(StatusCode::BAD_REQUEST, "invalid", format!("The answers couldn't be read: {e}")),
+            };
+            return match imports::answer(&state.db, id, answers).await {
+                Ok(job) => Json(crate::jobs::to_json(&job)).into_response(),
+                Err(e) => write_error(e, None),
+            };
+        }
     }
     if b == "resume" {
         if let Ok(id) = Uuid::parse_str(&a) {
@@ -163,7 +181,15 @@ pub async fn import_route(
     };
     let plugin = PluginId::new(a);
     let idem = key(&headers, &format!("import {plugin} {b}"), &body);
-    match imports::start(&state.db, &plugin, &b, req.input.trim(), idem).await {
+    let mut params = serde_json::Map::new();
+    if let Some(n) = &req.name {
+        params.insert("name".into(), json!(n));
+    }
+    if let Some(m) = &req.media {
+        params.insert("media".into(), Json_::Object(m.clone()));
+    }
+    let params = if params.is_empty() { Json_::Null } else { Json_::Object(params) };
+    match imports::start(&state.db, &plugin, &b, req.input.trim(), params, idem).await {
         Ok(id) => (StatusCode::ACCEPTED, Json(json!({ "import": id }))).into_response(),
         Err(e) => write_error(e, None),
     }
